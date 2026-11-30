@@ -609,7 +609,7 @@ async function doRefresh(r: MonthlyReport, silent = false) {
   const previous = detailDialog.value.report
   refreshingId.value = r.id
   try {
-    const updated = await getMonthlyReport(r.id)
+    const updated = await getMonthlyReport(r.id, silent)
     if (request !== refreshRequest) return
     if (route.params.id === r.id && detailDialog.value.report === previous) detailDialog.value.report = updated
     reports.value = reports.value.map(report => report.id === updated.id ? updated : report)

@@ -512,7 +512,7 @@ let projectPendingTimer: ReturnType<typeof setInterval> | null = null
 async function refreshProjectPendingCount() {
   if (!auth.isLoggedIn || !hasPerm('pm')) return
   try {
-    const projects = await listProjectCatalog()
+    const projects = await listProjectCatalog(true)
     if (auth.isLoggedIn) projectPendingCount.value = projects.reduce((sum, project) => sum + project.pendingAccessRequestCount, 0)
   } catch {
     // The menu remains usable if the project catalog is temporarily unavailable.

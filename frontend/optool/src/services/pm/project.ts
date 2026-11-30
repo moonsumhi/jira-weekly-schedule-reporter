@@ -40,8 +40,10 @@ export type ProjectMember = {
   joinedAt: string
 }
 
-export async function listProjectCatalog() {
-  const { data } = await api.get<Project[]>('/pm/projects')
+export async function listProjectCatalog(background = false) {
+  const { data } = await api.get<Project[]>('/pm/projects', {
+    headers: background ? { 'X-Background-Poll': '1' } : {},
+  })
   return data
 }
 

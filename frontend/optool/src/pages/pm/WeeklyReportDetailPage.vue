@@ -492,7 +492,7 @@ async function doRefresh(silent = false) {
   const previous = report.value
   refreshing.value = true
   try {
-    const updated = await getWeeklyReport(reportId.value)
+    const updated = await getWeeklyReport(reportId.value, silent)
     if (request !== refreshRequest) return
     if (report.value === previous) report.value = updated
     syncError.value = ''

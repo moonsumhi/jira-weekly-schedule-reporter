@@ -342,13 +342,16 @@ function retryCalendar() {
   if (watchLoadFailed.value) void loadWatch()
 }
 
-async function loadWatch() {
+async function loadWatch(background = false) {
   if (watchLoading.value) return
   watchLoading.value = true
   watchLoadFailed.value = false
   try {
     const data = await loadDashboardDuties(async (params) => {
-      const response = await api.get<DutyAssignment[]>('/watch', { params })
+      const response = await api.get<DutyAssignment[]>('/watch', {
+        params,
+        headers: background ? { 'X-Background-Poll': '1' } : {},
+      })
       return response.data
     }, isMyWatchAssignee, clockNow.value)
     if (!disposed) watchList.value = data
@@ -827,8 +830,8 @@ onMounted(() => {
     const currentDay = calendarDayKey(new Date())
     if (currentDay !== todayDayKey.value) {
       todayDayKey.value = currentDay
-      void loadWatch()
-    } else if (previousDutyId !== upcomingDutyPeriod.value?.id) void loadWatch()
+      void loadWatch(true)
+    } else if (previousDutyId !== upcomingDutyPeriod.value?.id) void loadWatch(true)
   }, 30_000)
   void loadDDays()
   void loadInspectionPending()

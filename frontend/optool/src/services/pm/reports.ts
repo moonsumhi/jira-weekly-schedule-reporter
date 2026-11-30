@@ -177,8 +177,10 @@ export async function listWeeklyReports(params: { year?: number; week?: number; 
   return data
 }
 
-export async function getWeeklyReport(id: string) {
-  const { data } = await api.get<WeeklyReport>(`/pm/weekly-reports/${id}`)
+export async function getWeeklyReport(id: string, background = false) {
+  const { data } = await api.get<WeeklyReport>(`/pm/weekly-reports/${id}`, {
+    headers: background ? { 'X-Background-Poll': '1' } : {},
+  })
   return data
 }
 
@@ -327,8 +329,10 @@ export async function listMonthlyReports(params: { year?: number; month?: number
   return data
 }
 
-export async function getMonthlyReport(id: string) {
-  const { data } = await api.get<MonthlyReport>(`/pm/monthly-reports/${id}`)
+export async function getMonthlyReport(id: string, background = false) {
+  const { data } = await api.get<MonthlyReport>(`/pm/monthly-reports/${id}`, {
+    headers: background ? { 'X-Background-Poll': '1' } : {},
+  })
   return data
 }
 
