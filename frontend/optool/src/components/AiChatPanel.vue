@@ -50,8 +50,9 @@
 defineProps<{ open: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const chatUrl = (import.meta as any).env?.VITE_LIBRECHAT_URL as string | undefined
+// Keep the internal service available when the build has no URL configured.
+const configuredUrl = (import.meta.env as { VITE_LIBRECHAT_URL?: string }).VITE_LIBRECHAT_URL?.trim()
+const chatUrl = configuredUrl || 'http://10.32.95.10:3080'
 
 function openInTab() {
   if (chatUrl) window.open(chatUrl, '_blank')
