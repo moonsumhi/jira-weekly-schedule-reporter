@@ -26,38 +26,6 @@
 
     <q-inner-loading :showing="loading" />
 
-    <section v-if="search.trim()" class="issue-search q-mb-lg" aria-label="일감 검색 결과" aria-live="polite" :aria-busy="issueSearchLoading">
-      <div class="text-subtitle1 text-weight-medium q-mb-sm row items-center q-gutter-x-sm">
-        <q-icon name="manage_search" color="primary" />
-        <span>일감 검색 결과</span>
-        <q-badge v-if="issueMatches.length" outline color="primary" class="pm-project-search-count-badge">{{ issueMatches.length }}건{{ issueHasMore ? '+' : '' }}</q-badge>
-        <q-spinner v-if="issueSearchLoading" color="primary" size="20px" />
-      </div>
-      <q-banner v-if="issueSearchError" dense rounded class="issue-search-error q-mb-sm">
-        {{ issueSearchError }}
-        <template #action><q-btn flat dense label="다시 시도" @click="void fetchIssueMatches()" /></template>
-      </q-banner>
-      <q-list v-if="issueMatches.length" bordered separator class="rounded-borders">
-        <q-item v-for="issue in issueMatches" :key="issue.id" clickable :disable="issueSearchLoading || !!issueSearchError"
-          @mousedown="preserveSearchResultClick($event, searchInput?.nativeEl)" @click="void openSearchIssue(issue)">
-          <q-item-section avatar class="issue-search-icon">
-            <q-icon :name="TYPE_ICON[issue.type]" :color="TYPE_COLOR[issue.type]" size="18px" />
-          </q-item-section>
-          <q-item-section class="issue-search-content">
-            <q-item-label caption class="issue-search-project">{{ issue.projectName }} ({{ issue.projectKey }})</q-item-label>
-            <q-item-label class="issue-search-title"><span class="issue-search-key">{{ issue.key }}</span>{{ issue.title }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-spinner v-if="loadingIssueId === issue.id" color="primary" size="18px" class="q-mb-xs" />
-            <q-badge outline :color="STATUS_COLOR[issue.status]" class="pm-project-issue-status-badge">{{ STATUS_LABEL[issue.status] }}</q-badge>
-          </q-item-section>
-        </q-item>
-      </q-list>
-      <div v-else-if="!issueSearchLoading && !issueSearchError" class="text-grey-6 text-caption q-py-sm">제목이 일치하는 일감이 없습니다.</div>
-      <q-btn v-if="issueHasMore && !issueSearchError" flat color="primary" label="일감 더 보기" class="q-mt-sm"
-        :loading="issueSearchLoading" @click="void fetchIssueMatches(true)" />
-    </section>
-
     <div v-if="search.trim() && totalCount" class="text-subtitle1 text-weight-medium q-mb-sm">프로젝트 검색 결과</div>
 
     <!-- 빈 상태 -->
@@ -178,6 +146,38 @@
       </div>
     </div>
 
+    <section v-if="search.trim()" class="issue-search q-mb-lg" aria-label="일감 검색 결과" aria-live="polite" :aria-busy="issueSearchLoading">
+      <div class="text-subtitle1 text-weight-medium q-mb-sm row items-center q-gutter-x-sm">
+        <q-icon name="manage_search" color="primary" />
+        <span>일감 검색 결과</span>
+        <q-badge v-if="issueMatches.length" outline color="primary" class="pm-project-search-count-badge">{{ issueMatches.length }}건{{ issueHasMore ? '+' : '' }}</q-badge>
+        <q-spinner v-if="issueSearchLoading" color="primary" size="20px" />
+      </div>
+      <q-banner v-if="issueSearchError" dense rounded class="issue-search-error q-mb-sm">
+        {{ issueSearchError }}
+        <template #action><q-btn flat dense label="다시 시도" @click="void fetchIssueMatches()" /></template>
+      </q-banner>
+      <q-list v-if="issueMatches.length" bordered separator class="rounded-borders">
+        <q-item v-for="issue in issueMatches" :key="issue.id" clickable :disable="issueSearchLoading || !!issueSearchError"
+          @mousedown="preserveSearchResultClick($event, searchInput?.nativeEl)" @click="void openSearchIssue(issue)">
+          <q-item-section avatar class="issue-search-icon">
+            <q-icon :name="TYPE_ICON[issue.type]" :color="TYPE_COLOR[issue.type]" size="18px" />
+          </q-item-section>
+          <q-item-section class="issue-search-content">
+            <q-item-label caption class="issue-search-project">{{ issue.projectName }} ({{ issue.projectKey }})</q-item-label>
+            <q-item-label class="issue-search-title"><span class="issue-search-key">{{ issue.key }}</span>{{ issue.title }}</q-item-label>
+          </q-item-section>
+          <q-item-section side>
+            <q-spinner v-if="loadingIssueId === issue.id" color="primary" size="18px" class="q-mb-xs" />
+            <q-badge outline :color="STATUS_COLOR[issue.status]" class="pm-project-issue-status-badge">{{ STATUS_LABEL[issue.status] }}</q-badge>
+          </q-item-section>
+        </q-item>
+      </q-list>
+      <div v-else-if="!issueSearchLoading && !issueSearchError" class="text-grey-6 text-caption q-py-sm">제목이 일치하는 일감이 없습니다.</div>
+      <q-btn v-if="issueHasMore && !issueSearchError" flat color="primary" label="일감 더 보기" class="q-mt-sm"
+        :loading="issueSearchLoading" @click="void fetchIssueMatches(true)" />
+    </section>
+
     <IssueDetailDialog
       v-if="detailIssue"
       :key="detailIssue.id"
@@ -297,8 +297,8 @@ watch(() => search.value.trim(), query => {
   clearTimeout(issueSearchTimer)
   issueSearchController?.abort()
   ++issueSearchRequest
-  // Keep the previous results in place until the replacement arrives, so IME
-  // confirmation does not collapse the list above the project being clicked.
+  // Keep the previous issue results in place until the replacement arrives
+  // to avoid flicker while an IME composition is confirmed.
   if (!query) issueMatches.value = []
   issueHasMore.value = false
   issueSearchError.value = ''
