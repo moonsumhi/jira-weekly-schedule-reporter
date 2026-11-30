@@ -67,7 +67,11 @@ import type { CalendarOptions } from '@fullcalendar/core'
 import { useQuasar } from 'quasar'
 
 const props = defineProps<{ events: CalendarDDay[]; today: string; loading: boolean; loadFailed: boolean; errorMessage?: string }>()
-const emit = defineEmits<{ retry: []; create: [date: string] }>()
+const emit = defineEmits<{
+  retry: []
+  create: [date: string]
+  'range-change': [range: { start: string; end: string }]
+}>()
 const $q = useQuasar()
 const darkEventColors: Record<string, [string, string]> = {
   '#b42318': ['#552a2d', '#cf7775'],
@@ -91,8 +95,10 @@ function eventColors(color: string) {
 const calendar = ref<InstanceType<typeof FullCalendar>>()
 const container = ref<HTMLElement>()
 const monthTitle = ref('')
-const displayedMonth = ref(props.today.slice(0, 7))
-const monthEventCount = computed(() => props.events.filter(event => event.date.startsWith(displayedMonth.value)).length)
+const visibleStart = ref('')
+const visibleEnd = ref('')
+const monthEventCount = computed(() => props.events.filter(event =>
+  event.date >= visibleStart.value && event.date < visibleEnd.value).length)
 const initialDate = props.today
 const overflowOpen = ref(false)
 const overflowTarget = ref<HTMLElement | false>(false)
@@ -140,7 +146,22 @@ function createFromDateKey(event: KeyboardEvent) {
 
 const options = computed<CalendarOptions>(() => ({
   plugins: [dayGridPlugin, interactionPlugin],
-  initialView: 'dayGridMonth',
+  initialView: 'extendedMonth',
+  views: {
+    extendedMonth: {
+      type: 'dayGrid',
+      dateIncrement: { months: 1 },
+      visibleRange: currentDate => {
+        const year = currentDate.getUTCFullYear()
+        const month = currentDate.getUTCMonth()
+        const nextMonth = Date.UTC(year, month + 1, 1)
+        return {
+          start: new Date(Date.UTC(year, month, 1)),
+          end: new Date(nextMonth + 30 * 86_400_000),
+        }
+      },
+    },
+  },
   initialDate,
   now: props.today,
   timeZone: 'UTC', // All-day calendar dates must not shift with the browser's time zone.
@@ -183,8 +204,14 @@ const options = computed<CalendarOptions>(() => ({
     el.querySelector<HTMLElement>('.fc-daygrid-day-number')?.removeEventListener('keydown', createFromDateKey)
   },
   datesSet: info => {
-    monthTitle.value = info.view.title
-    displayedMonth.value = info.view.currentStart.toISOString().slice(0, 7)
+    monthTitle.value = new Intl.DateTimeFormat('ko-KR', { year: 'numeric', month: 'long', timeZone: 'UTC' })
+      .format(info.view.currentStart)
+    visibleStart.value = info.startStr.slice(0, 10)
+    visibleEnd.value = info.endStr.slice(0, 10)
+    emit('range-change', {
+      start: visibleStart.value,
+      end: visibleEnd.value,
+    })
   },
   events: props.events.map(event => ({
     id: event.id,

@@ -84,8 +84,9 @@
           </q-btn>
         </div>
         <div class="dash-card-body">
-          <DDayCalendar :events="calendarDDays" :today="todayISO" :loading="ddaysLoading || pmLoading || watchLoading"
-            :load-failed="ddaysLoadFailed || watchLoadFailed" :error-message="calendarLoadError" @retry="retryCalendar" @create="openDDayCreate">
+          <DDayCalendar :events="calendarDDays" :today="todayISO" :loading="ddaysLoading || pmLoading || calendarWatchLoading"
+            :load-failed="ddaysLoadFailed || calendarWatchLoadFailed" :error-message="calendarLoadError" @retry="retryCalendar" @create="openDDayCreate"
+            @range-change="loadCalendarWatch">
             <template #actions="{ event }">
               <template v-if="editableCalendarDDay(event.id)">
                 <q-btn v-close-popup flat dense no-caps color="primary" icon="edit" label="수정" @click="editCalendarDDay(event.id)" />
@@ -223,7 +224,7 @@ import DDayCalendar, { type CalendarDDay } from 'src/components/dashboard/DDayCa
 import MyWorkList from 'src/components/dashboard/MyWorkList.vue'
 import ProjectFilter from 'src/components/ProjectFilter.vue'
 import { buildMyWork, MY_WORK_SR_STATUSES, type MyWorkItem } from 'src/utils/myWork'
-import { DUTY_RANGE_DAYS, groupDutyPeriods, loadDashboardDuties, nextDutyPeriod, type DutyAssignment } from 'src/utils/dutyPeriods'
+import { groupDutyPeriods, loadDashboardDuties, nextDutyPeriod, type DutyAssignment } from 'src/utils/dutyPeriods'
 import { resolveDashboardLayout } from 'src/utils/dashboardLayout'
 import IssueDetailDialog from 'src/pages/pm/components/IssueDetailDialog.vue'
 
@@ -286,7 +287,6 @@ function dateStringDayKey(dateStr: string): number | null {
 
 // ── 당직 일정 ──────────────────────────────────────────────────────────────
 const watchLoading = ref(false)
-const watchLoadFailed = ref(false)
 const watchList = ref<DutyAssignment[]>([])
 
 const now = new Date()
@@ -301,15 +301,31 @@ function isMyWatchAssignee(assignee: string): boolean {
   return false
 }
 
-const myWatchList = computed(() => {
-  const lastDay = todayDayKey.value + DUTY_RANGE_DAYS * DAY_MS
-  return watchList.value.filter((w) => {
-    const startDay = dateStringDayKey(fmtDateKst(w.start))
-    const endDay = dateStringDayKey(fmtDateKst(w.end))
-    return startDay !== null && endDay !== null && endDay >= todayDayKey.value
-      && startDay <= lastDay && isMyWatchAssignee(w.assignee)
-  }).sort((a, b) => fmtDatetimeKst(a.start).localeCompare(fmtDatetimeKst(b.start)))
-})
+const calendarWatchList = ref<DutyAssignment[]>([])
+const calendarWatchLoading = ref(false)
+const calendarWatchLoadFailed = ref(false)
+const calendarWatchRange = ref<{ start: string; end: string } | null>(null)
+let calendarWatchRequest = 0
+
+async function loadCalendarWatch(range: { start: string; end: string }, retry = false) {
+  if (!retry && calendarWatchRange.value?.start === range.start && calendarWatchRange.value.end === range.end) return
+  calendarWatchRange.value = range
+  const request = ++calendarWatchRequest
+  calendarWatchLoading.value = true
+  calendarWatchLoadFailed.value = false
+  calendarWatchList.value = []
+  try {
+    const { data } = await api.get<DutyAssignment[]>('/watch', {
+      params: { start: `${range.start}T00:00:00+09:00`, end: `${range.end}T00:00:00+09:00` },
+      headers: { 'X-Background-Poll': '1' },
+    })
+    if (!disposed && request === calendarWatchRequest) calendarWatchList.value = data.filter(item => isMyWatchAssignee(item.assignee))
+  } catch {
+    if (!disposed && request === calendarWatchRequest) calendarWatchLoadFailed.value = true
+  } finally {
+    if (request === calendarWatchRequest) calendarWatchLoading.value = false
+  }
+}
 
 const dutyPeriods = computed(() => groupDutyPeriods(watchList.value.filter(w => isMyWatchAssignee(w.assignee))))
 const upcomingDutyPeriod = computed(() => nextDutyPeriod(dutyPeriods.value, clockNow.value))
@@ -325,7 +341,7 @@ function watchTime(startIso: string, endIso: string): string {
   return `${start.slice(11)} ~ ${endDate}${end.slice(11)}`
 }
 
-const dutyCalendarItems = computed<CalendarDDay[]>(() => myWatchList.value.map(w => {
+const dutyCalendarItems = computed<CalendarDDay[]>(() => calendarWatchList.value.map(w => {
   const date = fmtDateKst(w.start)
   return {
     id: `duty-${w.id}`, date, title: `당직 ${watchTime(w.start, w.end)}`,
@@ -333,19 +349,18 @@ const dutyCalendarItems = computed<CalendarDDay[]>(() => myWatchList.value.map(w
   }
 }))
 
-const calendarLoadError = computed(() => ddaysLoadFailed.value && watchLoadFailed.value
+const calendarLoadError = computed(() => ddaysLoadFailed.value && calendarWatchLoadFailed.value
   ? '일부 일정을 불러오지 못했습니다.'
-  : watchLoadFailed.value ? '당직 일정을 불러오지 못했습니다.' : 'D-Day를 불러오지 못했습니다.')
+  : calendarWatchLoadFailed.value ? '당직 일정을 불러오지 못했습니다.' : 'D-Day를 불러오지 못했습니다.')
 
 function retryCalendar() {
   if (ddaysLoadFailed.value) void loadDDays()
-  if (watchLoadFailed.value) void loadWatch()
+  if (calendarWatchLoadFailed.value && calendarWatchRange.value) void loadCalendarWatch(calendarWatchRange.value, true)
 }
 
 async function loadWatch(background = false) {
   if (watchLoading.value) return
   watchLoading.value = true
-  watchLoadFailed.value = false
   try {
     const data = await loadDashboardDuties(async (params) => {
       const response = await api.get<DutyAssignment[]>('/watch', {
@@ -356,7 +371,7 @@ async function loadWatch(background = false) {
     }, isMyWatchAssignee, clockNow.value)
     if (!disposed) watchList.value = data
   } catch {
-    if (!disposed) watchLoadFailed.value = true
+    // The calendar loads its visible range independently of the upcoming duty card.
   } finally {
     watchLoading.value = false
   }
@@ -479,14 +494,6 @@ const ddayColorOptions = Object.entries(ddayColorMap).map(([value]) => ({
   label: { red: '빨강', orange: '주황', yellow: '노랑', green: '초록', blue: '파랑', purple: '보라', teal: '청록', grey: '회색' }[value] ?? value,
 }))
 
-// dateStr 기준으로 오늘보다 daysAfter일 이상 지났으면 true
-function isDatePast(dateStr: string, daysAfter: number): boolean {
-  if (!dateStr) return false
-  const targetDay = dateStringDayKey(dateStr)
-  if (targetDay === null) return false
-  return todayDayKey.value > targetDay + daysAfter * DAY_MS
-}
-
 // 서버 점검일 override key와 완료된 D-Day만 일반 목록에서 제외한다.
 const visibleDDays = computed(() =>
   ddays.value.filter((d) => {
@@ -499,7 +506,7 @@ const visibleDDays = computed(() =>
 // (/pm/dashboard/my-issues는 이미 미완료, assignee = 나로 필터링되어 옴)
 const issueDDayItems = computed(() =>
   pmMyIssues.value
-    .filter((i) => i.showOnDashboard && i.dueDate && !isDatePast(i.dueDate.slice(0, 10), 0))
+    .filter((i) => i.showOnDashboard && i.dueDate)
     .map((i) => ({
       id: `issue-${i.id}`,
       title: `${i.projectKey ?? ''}-${i.number} ${i.title}`,
