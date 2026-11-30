@@ -287,4 +287,22 @@ watch(showMenu, (open) => {
 .mention-item--no-access :deep(.q-item__label) {
   color: #9e9e9e;
 }
+
+:global(body.body--dark .mention-dropdown) {
+  background: #1b2739;
+  color: #e2e8f0;
+  border-color: #475569;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+:global(body.body--dark .mention-dropdown .q-item:hover),
+:global(body.body--dark .mention-dropdown .q-item.q-item--active) {
+  background: #2b4261;
+  color: #f8fafc;
+}
+:global(body.body--dark .mention-dropdown .q-item__label--caption) {
+  color: #b6c5d8;
+}
+:global(body.body--dark .mention-dropdown .mention-item--no-access .q-item__label) {
+  color: #94a3b8;
+}
 </style>

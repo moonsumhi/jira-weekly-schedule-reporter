@@ -610,6 +610,25 @@ watch(() => props.modelValue, (newVal) => {
 }
 .slash-command-empty { padding: 16px; color: #64748b; font-size: 13px; }
 
+:global(body.body--dark .slash-command-menu) {
+  background: #1b2739;
+  color: #e2e8f0;
+  border: 1px solid #475569;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+:global(body.body--dark .slash-command-heading),
+:global(body.body--dark .slash-command-empty) {
+  color: #b6c5d8;
+}
+:global(body.body--dark .slash-command-menu .q-item:hover),
+:global(body.body--dark .slash-command-menu .q-item.q-item--active) {
+  background: #2b4261;
+  color: #f8fafc;
+}
+:global(body.body--dark .slash-command-menu .q-item__label--caption) {
+  color: #b6c5d8;
+}
+
 :deep(.toastui-editor-defaultUI) {
   border-radius: 4px;
   border-color: rgba(0, 0, 0, 0.22);

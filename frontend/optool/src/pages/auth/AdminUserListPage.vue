@@ -48,15 +48,19 @@
 
           <template #body-cell-permissions="props">
             <q-td :props="props">
-              <span v-if="props.row.isAdmin" class="text-grey-5 text-caption">전체 허용</span>
-              <div v-else class="row q-gutter-xs">
+              <span v-if="props.row.isAdmin" class="admin-menu-all text-caption">전체 허용</span>
+              <div v-else class="admin-menu-permissions row q-gutter-xs">
                 <q-badge
                   v-for="p in PERMISSION_OPTIONS"
                   :key="p.value"
-                  :color="props.row.permissions?.includes(p.value) ? 'primary' : 'grey-3'"
+                  class="menu-permission-badge"
+                  :class="props.row.permissions?.includes(p.value) ? 'menu-permission-badge--granted' : 'menu-permission-badge--denied'"
+                  :color="props.row.permissions?.includes(p.value) ? 'primary' : 'grey-6'"
                   :text-color="props.row.permissions?.includes(p.value) ? 'white' : 'grey-6'"
-                  outline
+                  :outline="!props.row.permissions?.includes(p.value)"
+                  :aria-label="`${p.label}: ${props.row.permissions?.includes(p.value) ? '허용' : '미할당'}`"
                 >
+                  <q-icon v-if="props.row.permissions?.includes(p.value)" name="check" size="12px" class="q-mr-xs" />
                   {{ p.label }}
                 </q-badge>
                 <q-badge
@@ -452,3 +456,20 @@ onMounted(async () => {
   void load()
 })
 </script>
+
+<style scoped>
+.admin-menu-all { color: #475569; font-weight: 600; }
+.menu-permission-badge { min-height: 20px; }
+
+:global(body.body--dark .admin-menu-all) { color: #cbd5e1; }
+:global(body.body--dark .admin-menu-permissions .menu-permission-badge--granted) {
+  background: #234c76 !important;
+  color: #e5f2ff !important;
+  border: 1px solid #6b9dd1;
+}
+:global(body.body--dark .admin-menu-permissions .menu-permission-badge--denied) {
+  background: #263244 !important;
+  color: #9baec5 !important;
+  border-color: #52637a !important;
+}
+</style>
