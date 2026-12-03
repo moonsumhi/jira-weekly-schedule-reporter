@@ -98,8 +98,12 @@ async function onExtend() {
 onMounted(() => {
   check()
   timer = setInterval(check, CHECK_INTERVAL_MS)
+  window.addEventListener('focus', check)
+  document.addEventListener('visibilitychange', check)
 })
 onUnmounted(() => {
   if (timer) clearInterval(timer)
+  window.removeEventListener('focus', check)
+  document.removeEventListener('visibilitychange', check)
 })
 </script>

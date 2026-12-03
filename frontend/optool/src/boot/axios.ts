@@ -46,7 +46,7 @@ export default defineBoot(({ app, router }) => {
     if (sameUser) return
     auth.me = null
     if (!nextToken) {
-      if (router.currentRoute.value.meta.requiresAuth) {
+      if (router.currentRoute.value.name !== 'auth') {
         void router.replace({ name: 'auth', query: { redirect: router.currentRoute.value.fullPath } })
       }
       return
@@ -125,7 +125,11 @@ export default defineBoot(({ app, router }) => {
 
       // 내부망 슬라이딩 세션: 요청마다 백엔드가 갱신된 토큰을 헤더로 내려주면 조용히 교체
       const refreshed = res.headers?.['x-refreshed-token']
-      if (typeof refreshed === 'string' && refreshed && refreshed !== auth.token) {
+      const requestToken = res.config.headers?.Authorization
+      if (typeof refreshed === 'string' && refreshed && auth.token
+        && requestToken === `Bearer ${auth.token}`
+        && localStorage.getItem('accessToken') === auth.token
+        && refreshed !== auth.token) {
         auth.setToken(refreshed)
       }
 
