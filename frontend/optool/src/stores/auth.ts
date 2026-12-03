@@ -18,24 +18,25 @@ export type UserMe = {
 }
 
 /** JWT의 exp/iat(초) 클레임을 epoch ms로 반환. 디코드 실패 시 둘 다 null. */
-function decodeTokenClaims(t: string): { exp: number | null; iat: number | null } {
+function decodeTokenClaims(t: string): { exp: number | null; iat: number | null; sub: string | null } {
   try {
     const payload = t.split('.')[1]
-    if (!payload) return { exp: null, iat: null }
+    if (!payload) return { exp: null, iat: null, sub: null }
     const base64 = payload.replace(/-/g, '+').replace(/_/g, '/')
-    const json = JSON.parse(decodeURIComponent(escape(window.atob(base64)))) as { exp?: number; iat?: number }
+    const json = JSON.parse(decodeURIComponent(escape(window.atob(base64)))) as { exp?: number; iat?: number; sub?: string }
     return {
       exp: typeof json.exp === 'number' ? json.exp * 1000 : null,
       iat: typeof json.iat === 'number' ? json.iat * 1000 : null,
+      sub: typeof json.sub === 'string' ? json.sub : null,
     }
   } catch {
-    return { exp: null, iat: null }
+    return { exp: null, iat: null, sub: null }
   }
 }
 
 export const useAuthStore = defineStore('auth', () => {
   const token = ref<string | null>(localStorage.getItem('accessToken'))
-  const initialClaims = token.value ? decodeTokenClaims(token.value) : { exp: null, iat: null }
+  const initialClaims = token.value ? decodeTokenClaims(token.value) : { exp: null, iat: null, sub: null }
   const tokenExpiresAt = ref<number | null>(initialClaims.exp)
   const tokenIssuedAt = ref<number | null>(initialClaims.iat)
   const me = ref<UserMe | null>(null)
@@ -103,9 +104,11 @@ export const useAuthStore = defineStore('auth', () => {
     if (!force && me.value && Date.now() - meFetchedAt < 30_000) {
       return me.value
     }
+    const requestedToken = token.value
     const res = await api.get<UserMe>('/auth/me', {
       headers: authHeader(),
     })
+    if (!token.value || decodeTokenClaims(token.value).sub !== decodeTokenClaims(requestedToken).sub) return me.value
     me.value = res.data
     meFetchedAt = Date.now()
     return me.value
@@ -169,10 +172,11 @@ export const useAuthStore = defineStore('auth', () => {
    */
   async function bootstrap() {
     if (!token.value) return
+    const bootToken = token.value
     try {
       await fetchMe()
     } catch {
-      logout()
+      if (token.value === bootToken) logout()
     }
   }
 
