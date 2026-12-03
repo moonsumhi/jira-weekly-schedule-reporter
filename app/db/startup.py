@@ -20,7 +20,6 @@ _SYSTEM_MENUS = [
     {"slug": "asset",    "title": "자산",        "icon": "fa-solid fa-computer",   "sort_order": 3},
     {"slug": "watch",    "title": "당직 시간표", "icon": "fa-solid fa-clock",      "sort_order": 4},
     {"slug": "board",    "title": "게시판",      "icon": "fa-solid fa-clipboard-list", "sort_order": 5},
-    {"slug": "calendar", "title": "팀캘린더",    "icon": "fa-solid fa-calendar",   "sort_order": 6},
     {"slug": "pm",           "title": "스케줄 관리",  "icon": "fa-solid fa-diagram-project",  "sort_order": 7},
     {"slug": "sr",           "title": "SR",           "icon": "fa-solid fa-paper-plane",      "sort_order": 8},
     {"slug": "server_check", "title": "서버 점검",    "icon": "fa-solid fa-server",           "sort_order": 10},
@@ -122,8 +121,6 @@ async def seed_system_menus() -> None:
                 "is_system": True,
                 "created_at": datetime.now(timezone.utc),
             })
-        elif sm["slug"] == "calendar" and existing.get("link"):
-            await menus_col.update_one({"slug": "calendar"}, {"$unset": {"link": ""}})
         elif sm["slug"] == "pm" and existing.get("title") == "PM":
             await menus_col.update_one({"slug": "pm"}, {"$set": {"title": "스케줄 관리"}})
         elif sm["slug"] == "spaces" and existing.get("title") == "조직·공간관리":
@@ -136,6 +133,8 @@ async def seed_system_menus() -> None:
     await menus_col.delete_one({"slug": "account"})
     # 마이페이지는 하단 사용자 카드로 진입하므로 사이드바 메뉴에서 제거
     await menus_col.delete_one({"slug": "my-page"})
+    # 팀 캘린더는 메뉴에서 사용하지 않으므로 기존 시스템 메뉴도 정리한다.
+    await menus_col.delete_one({"slug": "calendar"})
 
     # 구 SR 개별 메뉴 제거 (sr 상위 메뉴로 통합)
     for old_slug in ("sr-new", "sr-my", "sr-manage"):
@@ -467,7 +466,6 @@ _SYSTEM_MENU_EXTRAS: dict[str, dict] = {
         ],
     },
     "watch":      {"link": "/watch/timetable"},
-    "calendar":   {"link": "/calendar"},
     "pm": {
         "submenus": [
             {"title": "대시보드", "icon": "fa-solid fa-gauge",            "link": "/pm/dashboard"},
@@ -508,7 +506,7 @@ _SYSTEM_MENU_EXTRAS: dict[str, dict] = {
 
 
 async def seed_system_menu_extras() -> None:
-    """시스템 메뉴에 link / submenus 초기값을 설정한다 (필드가 없을 때만)."""
+    """새 시스템 하위 메뉴를 기존 사용자 설정을 유지하며 DB에 동기화한다."""
     menus_col = MongoClientManager.get_menus_collection()
     for slug, extras in _SYSTEM_MENU_EXTRAS.items():
         doc = await menus_col.find_one({"slug": slug})
@@ -517,8 +515,17 @@ async def seed_system_menu_extras() -> None:
         update: dict = {}
         if "link" in extras and not doc.get("link"):
             update["link"] = extras["link"]
-        if "submenus" in extras and not doc.get("submenus"):
-            update["submenus"] = extras["submenus"]
+        if "submenus" in extras:
+            current = doc.get("submenus") or []
+            existing_links = {item.get("link") for item in current if isinstance(item, dict)}
+            added = [deepcopy(item) for item in extras["submenus"] if item["link"] not in existing_links]
+            if added:
+                update["submenus"] = [*current, *added]
+                # sub_order가 지정돼 있어도 새 항목은 숨김 목록이 아닌 실제 메뉴에 표시한다.
+                if doc.get("sub_order"):
+                    order = list(doc["sub_order"])
+                    order.extend(item["link"] for item in added if item["link"] not in order)
+                    update["sub_order"] = order
         if update:
             await menus_col.update_one({"slug": slug}, {"$set": update})
 
