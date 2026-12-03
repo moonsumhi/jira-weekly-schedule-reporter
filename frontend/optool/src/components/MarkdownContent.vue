@@ -25,11 +25,11 @@ const rendered = computed(() => {
 .markdown-content :deep(ol) { margin: 0.4em 0; padding-left: 1.4em; }
 .markdown-content :deep(li) { margin: 0.15em 0; }
 .markdown-content :deep(code) {
-  background: #f1f3f4; border-radius: 3px; padding: 1px 5px;
+  background: var(--bo-surface-subtle); color: var(--bo-text); border-radius: 3px; padding: 1px 5px;
   font-family: monospace; font-size: 0.9em;
 }
 .markdown-content :deep(pre) {
-  background: #f1f3f4; border-radius: 6px; padding: 0.75em 1em;
+  background: var(--bo-surface-subtle); color: var(--bo-text); border-radius: 6px; padding: 0.75em 1em;
   overflow-x: auto; margin: 0.5em 0;
 }
 .markdown-content :deep(pre code) { background: none; padding: 0; }
