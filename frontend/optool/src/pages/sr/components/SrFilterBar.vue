@@ -459,6 +459,8 @@ function applyPreset(field: DateField, preset: string) {
   if (field === 'created')      { f.createdFrom = from;         f.createdTo = to }
   else if (field === 'dueDate') { f.dueDateFrom = from;         f.dueDateTo = to }
   else                          { f.plannedDueDateFrom = from;  f.plannedDueDateTo = to }
+  // 날짜 바로가기도 즉시 적용해 조회 조건과 해제 가능한 칩을 함께 갱신한다.
+  onApply()
 }
 
 function isPresetActive(field: DateField, preset: string): boolean {
