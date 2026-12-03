@@ -3,7 +3,7 @@
     <div v-if="label" class="tui-label q-mb-xs">
       {{ label }}<span v-if="required" class="text-negative q-ml-xs">*</span>
     </div>
-    <div ref="editorEl" />
+    <div ref="editorEl" @click="focusEditorFromEmptyArea" />
     <q-card v-if="slashCommands && slashVisible" class="slash-command-menu" :style="slashMenuStyle" @mousedown.prevent>
       <div class="slash-command-heading">블록 삽입</div>
       <q-list v-if="filteredSlashCommands.length" dense>
@@ -356,6 +356,14 @@ function handleEditorFocusout() {
 }
 
 const editorMinHeight = `${Math.max((props.rows ?? 4) * 36, 160)}px`
+
+function focusEditorFromEmptyArea(event: MouseEvent) {
+  const target = event.target
+  if (!(target instanceof HTMLElement)) return
+  if (!target.closest('.toastui-editor-ww-container, .toastui-editor-md-container')) return
+  if (target.closest('.ProseMirror, textarea, button, a, [contenteditable="true"]')) return
+  editor?.focus()
+}
 
 function updateEditorPlaceholder() {
   const text = props.placeholder ?? '내용을 입력하세요. (마크다운 문법 지원: # 제목, **굵게**, - 목록)'
