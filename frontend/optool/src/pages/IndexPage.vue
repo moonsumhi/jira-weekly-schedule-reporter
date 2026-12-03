@@ -86,14 +86,14 @@
         <div class="dash-card-body">
           <DDayCalendar :events="calendarDDays" :today="todayISO" :loading="ddaysLoading || pmLoading || calendarWatchLoading"
             :load-failed="ddaysLoadFailed || calendarWatchLoadFailed" :error-message="calendarLoadError" @retry="retryCalendar" @create="openDDayCreate"
-            @range-change="loadCalendarWatch">
+            @range-change="onCalendarRangeChange">
             <template #actions="{ event }">
               <template v-if="editableCalendarDDay(event.id)">
                 <q-btn v-close-popup flat dense no-caps color="primary" icon="edit" label="수정" @click="editCalendarDDay(event.id)" />
                 <q-btn v-close-popup flat dense no-caps color="negative" icon="delete_outline" label="삭제" @click="deleteCalendarDDay(event.id)" />
               </template>
               <template v-else-if="event.id === 'inspection'">
-                <q-btn v-if="canInspect" v-close-popup flat dense no-caps color="primary" label="내 점검 작업" :to="{ path: '/inspection/tasks', query: { mine: '1' } }" />
+                <q-btn v-if="canInspect" v-close-popup flat dense no-caps color="primary" label="내 점검 작업" :to="{ path: '/inspection/tasks', query: { mine: '1', month: calendarMonth } }" />
                 <q-btn v-if="auth.me?.isAdmin" v-close-popup flat dense no-caps color="primary" icon="edit" label="점검일 수정" @click="openInspectionEdit" />
                 <q-btn v-if="auth.me?.isAdmin && inspectionOverridden" v-close-popup flat dense no-caps color="primary" label="자동 계산으로 초기화" @click="resetInspection" />
               </template>
@@ -214,7 +214,7 @@ import { fetchDDays, fetchDDayAudience, createDDay, patchDDay, deleteDDay, compl
 import { type Issue } from 'src/services/pm/issue'
 import { listAllSRs, type SRListItem } from 'src/services/sr'
 import { getPrefs, savePrefs, type ColPreset, type CardSize } from 'src/services/prefs'
-import { getInspectionTasks, thisMonth } from 'src/services/inspection'
+import { getInspectionTasks } from 'src/services/inspection'
 import { listWeeklyReports, listMonthlyReports } from 'src/services/pm/reports'
 import { getIsoWeekKst, getIsoWeekPeriodKst, getCalendarMonthKst, fmtDateKst, fmtDatetimeKst } from 'src/utils/time/kst'
 import { getErrorMessage } from 'src/utils/http/error'
@@ -289,8 +289,6 @@ function dateStringDayKey(dateStr: string): number | null {
 const watchLoading = ref(false)
 const watchList = ref<DutyAssignment[]>([])
 
-const now = new Date()
-
 function isMyWatchAssignee(assignee: string): boolean {
   const fullName = (auth.me?.fullName || '').trim()
   const email = (auth.me?.email || '').trim()
@@ -305,7 +303,16 @@ const calendarWatchList = ref<DutyAssignment[]>([])
 const calendarWatchLoading = ref(false)
 const calendarWatchLoadFailed = ref(false)
 const calendarWatchRange = ref<{ start: string; end: string } | null>(null)
+const calendarMonth = ref(todayISO.value.slice(0, 7))
 let calendarWatchRequest = 0
+
+function onCalendarRangeChange(range: { start: string; end: string; month: string }) {
+  if (calendarMonth.value !== range.month) {
+    calendarMonth.value = range.month
+    void loadInspectionPending(range.month)
+  }
+  void loadCalendarWatch(range)
+}
 
 async function loadCalendarWatch(range: { start: string; end: string }, retry = false) {
   if (!retry && calendarWatchRange.value?.start === range.start && calendarWatchRange.value.end === range.end) return
@@ -382,13 +389,20 @@ const INSPECTION_KEY_PREFIX = '서버 점검일'
 const inspectionPending = ref(0)
 const inspectionLoadFailed = ref(false)
 const canInspect = computed(() => auth.me?.isAdmin || auth.me?.permissions?.includes('server_check'))
-async function loadInspectionPending() {
+let inspectionRequest = 0
+async function loadInspectionPending(month = calendarMonth.value) {
   if (!canInspect.value) return
+  const request = ++inspectionRequest
+  inspectionPending.value = 0
+  inspectionLoadFailed.value = false
   try {
-    const result = await getInspectionTasks(thisMonth())
-    inspectionPending.value = result.items.filter(t => t.state === 'ACTIVE' && t.issue.status !== 'DONE' && t.issue.assigneeId === auth.me?.id).length
-    inspectionLoadFailed.value = false
-  } catch { inspectionLoadFailed.value = true }
+    const result = await getInspectionTasks(month)
+    if (request !== inspectionRequest || disposed) return
+    inspectionPending.value = result.items.filter(t => (month === todayISO.value.slice(0, 7) || t.month === month)
+      && t.state === 'ACTIVE' && t.issue.status !== 'DONE' && t.issue.assigneeId === auth.me?.id).length
+  } catch {
+    if (request === inspectionRequest && !disposed) inspectionLoadFailed.value = true
+  }
 }
 
 
@@ -411,9 +425,7 @@ function thirdThursdayOf(year: number, month: number): string {
 }
 
 const inspectionOverrideKey = computed(() => {
-  const y = now.getFullYear()
-  const m = String(now.getMonth() + 1).padStart(2, '0')
-  return `${INSPECTION_KEY_PREFIX} ${y}-${m}`
+  return `${INSPECTION_KEY_PREFIX} ${calendarMonth.value}`
 })
 
 const inspectionOverrideDDay = computed(() =>
@@ -422,13 +434,13 @@ const inspectionOverrideDDay = computed(() =>
 
 const inspectionOverridden = computed(() => !!inspectionOverrideDDay.value)
 
-const inspectionDate = computed(() =>
-  inspectionOverrideDDay.value?.date ?? thirdThursdayOf(now.getFullYear(), now.getMonth())
-)
+const inspectionDate = computed(() => inspectionOverrideDDay.value?.date ??
+  thirdThursdayOf(Number(calendarMonth.value.slice(0, 4)), Number(calendarMonth.value.slice(5, 7)) - 1))
 
 const showInspectionDay = computed(() => {
   const date = inspectionDate.value
   if (!date) return false
+  if (calendarMonth.value !== todayISO.value.slice(0, 7)) return true
   const today = new Date()
   today.setHours(0, 0, 0, 0)
   const parts = date.split('-')
@@ -970,6 +982,10 @@ onUnmounted(() => {
 .dash-card-body {
   flex: 1;
   min-height: 0;
+  overflow-y: auto;
+}
+
+.calendar-card .dash-card-body {
   overflow-y: auto;
 }
 

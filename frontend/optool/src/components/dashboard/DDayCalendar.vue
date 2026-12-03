@@ -70,7 +70,7 @@ const props = defineProps<{ events: CalendarDDay[]; today: string; loading: bool
 const emit = defineEmits<{
   retry: []
   create: [date: string]
-  'range-change': [range: { start: string; end: string }]
+  'range-change': [range: { start: string; end: string; month: string }]
 }>()
 const $q = useQuasar()
 const darkEventColors: Record<string, [string, string]> = {
@@ -95,10 +95,9 @@ function eventColors(color: string) {
 const calendar = ref<InstanceType<typeof FullCalendar>>()
 const container = ref<HTMLElement>()
 const monthTitle = ref('')
-const visibleStart = ref('')
-const visibleEnd = ref('')
+const displayedMonth = ref(props.today.slice(0, 7))
 const monthEventCount = computed(() => props.events.filter(event =>
-  event.date >= visibleStart.value && event.date < visibleEnd.value).length)
+  event.date.startsWith(displayedMonth.value)).length)
 const initialDate = props.today
 const overflowOpen = ref(false)
 const overflowTarget = ref<HTMLElement | false>(false)
@@ -146,28 +145,13 @@ function createFromDateKey(event: KeyboardEvent) {
 
 const options = computed<CalendarOptions>(() => ({
   plugins: [dayGridPlugin, interactionPlugin],
-  initialView: 'extendedMonth',
-  views: {
-    extendedMonth: {
-      type: 'dayGrid',
-      dateIncrement: { months: 1 },
-      visibleRange: currentDate => {
-        const year = currentDate.getUTCFullYear()
-        const month = currentDate.getUTCMonth()
-        const nextMonth = Date.UTC(year, month + 1, 1)
-        return {
-          start: new Date(Date.UTC(year, month, 1)),
-          end: new Date(nextMonth + 30 * 86_400_000),
-        }
-      },
-    },
-  },
+  initialView: 'dayGridMonth',
   initialDate,
   now: props.today,
   timeZone: 'UTC', // All-day calendar dates must not shift with the browser's time zone.
   locale: koLocale,
   headerToolbar: false,
-  height: '100%',
+  height: 'auto',
   fixedWeekCount: false,
   firstDay: 0,
   dayMaxEvents: 1,
@@ -204,13 +188,12 @@ const options = computed<CalendarOptions>(() => ({
     el.querySelector<HTMLElement>('.fc-daygrid-day-number')?.removeEventListener('keydown', createFromDateKey)
   },
   datesSet: info => {
-    monthTitle.value = new Intl.DateTimeFormat('ko-KR', { year: 'numeric', month: 'long', timeZone: 'UTC' })
-      .format(info.view.currentStart)
-    visibleStart.value = info.startStr.slice(0, 10)
-    visibleEnd.value = info.endStr.slice(0, 10)
+    monthTitle.value = info.view.title
+    displayedMonth.value = info.view.currentStart.toISOString().slice(0, 7)
     emit('range-change', {
-      start: visibleStart.value,
-      end: visibleEnd.value,
+      start: info.startStr.slice(0, 10),
+      end: info.endStr.slice(0, 10),
+      month: displayedMonth.value,
     })
   },
   events: props.events.map(event => ({
@@ -251,12 +234,12 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.dday-calendar { display: flex; flex-direction: column; min-height: 0; height: 100%; color: var(--bo-text); }
+.dday-calendar { display: flex; flex-direction: column; min-height: 0; height: auto; color: var(--bo-text); }
 .calendar-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 12px; }
 .calendar-toolbar h3 { margin: 0; font-size: 18px; line-height: 1.45; font-weight: 650; }
 .calendar-navigation { display: flex; align-items: center; gap: 4px; }
 .calendar-notice { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 4px; margin-bottom: 8px; color: var(--bo-muted); font-size: 12px; }
-.calendar-month { flex: 1; min-height: 230px; }
+.calendar-month { flex: none; min-height: 230px; }
 .calendar-month :deep(.fc) { --fc-border-color: var(--bo-border); --fc-today-bg-color: var(--bo-accent-soft); --fc-neutral-bg-color: var(--bo-surface-subtle); --fc-page-bg-color: var(--bo-surface); font-size: 12px; }
 .calendar-month :deep(.fc-col-header-cell) { padding: 4px 0; background: var(--bo-surface-subtle); color: var(--bo-secondary); font-weight: 600; }
 .calendar-month :deep(.fc-daygrid-day-number) { padding: 4px 6px; color: var(--bo-secondary); font-variant-numeric: tabular-nums; text-decoration: none; }
@@ -268,11 +251,11 @@ onUnmounted(() => {
 .calendar-month :deep(.fc-day-sun .fc-daygrid-day-number) { color: #b42318; }
 .calendar-month :deep(.fc-day-sat .fc-col-header-cell-cushion),
 .calendar-month :deep(.fc-day-sat .fc-daygrid-day-number) { color: var(--bo-accent-ink); }
-.calendar-month :deep(.fc-daygrid-event) { border-radius: 4px; padding: 2px 3px; margin: 1px 3px; cursor: pointer; }
+.calendar-month :deep(.fc-daygrid-event) { border-radius: 4px; padding: 1px 3px; margin: 1px 2px; cursor: pointer; }
 .calendar-month :deep(.fc-daygrid-event:focus-visible) { outline: 2px solid var(--bo-accent-ink); outline-offset: 2px; }
-.calendar-event { display: flex; flex-direction: column; min-width: 0; font-size: 11px; line-height: 1.4; }
-.calendar-event-dday { font-weight: 700; font-variant-numeric: tabular-nums; }
-.calendar-event-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.calendar-event { display: flex; align-items: center; gap: 4px; min-width: 0; font-size: 10px; line-height: 1.25; white-space: nowrap; }
+.calendar-event-dday { flex-shrink: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+.calendar-event-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .calendar-month :deep(.fc-daygrid-more-link) { color: var(--bo-accent-ink); padding: 2px 4px; font-weight: 600; }
 .calendar-overflow { width: 300px; color: var(--bo-text); background: var(--bo-surface); }
 .calendar-overflow-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--bo-border); font-size: 13px; }
