@@ -150,7 +150,7 @@
           <div class="col-12 col-sm-6 col-md-4">
             <q-select
               :model-value="localFilter.requesterDepartment"
-              @update:model-value="localFilter.requesterDepartment = $event ?? []"
+              @update:model-value="updateFilter('requesterDepartment', $event ?? [])"
               label="요청 부서" outlined dense clearable bg-color="white"
               :options="filteredOptions.requesterDepartments" :loading="optionsLoading"
               multiple use-chips use-input input-debounce="0"
@@ -165,7 +165,7 @@
           <div class="col-12 col-sm-6 col-md-4">
             <q-select
               :model-value="localFilter.requesterName"
-              @update:model-value="localFilter.requesterName = $event ?? []"
+              @update:model-value="updateFilter('requesterName', $event ?? [])"
               label="요청자" outlined dense clearable bg-color="white"
               :options="filteredOptions.requesterNames" :loading="optionsLoading"
               multiple use-chips use-input input-debounce="0"
@@ -180,7 +180,7 @@
           <div class="col-12 col-sm-6 col-md-4">
             <q-select
               :model-value="localFilter.requestType"
-              @update:model-value="localFilter.requestType = $event ?? []"
+              @update:model-value="updateFilter('requestType', $event ?? [])"
               label="SR 유형" outlined dense clearable bg-color="white"
               :options="requestTypeOptions" emit-value map-options multiple use-chips
             >
@@ -190,7 +190,7 @@
           <div class="col-12 col-sm-6 col-md-4">
             <q-select
               :model-value="localFilter.relatedSystem"
-              @update:model-value="localFilter.relatedSystem = $event ?? []"
+              @update:model-value="updateFilter('relatedSystem', $event ?? [])"
               label="관련 시스템" outlined dense clearable bg-color="white"
               :options="filteredOptions.relatedSystems" :loading="optionsLoading"
               multiple use-chips use-input input-debounce="0"
@@ -205,7 +205,7 @@
           <div class="col-12 col-sm-6 col-md-4">
             <q-select
               :model-value="localFilter.assigneeId"
-              @update:model-value="localFilter.assigneeId = $event ?? []"
+              @update:model-value="updateFilter('assigneeId', $event ?? [])"
               label="담당자" outlined dense clearable bg-color="white"
               :options="filteredUserOptions"
               emit-value map-options
@@ -221,7 +221,7 @@
           <div class="col-12 col-sm-6 col-md-4">
             <q-select
               :model-value="localFilter.priority"
-              @update:model-value="localFilter.priority = $event ?? []"
+              @update:model-value="updateFilter('priority', $event ?? [])"
               label="중요도" outlined dense clearable bg-color="white"
               :options="priorityOptions" emit-value map-options multiple use-chips
             >
@@ -246,9 +246,17 @@
               />
             </div>
             <div class="row items-center no-wrap q-gutter-xs">
-              <q-input v-model="localFilter.createdFrom" type="date" outlined dense clearable bg-color="white" style="flex:1;min-width:0" />
+              <q-input
+                :model-value="localFilter.createdFrom"
+                @update:model-value="updateFilter('createdFrom', String($event ?? ''))"
+                type="date" outlined dense clearable bg-color="white" style="flex:1;min-width:0"
+              />
               <span class="text-grey-5">~</span>
-              <q-input v-model="localFilter.createdTo" type="date" outlined dense clearable bg-color="white" style="flex:1;min-width:0" />
+              <q-input
+                :model-value="localFilter.createdTo"
+                @update:model-value="updateFilter('createdTo', String($event ?? ''))"
+                type="date" outlined dense clearable bg-color="white" style="flex:1;min-width:0"
+              />
             </div>
             <div v-if="hasDateError('created')" class="text-negative text-caption q-mt-xs">
               시작일이 종료일보다 늦습니다.
@@ -268,9 +276,17 @@
               />
             </div>
             <div class="row items-center no-wrap q-gutter-xs">
-              <q-input v-model="localFilter.dueDateFrom" type="date" outlined dense clearable bg-color="white" style="flex:1;min-width:0" />
+              <q-input
+                :model-value="localFilter.dueDateFrom"
+                @update:model-value="updateFilter('dueDateFrom', String($event ?? ''))"
+                type="date" outlined dense clearable bg-color="white" style="flex:1;min-width:0"
+              />
               <span class="text-grey-5">~</span>
-              <q-input v-model="localFilter.dueDateTo" type="date" outlined dense clearable bg-color="white" style="flex:1;min-width:0" />
+              <q-input
+                :model-value="localFilter.dueDateTo"
+                @update:model-value="updateFilter('dueDateTo', String($event ?? ''))"
+                type="date" outlined dense clearable bg-color="white" style="flex:1;min-width:0"
+              />
             </div>
             <div v-if="hasDateError('dueDate')" class="text-negative text-caption q-mt-xs">
               시작일이 종료일보다 늦습니다.
@@ -290,9 +306,17 @@
               />
             </div>
             <div class="row items-center no-wrap q-gutter-xs">
-              <q-input v-model="localFilter.plannedDueDateFrom" type="date" outlined dense clearable bg-color="white" style="flex:1;min-width:0" />
+              <q-input
+                :model-value="localFilter.plannedDueDateFrom"
+                @update:model-value="updateFilter('plannedDueDateFrom', String($event ?? ''))"
+                type="date" outlined dense clearable bg-color="white" style="flex:1;min-width:0"
+              />
               <span class="text-grey-5">~</span>
-              <q-input v-model="localFilter.plannedDueDateTo" type="date" outlined dense clearable bg-color="white" style="flex:1;min-width:0" />
+              <q-input
+                :model-value="localFilter.plannedDueDateTo"
+                @update:model-value="updateFilter('plannedDueDateTo', String($event ?? ''))"
+                type="date" outlined dense clearable bg-color="white" style="flex:1;min-width:0"
+              />
             </div>
             <div v-if="hasDateError('plannedDate')" class="text-negative text-caption q-mt-xs">
               시작일이 종료일보다 늦습니다.
@@ -476,24 +500,18 @@ function hasDateError(field: DateField): boolean {
   return !!(from && to && from > to)
 }
 
-// ── 상세 필터 활성 수 (로컬 드래프트 기준, 토글 제외) ────────────────────
+// ── 상세 필터 활성 수 (실제 적용된 칩 기준, 빠른 토글 제외) ──────────────
 
-const advancedFilterCount = computed(() => {
-  const f = localFilter.value
-  let n = 0
-  if (f.requesterDepartment.length)                        n++
-  if (f.requesterName.length)                              n++
-  if (f.requestType.length)                                n++
-  if (f.relatedSystem.length)                              n++
-  if (f.assigneeId.length)                                 n++
-  if (f.priority.length)                                   n++
-  if (f.createdFrom || f.createdTo)                 n++
-  if (f.dueDateFrom || f.dueDateTo)                 n++
-  if (f.plannedDueDateFrom || f.plannedDueDateTo)   n++
-  return n
-})
+const advancedFilterCount = computed(() =>
+  props.activeChips.filter(chip => !['isUrgent', 'isDelayed', 'myAssigned'].includes(chip.key)).length,
+)
 
 // ── 이벤트 핸들러 ────────────────────────────────────────────────────────
+
+function updateFilter<K extends keyof SrFilterState>(key: K, value: SrFilterState[K]) {
+  localFilter.value[key] = value
+  onApply()
+}
 
 function onApply() {
   if (hasDateError('created') || hasDateError('dueDate') || hasDateError('plannedDate')) return
