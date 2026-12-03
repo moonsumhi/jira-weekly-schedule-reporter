@@ -137,8 +137,9 @@ const detailOpen  = ref(false)
 const detailIssue = ref<Issue | null>(null)
 
 function isWorkStatusIssue(issue: Issue): boolean {
-  // API에서 하위 Task가 없는 Epic만 반환한다.
-  return issue.type === 'EPIC' || issue.type === 'TASK' || issue.type === 'SUB_TASK'
+  // API에서 하위 Task가 없는 Epic만 반환하며, 나머지 이슈 타입은 모두 표시한다.
+  return issue.type === 'EPIC' || issue.type === 'STORY' || issue.type === 'TASK'
+    || issue.type === 'BUG' || issue.type === 'SUB_TASK'
 }
 
 function workStatusAssigneeId(issue: Issue): string {
@@ -200,7 +201,9 @@ function calendarIssueTitle(issue: Issue): string {
   return issue.title
 }
 
-const ISSUE_TYPE_LABEL: Partial<Record<Issue['type'], string>> = { EPIC: 'Epic', TASK: 'Task', SUB_TASK: 'Sub-task' }
+const ISSUE_TYPE_LABEL: Record<Issue['type'], string> = {
+  EPIC: 'Epic', STORY: 'Story', TASK: 'Task', BUG: 'Bug', SUB_TASK: 'Sub-task',
+}
 
 function calendarEventContent(arg: EventContentArg): { domNodes: Node[] } {
   const issue = (arg.event.extendedProps as { issue?: Issue }).issue
