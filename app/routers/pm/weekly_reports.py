@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
-from typing import List, Optional
+import re
+from datetime import date, datetime, time, timedelta, timezone
+from typing import List, Literal, Optional
 
 from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -318,17 +319,61 @@ def _write_items_table(ws, items: list, start_row: int, hf, hfont, alt):
 # CRUD
 # ════════════════════════════════════════════════════════════════════
 
-@router.get("", response_model=List[WeeklyReportOut])
-async def list_weekly_reports(
-    year: Optional[int] = Query(None),
-    week: Optional[int] = Query(None),
-    current_user: UserPublic = Depends(get_current_user),
-):
-    _require_pm(current_user)
-    col = MongoClientManager.get_pm_weekly_reports_collection()
+_WEEKLY_CONTENT_FIELDS = (
+    "admin_comment",
+    *(f"manual_items.{field}" for field in (
+        "title", "content", "impact", "action_plan", "background", "options", "requested_decision",
+    )),
+    *(f"{items}.{field}" for items in ("all_items", "upcoming_items") for field in ("title", "epic_title")),
+    *(f"sr_summary.{items}.{field}"
+      for items in ("new_this_week", "completed_this_week", "pending_items", "open_items")
+      for field in ("title", "sr_no")),
+)
+
+
+def _weekly_report_query(
+    year: Optional[int] = Query(None, ge=1, le=9999),
+    week: Optional[int] = Query(None, ge=1, le=53),
+    title: Optional[str] = Query(None, max_length=255),
+    search: Optional[str] = Query(None, max_length=255),
+    search_in: Literal["all", "title", "content"] = Query("all"),
+    date_from: Optional[date] = Query(None),
+    date_to: Optional[date] = Query(None),
+    status: Optional[Literal["DRAFT", "REVIEWING", "CONFIRMED"]] = Query(None),
+) -> dict:
+    """Use identical filters for the list and Excel, including overlapping periods."""
+    if date_from and date_to and date_from > date_to:
+        raise HTTPException(status_code=422, detail="시작일은 종료일보다 늦을 수 없습니다.")
     q: dict = {"deleted_at": None}
     if year: q["report_year"] = year
     if week: q["report_week"] = week
+    if title and title.strip():
+        q["title"] = {"$regex": re.escape(title.strip()), "$options": "i"}
+    if search and search.strip():
+        fields = (("title",) if search_in == "title" else _WEEKLY_CONTENT_FIELDS
+                  if search_in == "content" else ("title", *_WEEKLY_CONTENT_FIELDS))
+        pattern = {"$regex": re.escape(search.strip()), "$options": "i"}
+        # Keep the search OR separate from the legacy-draft status OR below.
+        q["$and"] = [{"$or": [{field: pattern} for field in fields]}]
+    # Report periods are calendar dates stored at UTC midnight (also used by creation/export).
+    if date_from:
+        q["end_date"] = {"$gte": datetime.combine(date_from, time.min, timezone.utc)}
+    if date_to:
+        q["start_date"] = {"$lte": datetime.combine(date_to, time.max, timezone.utc)}
+    if status == "DRAFT":
+        q["$or"] = [{"status": "DRAFT"}, {"status": {"$exists": False}}]
+    elif status:
+        q["status"] = status
+    return q
+
+
+@router.get("", response_model=List[WeeklyReportOut])
+async def list_weekly_reports(
+    current_user: UserPublic = Depends(get_current_user),
+    q: dict = Depends(_weekly_report_query),
+):
+    _require_pm(current_user)
+    col = MongoClientManager.get_pm_weekly_reports_collection()
     docs = await col.find(q).sort([("report_year", -1), ("report_week", -1)]).to_list(None)
     result = []
     for doc in docs:
@@ -341,18 +386,14 @@ async def list_weekly_reports(
 # NOTE: /export/list must be defined BEFORE /{report_id} to avoid FastAPI route conflict
 @router.get("/export/list")
 async def export_weekly_list(
-    year: Optional[int] = Query(None),
-    week: Optional[int] = Query(None),
     current_user: UserPublic = Depends(get_current_user),
+    q: dict = Depends(_weekly_report_query),
 ):
     _require_pm(current_user)
     import openpyxl
     from openpyxl.styles import Font, PatternFill, Alignment
 
     col = MongoClientManager.get_pm_weekly_reports_collection()
-    q: dict = {"deleted_at": None}
-    if year: q["report_year"] = year
-    if week: q["report_week"] = week
     docs = await col.find(q).sort([("report_year", -1), ("report_week", -1)]).to_list(None)
 
     wb = openpyxl.Workbook()
@@ -383,7 +424,7 @@ async def export_weekly_list(
         ws.column_dimensions[openpyxl.utils.get_column_letter(ci)].width = 16
     ws.column_dimensions["E"].width = 40
 
-    return _excel_response(wb, f"주간보고목록_{year or '전체'}년.xlsx")
+    return _excel_response(wb, f"주간보고목록_{q.get('report_year') or '전체'}년.xlsx")
 
 
 async def _collect_snapshot(doc: dict) -> dict:

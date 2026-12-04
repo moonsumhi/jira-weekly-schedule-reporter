@@ -172,7 +172,20 @@ export interface WeeklyReportPatch {
   admin_comment?: string
 }
 
-export async function listWeeklyReports(params: { year?: number; week?: number; status?: string } = {}) {
+export type WeeklyReportSearchScope = 'all' | 'title' | 'content'
+
+export interface WeeklyReportListParams {
+  year?: number
+  week?: number
+  title?: string
+  search?: string
+  search_in?: WeeklyReportSearchScope
+  date_from?: string
+  date_to?: string
+  status?: ReportStatus
+}
+
+export async function listWeeklyReports(params: WeeklyReportListParams = {}) {
   const { data } = await api.get<WeeklyReport[]>('/pm/weekly-reports', { params })
   return data
 }
@@ -228,10 +241,16 @@ export async function previewWeeklyReport(id: string): Promise<string> {
   return data.text
 }
 
-export function weeklyExportListUrl(params: { year?: number; week?: number } = {}) {
+export function weeklyExportListUrl(params: WeeklyReportListParams = {}) {
   const qs = new URLSearchParams()
   if (params.year) qs.set('year', String(params.year))
   if (params.week) qs.set('week', String(params.week))
+  if (params.title) qs.set('title', params.title)
+  if (params.search) qs.set('search', params.search)
+  if (params.search_in) qs.set('search_in', params.search_in)
+  if (params.date_from) qs.set('date_from', params.date_from)
+  if (params.date_to) qs.set('date_to', params.date_to)
+  if (params.status) qs.set('status', params.status)
   return `/api/pm/weekly-reports/export/list?${qs}`
 }
 
