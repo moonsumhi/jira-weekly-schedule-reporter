@@ -71,23 +71,55 @@
         </q-card-section>
         <q-separator />
         <div v-if="syncError" role="status" class="text-negative text-caption q-px-md q-py-sm">{{ syncError }}</div>
-        <q-tabs v-model="tab" dense align="left" class="q-px-md">
-          <q-tab name="project" label="프로젝트별" />
-          <q-tab name="person"  label="개인별" />
-          <q-tab name="all"     label="전체 업무" />
-          <q-tab v-if="report.upcomingItems.length" name="upcoming" label="차주 계획" />
-        </q-tabs>
-        <q-separator />
-        <q-card-section style="max-height:60vh;overflow-y:auto" class="q-pa-md auto-work-scroll">
+        <div class="auto-work-navigation">
+          <q-tabs v-model="tab" dense align="left" class="auto-work-tabs">
+            <q-tab name="project" label="프로젝트별" />
+            <q-tab name="person"  label="개인별" />
+            <q-tab name="all"     label="전체 업무" />
+            <q-tab v-if="report.upcomingItems.length" name="upcoming" label="차주 계획" />
+          </q-tabs>
+          <q-select v-if="tab === 'project'" :model-value="projectView" :options="projectViewOptions"
+            emit-value map-options outlined dense options-dense behavior="menu" dropdown-icon="expand_more"
+            class="project-view-select" aria-label="프로젝트 보기" @update:model-value="selectProjectView">
+            <template #selected-item="{ opt }">
+              <span class="project-view-label">{{ opt.label }}</span>
+              <span class="project-view-count">{{ opt.count === null ? '—' : `${opt.count}개` }}</span>
+            </template>
+            <template #option="scope">
+              <q-item v-bind="scope.itemProps" class="project-view-option"
+                :class="{ 'project-view-option--selected': scope.selected }">
+                <q-item-section>{{ scope.opt.label }}</q-item-section>
+                <q-item-section side class="project-view-count">{{ scope.opt.count === null ? '—' : `${scope.opt.count}개` }}</q-item-section>
+                <q-item-section side class="project-view-check">
+                  <q-icon v-if="scope.selected" name="check" size="18px" />
+                </q-item-section>
+              </q-item>
+            </template>
+          </q-select>
+        </div>
+        <q-card-section ref="autoWorkScroll" style="max-height:60vh;overflow-y:auto" class="q-pa-md auto-work-scroll">
           <q-tab-panels v-model="tab" animated>
 
             <!-- 프로젝트별 -->
             <q-tab-panel name="project" class="q-pa-none">
-              <div v-if="!report.byProject.length" class="text-grey-5 text-center q-pa-lg">집계된 업무가 없습니다.</div>
-              <q-expansion-item v-for="(pb, i) in report.byProject" :key="pb.projectId"
-                default-opened :label="pb.projectName"
-                :caption="`${pb.orgName ?? ''} · 완료 ${pb.stats.completed}/${pb.stats.total} · ${pb.stats.completionRate}%`"
-                class="q-mb-sm" :header-class="`${headerBg(i)} ${headerText(i)} text-weight-bold`">
+              <div v-if="!report.byProject.length" class="project-view-message q-pa-lg" role="status">집계된 업무가 없습니다.</div>
+              <div v-else-if="projectView === 'favorites' && favoritesLoading" class="project-view-message q-pa-lg" role="status">
+                <q-spinner size="20px" class="q-mr-sm" />즐겨찾기 프로젝트를 불러오는 중입니다.
+              </div>
+              <div v-else-if="projectView === 'favorites' && favoritesError" class="project-view-message q-pa-lg" role="status">
+                <div>{{ favoritesError }}</div>
+                <q-btn flat no-caps color="primary" label="다시 시도" class="q-mt-sm" @click="loadFavoriteProjects" />
+                <q-btn flat no-caps color="primary" label="전체 보기" class="q-mt-sm" @click="selectProjectView('all')" />
+              </div>
+              <div v-else-if="!visibleProjects.length" class="project-view-message q-pa-lg" role="status">
+                <div>{{ projectView === 'mine' ? '이 보고서에 내가 담당한 업무가 있는 프로젝트가 없습니다.' : '이 보고서에 즐겨찾기 프로젝트가 없습니다.' }}</div>
+                <q-btn flat no-caps color="primary" label="전체 보기" class="q-mt-sm" @click="selectProjectView('all')" />
+              </div>
+              <q-expansion-item v-for="pb in visibleProjects" :key="pb.projectId"
+                :model-value="expandedProjects[pb.projectId] ?? false" :label="pb.projectName"
+                @update:model-value="expandedProjects[pb.projectId] = $event"
+                :caption="[pb.orgName, `완료 ${pb.stats.completed}/${pb.stats.total}`, `${pb.stats.completionRate}%`, pb.upcoming.length ? `차주 ${pb.upcoming.length}건` : null].filter(Boolean).join(' · ')"
+                class="q-mb-sm" :header-class="`${headerBg(projectIndices.get(pb.projectId) ?? 0)} ${headerText(projectIndices.get(pb.projectId) ?? 0)} text-weight-bold`">
                 <q-card flat>
                   <q-card-section class="q-pa-sm">
                     <template v-for="sec in projectBreakdown(pb)" :key="sec.label">
@@ -346,7 +378,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Notify, useQuasar } from 'quasar'
 import { api } from 'boot/axios'
@@ -359,6 +391,9 @@ import {
 import { getErrorMessage } from 'src/utils/http/error'
 import { fmtDateKst } from 'src/utils/time/kst'
 import { sortWorkItemsByDate } from 'src/utils/reportProjectOrder'
+import { getReportProjectViews, parseReportProjectView, type ReportProjectView } from 'src/utils/reportProjectViews'
+import { listProjects } from 'src/services/pm/project'
+import { useAuthStore } from 'src/stores/auth'
 import WrItemDialog from './components/WrItemDialog.vue'
 import AutoWorkPanel from './components/AutoWorkPanel.vue'
 import IssueDetailDialog from './components/IssueDetailDialog.vue'
@@ -380,6 +415,68 @@ const createIssueOpen = ref(false)
 let refreshRequest = 0
 const report    = ref<WeeklyReport | null>(null)
 const tab       = ref('project')
+
+const auth = useAuthStore()
+const currentUserId = computed(() => auth.me?.id == null ? null : String(auth.me.id))
+const projectView = ref<ReportProjectView>('all')
+const expandedProjects = ref<Record<string, boolean>>({})
+const autoWorkScroll = ref<{ $el: HTMLElement } | null>(null)
+const favoriteProjectIds = ref<string[]>([])
+const favoritesLoading = ref(false)
+const favoritesError = ref('')
+let favoritesRequest = 0
+const projectViews = computed(() => getReportProjectViews(report.value?.byProject ?? [], currentUserId.value, favoriteProjectIds.value))
+const visibleProjects = computed(() => projectView.value === 'favorites' && (favoritesLoading.value || favoritesError.value)
+  ? [] : projectViews.value[projectView.value])
+const projectIndices = computed(() => new Map(report.value?.byProject.map((project, index) => [project.projectId, index])))
+const projectViewOptions = computed(() => [
+  { value: 'all' as const, label: '전체 프로젝트', count: projectViews.value.all.length },
+  { value: 'mine' as const, label: '내 업무가 있는 프로젝트', count: projectViews.value.mine.length },
+  { value: 'favorites' as const, label: '즐겨찾기 프로젝트', count: favoritesLoading.value || favoritesError.value ? null : projectViews.value.favorites.length },
+])
+
+function projectViewStorageKey(userId: string) {
+  return `weekly-report:project-view:${encodeURIComponent(userId)}`
+}
+
+function selectProjectView(view: ReportProjectView) {
+  if (projectView.value !== view) {
+    expandedProjects.value = {}
+    autoWorkScroll.value?.$el.scrollTo({ top: 0 })
+  }
+  projectView.value = view
+  if (currentUserId.value !== null) {
+    try { localStorage.setItem(projectViewStorageKey(currentUserId.value), view) } catch { /* Storage may be disabled. */ }
+  }
+}
+
+async function loadFavoriteProjects() {
+  const request = ++favoritesRequest
+  favoritesLoading.value = true
+  favoritesError.value = ''
+  try {
+    const projects = await listProjects()
+    if (request === favoritesRequest) favoriteProjectIds.value = projects.filter(project => project.isFavorite).map(project => project.id)
+  } catch {
+    if (request === favoritesRequest) favoritesError.value = '즐겨찾기 프로젝트를 불러오지 못했습니다.'
+  } finally {
+    if (request === favoritesRequest) favoritesLoading.value = false
+  }
+}
+
+watch(currentUserId, userId => {
+  ++favoritesRequest
+  favoriteProjectIds.value = []
+  favoritesLoading.value = false
+  favoritesError.value = ''
+  expandedProjects.value = {}
+  projectView.value = 'all'
+  if (userId !== null) {
+    try { projectView.value = parseReportProjectView(localStorage.getItem(projectViewStorageKey(userId))) } catch { /* Use the default view. */ }
+    void loadFavoriteProjects()
+  }
+}, { immediate: true })
+onBeforeUnmount(() => { ++favoritesRequest })
 
 const itemDialog = ref<{ open: boolean; section: ManualItemSection; item: ManualItem | null }>({
   open: false, section: 'MAIN_AGENDA', item: null,
@@ -488,6 +585,7 @@ async function load() {
 
 // 원본 이슈 변경 후에도 수기 내용과 편집 중인 입력은 유지한다.
 async function doRefresh(silent = false) {
+  if (!silent && currentUserId.value !== null) void loadFavoriteProjects()
   const request = ++refreshRequest
   const previous = report.value
   refreshing.value = true
@@ -579,6 +677,7 @@ watch(reportId, () => {
   refreshing.value = false
   syncError.value = ''
   report.value = null
+  expandedProjects.value = {}
   createIssueOpen.value = false
   issueDialog.value = { open: false, issue: null }
   itemDialog.value.open = false
@@ -587,6 +686,39 @@ watch(reportId, () => {
 </script>
 
 <style scoped>
+.auto-work-navigation {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--bo-border);
+}
+.auto-work-navigation .auto-work-tabs { flex: 1 1 auto; min-width: 0; border-bottom: 0; }
+.auto-work-tabs :deep(.q-tab) { min-height: 54px; }
+.project-view-select { flex: 0 0 240px; margin-block: 8px; font-size: 13px; }
+.project-view-select :deep(.q-field__control),
+.project-view-select :deep(.q-field__native),
+.project-view-select :deep(.q-field__marginal) { min-height: 36px; height: 36px; }
+.project-view-select :deep(.q-field__native) { flex-wrap: nowrap; gap: 8px; padding-block: 0; }
+.project-view-select :deep(.q-field__control::before) { border-color: var(--bo-border); }
+.project-view-label { flex: 1; min-width: 0; color: var(--bo-secondary); }
+.project-view-count { flex-shrink: 0; color: var(--bo-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.project-view-option { min-height: 42px; color: var(--bo-secondary); font-size: 13px; }
+.project-view-option--selected { color: var(--bo-accent-ink); background: var(--bo-accent-soft); }
+.project-view-option--selected .project-view-count,
+.project-view-check { color: inherit; }
+.project-view-check { width: 26px; padding-left: 8px; }
+.project-view-message { color: var(--bo-secondary, #475467); text-align: center; }
+@media (max-width: 767px) {
+  .auto-work-navigation { flex-wrap: wrap; gap: 0; padding-inline: 12px; }
+  .auto-work-navigation .auto-work-tabs { flex-basis: 100%; }
+  .auto-work-tabs :deep(.q-tab) { min-height: 44px; padding-inline: 12px; }
+  .project-view-select { flex-basis: 100%; margin-block: 0 10px; }
+  .project-view-select :deep(.q-field__control),
+  .project-view-select :deep(.q-field__native),
+  .project-view-select :deep(.q-field__marginal) { min-height: 44px; height: 44px; }
+  .project-view-option { min-height: 44px; }
+}
 .manual-item-row {
   border-top: 1px solid rgba(0,0,0,0.06);
 }
