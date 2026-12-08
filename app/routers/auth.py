@@ -271,6 +271,20 @@ async def home_ping(current_user: UserPublic = Depends(get_current_user)):
     return None
 
 
+class PageViewRequest(BaseModel):
+    path: str
+
+
+@router.post("/page-view", status_code=204)
+async def page_view(body: PageViewRequest, current_user: UserPublic = Depends(get_current_user)):
+    """Record an actual browser navigation, independently of API data reads."""
+    from app.middleware.activity_logger import record_navigation
+
+    if not await record_navigation(body.path, current_user.email):
+        raise HTTPException(status_code=422, detail="기록할 수 없는 페이지입니다.")
+    return None
+
+
 class ChangePasswordRequest(BaseModel):
     current_password: str
     new_password: str

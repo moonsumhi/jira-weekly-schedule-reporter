@@ -54,6 +54,7 @@
               <th style="width:160px">일시 (KST)</th>
               <th style="width:200px">작업자</th>
               <th style="width:100px">카테고리</th>
+              <th style="min-width:150px">메뉴 위치</th>
               <th style="width:80px">액션</th>
               <th style="width:100px">export/수동추가</th>
               <th>변경 내용</th>
@@ -62,14 +63,14 @@
           <tbody>
             <template v-if="loading">
               <tr>
-                <td colspan="5" class="text-center q-pa-lg">
+                <td colspan="7" class="text-center q-pa-lg">
                   <q-spinner size="32px" />
                 </td>
               </tr>
             </template>
             <template v-else-if="items.length === 0">
               <tr>
-                <td colspan="5" class="text-center text-grey-6 q-pa-lg">데이터가 없습니다.</td>
+                <td colspan="7" class="text-center text-grey-6 q-pa-lg">데이터가 없습니다.</td>
               </tr>
             </template>
             <template v-else>
@@ -79,6 +80,7 @@
                 <td>
                   <q-badge :color="categoryColor(item.category)" outline>{{ item.category }}</q-badge>
                 </td>
+                <td class="text-caption">{{ menuLocation(item) }}</td>
                 <td>
                   <q-badge :color="actionColor(item.action)" outline>{{ item.action }}</q-badge>
                 </td>
@@ -335,6 +337,14 @@ function openDetail(item: AuditLogItem) {
   detailDialog.value = true
 }
 
+function menuLocation(item: AuditLogItem): string {
+  const location = item.diff?.find((entry) => entry.path === '메뉴 위치')?.after
+  if (typeof location === 'string' && location) return location
+  const path = item.diff?.find((entry) => entry.path === '경로')?.after
+  if (typeof path === 'string' && path) return path
+  return item.action === 'VIEW' ? '기록 없음' : '-'
+}
+
 async function loadActors() {
   const res = await api.get<ActorOption[]>('/admin/audit-log/actors')
   actors.value = res.data
@@ -380,6 +390,7 @@ async function doExport() {
       '일시 (KST)': formatKst(item.changedAt),
       '작업자': item.changedBy,
       '카테고리': item.category,
+      '메뉴 위치': menuLocation(item),
       '액션': item.action,
       '출처': item.source ?? '',
       '변경 내용': item.diff
@@ -389,7 +400,7 @@ async function doExport() {
 
     const ws = XLSX.utils.json_to_sheet(data)
     ws['!cols'] = [
-      { wch: 22 }, { wch: 28 }, { wch: 16 }, { wch: 14 }, { wch: 10 }, { wch: 60 },
+      { wch: 22 }, { wch: 28 }, { wch: 16 }, { wch: 28 }, { wch: 14 }, { wch: 10 }, { wch: 60 },
     ]
     const wb = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(wb, ws, 'AuditLog')

@@ -20,6 +20,107 @@ from app.db.mongo import MongoClientManager
 logger = logging.getLogger(__name__)
 
 
+def _navigation_category(page_path: str) -> Optional[str]:
+    """Allowlisted browser routes for explicit page-view audit entries."""
+    if page_path == "/app":
+        return "활동"
+    if page_path.startswith("/pm/sr/"):
+        return "SR"
+    if page_path.startswith("/pm/"):
+        return "스케줄 관리"
+    if page_path.startswith("/spaces/"):
+        return "인적자원 관리"
+    if page_path.startswith("/job/") or page_path == "/pilot/tasks":
+        return "작업 관리"
+    if page_path.startswith("/board/"):
+        return "게시판"
+    if page_path == "/admin/menus":
+        return "메뉴 관리"
+    if page_path.startswith("/admin/users") or page_path == "/admin/approvals" or page_path.startswith("/account/"):
+        return "회원 관리"
+    if page_path.startswith("/asset/"):
+        return "자산 관리"
+    if page_path.startswith("/inspection/"):
+        return "서버실 점검"
+    if page_path.startswith("/watch/"):
+        return "당직 시간표"
+    if page_path == "/admin/audit-log" or page_path == "/notifications":
+        return "활동"
+    if page_path.startswith("/admin/"):
+        return "관리자 설정"
+    return None
+
+
+def _navigation_menu(page_path: str) -> str:
+    """Human-readable location within a category, without exposing record IDs."""
+    exact = {
+        "/app": "대시보드",
+        "/spaces/people": "인원 현황", "/spaces/rooms": "공간 관리",
+        "/pm/dashboard": "대시보드", "/pm/projects": "프로젝트 목록",
+        "/pm/organizations": "조직 목록", "/pm/work-status": "업무 현황",
+        "/pm/recurring-issues": "반복 일감", "/pm/weekly-report": "주간 보고서",
+        "/pm/monthly-report": "월간 보고서", "/pm/schedule/guide": "사용 안내",
+        "/pm/sr/new": "SR 신청", "/pm/sr/my": "내 SR 목록",
+        "/pm/sr/manage": "SR 관리", "/pm/sr/guide": "SR 사용 안내",
+        "/job/forms": "작업 문서", "/pilot/tasks": "작업 목록",
+        "/watch/timetable": "당직 일정표", "/asset/list": "자산 목록",
+        "/inspection/tasks": "서버 점검", "/inspection/monthly-reports": "점검 결과서",
+        "/inspection/health-servers": "자원 점검",
+        "/account/my-page": "마이페이지", "/account/settings": "계정 설정",
+        "/admin/users": "회원 목록", "/admin/approvals": "가입 승인",
+        "/admin/menus": "메뉴 권한", "/admin/audit-log": "오딧 로그",
+        "/admin/notices": "공지 관리", "/admin/env": "환경 설정",
+        "/admin/settings": "세션 설정", "/admin/theme": "테마 설정",
+        "/notifications": "알림",
+    }
+    if page_path in exact:
+        return exact[page_path]
+    patterns = (
+        (r"/spaces/rooms/[^/]+/plan", "공간 관리 > 배치도"),
+        (r"/pm/projects/[^/]+/(board|backlog|sprints)", None),
+        (r"/pm/projects/[^/]+", "프로젝트 상세"),
+        (r"/pm/organizations/[^/]+", "조직 상세"),
+        (r"/pm/(weekly-report|monthly-report)/[^/]+", "보고서 상세"),
+        (r"/pm/sr/[^/]+/edit", "SR 수정"),
+        (r"/pm/sr/[^/]+", "SR 상세"),
+        (r"/job/forms/[^/]+", "작업 문서 상세"),
+        (r"/board/[^/]+/post/[^/]+/history", "게시글 > 변경 이력"),
+        (r"/board/[^/]+/post/[^/]+", "게시글 상세"),
+        (r"/board/[^/]+/write", "게시글 작성"),
+        (r"/board/[^/]+/edit/[^/]+", "게시글 수정"),
+        (r"/board/[^/]+", "게시판 목록"),
+        (r"/inspection/monthly-reports/[^/]+", "점검 결과서 상세"),
+    )
+    for pattern, label in patterns:
+        match = re.fullmatch(pattern, page_path)
+        if match:
+            if pattern.startswith(r"/pm/projects/") and label is None:
+                return "프로젝트 > " + {"board": "보드", "backlog": "백로그", "sprints": "스프린트"}[match.group(1)]
+            return label or ""
+    return "기타 화면"
+
+
+async def record_navigation(page_path: str, email: str) -> bool:
+    category = _navigation_category(page_path)
+    if not category:
+        return False
+    now = datetime.now(timezone.utc)
+    await MongoClientManager.get_activity_logs_collection().insert_one({
+        "action": "VIEW",
+        "category": category,
+        "asset_id": "",
+        "source": f"NAVIGATE {page_path}",
+        "changed_at": now,
+        "changed_by": email,
+        "diff": [
+            {"path": "페이지", "before": None, "after": category},
+            {"path": "메뉴 위치", "before": None, "after": _navigation_menu(page_path)},
+            {"path": "경로", "before": None, "after": page_path},
+        ],
+    })
+    return True
+
+
 def _business_category(path: str) -> Optional[str]:
     if re.match(r"^/(?:admin/)?schedule/service-requests(?:/|$)", path):
         return "SR"
@@ -257,15 +358,11 @@ class ActivityLoggerMiddleware(BaseHTTPMiddleware):
 
         query_params = dict(request.query_params)
         category = await _resolve_business_category(path, query_params, payload, category)
-        page = _match_page(path, query_params) if request.method == "GET" else None
-        # Record the primary SR/PM resource fetches, not polling subrequests.
-        if category and request.method == "GET" and re.fullmatch(
-            r"/(?:admin/)?schedule/service-requests(?:/[a-fA-F0-9]{24})?"
-            r"|/pm/(?:organizations|projects|weekly-reports|monthly-reports|recurring-issue-templates)(?:/[a-fA-F0-9]{24})?"
-            r"|/pm/projects/[a-fA-F0-9]{24}/(?:issues|sprints)(?:/[a-fA-F0-9]{24})?"
-            r"|/form-(?:entries|templates)(?:/[a-fA-F0-9]{24})?", path
-        ):
-            page = category
+        # API GETs are also used for sidebar data, background refreshes, and
+        # linked records. Browser navigation is logged explicitly instead.
+        page = _match_page(path, query_params) if request.method == "GET" and path in {
+            "/auth/home-ping", "/admin/audit-log/ping",
+        } else None
         if mutation:
             page = category
         if not page:

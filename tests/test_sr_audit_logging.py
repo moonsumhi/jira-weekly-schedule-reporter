@@ -90,14 +90,14 @@ class ActivityTests(unittest.IsolatedAsyncioTestCase):
             await activity.ActivityLoggerMiddleware(None).dispatch(Request(scope, receive), downstream)
         self.assertEqual(seen, [raw_body])
 
-    async def test_views_deduplicate_but_polling_is_not_logged(self):
+    async def test_api_reads_are_not_logged_as_page_visits(self):
         col = SimpleNamespace(insert_one=AsyncMock())
         with patch.object(MongoClientManager, "get_activity_logs_collection", return_value=col), patch.object(activity, "decode_token", return_value="user@example.com"):
             for _ in range(2):
                 await self.log("GET", "/schedule/service-requests")
                 await self.log("GET", "/pm/projects")
                 await self.log("GET", "/pm/projects/abc/issues/def/history")
-        self.assertEqual(col.insert_one.await_count, 2)
+        self.assertEqual(col.insert_one.await_count, 0)
 
     def test_dashboard_watch_fetch_is_not_timetable_page_view(self):
         self.assertIsNone(activity._match_page("/watch", {"start": "2026-09-29T00:00:00Z", "end": "2026-09-30T00:00:00Z"}))
