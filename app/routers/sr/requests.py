@@ -28,6 +28,45 @@ def _user_label(user: UserPublic) -> str:
     return user.full_name or user.email
 
 
+def _validate_server_infra_detail(request_type: str, detail: dict | None, submit: bool) -> None:
+    """신규 서버/인프라 반복 입력값의 필수 조건을 API에서도 확인한다."""
+    if not submit or request_type != "SERVER_INFRA" or not detail or "serverInfraRequests" not in detail:
+        return  # 레거시 요청은 기존 형식으로 계속 조회/수정할 수 있다.
+    items = detail.get("serverInfraRequests")
+    if not isinstance(items, list) or not items:
+        raise HTTPException(status_code=400, detail="서버/인프라 신청 항목을 한 건 이상 입력해야 합니다.")
+    allowed_kinds = {"new", "increase", "extend", "return"}
+    allowed_environments = {"production", "development", "test"}
+    for index, item in enumerate(items, start=1):
+        prefix = f"{index}번 신청 항목: "
+        if not isinstance(item, dict):
+            raise HTTPException(status_code=400, detail=prefix + "신청 항목 형식이 올바르지 않습니다.")
+        if item.get("requestKind") not in allowed_kinds:
+            raise HTTPException(status_code=400, detail=prefix + "신청 구분을 선택해야 합니다.")
+        if item.get("environment") not in allowed_environments:
+            raise HTTPException(status_code=400, detail=prefix + "환경을 선택해야 합니다.")
+        for key, label in (("serviceName", "서비스명"), ("purpose", "사용목적"), ("managerId", "담당자"), ("managerName", "담당자"), ("department", "담당 부서")):
+            if not str(item.get(key) or "").strip():
+                raise HTTPException(status_code=400, detail=prefix + label + "을(를) 입력해야 합니다.")
+        kind = item["requestKind"]
+        if kind == "new":
+            period = item.get("usagePeriod")
+            if period not in {"3months", "permanent"}:
+                raise HTTPException(status_code=400, detail=prefix + "사용 기간을 선택해야 합니다.")
+            if period == "permanent" and item["environment"] != "production":
+                raise HTTPException(status_code=400, detail=prefix + "상시 사용은 운영 환경에서만 신청할 수 있습니다.")
+        if kind == "extend":
+            try:
+                years = int(item.get("extensionYears", ""))
+                datetime.strptime(str(item.get("existingExpiryDate", "")), "%Y-%m-%d")
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=400, detail=prefix + "연장 기간과 기존 만료일을 입력해야 합니다.")
+            if years < 1 or years > 10:
+                raise HTTPException(status_code=400, detail=prefix + "연장 기간은 1년 단위로 선택해야 합니다.")
+        if kind in {"increase", "extend", "return"} and not str(item.get("targetVm") or "").strip():
+            raise HTTPException(status_code=400, detail=prefix + "대상 VM명 또는 IP를 입력해야 합니다.")
+
+
 # ── SR 접수 ──────────────────────────────────────────────────────────
 
 @router.post("", response_model=SROut, status_code=201)
@@ -35,6 +74,7 @@ async def create_sr(
     body: SRCreate,
     current_user: UserPublic = Depends(get_current_user),
 ):
+    _validate_server_infra_detail(body.request_type, body.type_detail, body.submit)
     if body.is_urgent and not body.urgent_reason:
         raise HTTPException(status_code=400, detail="긴급 요청은 긴급 사유를 입력해야 합니다.")
 
@@ -231,6 +271,12 @@ async def update_sr(
     # can be cleared and still receive a history entry.
     patch_data = body.model_dump(exclude_unset=True)
     do_submit = patch_data.pop("submit", None)
+
+    _validate_server_infra_detail(
+        patch_data.get("request_type", doc.get("request_type")),
+        patch_data.get("type_detail", doc.get("type_detail")),
+        bool(do_submit),
+    )
 
     for field, value in patch_data.items():
         old_val = doc.get(field)

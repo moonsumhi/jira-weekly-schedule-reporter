@@ -4,9 +4,11 @@ from __future__ import annotations
 import io
 import json
 import re
+import calendar
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 from urllib.parse import quote
+from zoneinfo import ZoneInfo
 
 from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -33,6 +35,52 @@ from app.services.notification_service import create_notification, notify_users
 from app.services.sr.excel_export import export_detail, stream_export
 
 router = APIRouter()
+
+
+def _add_months(value: datetime, months: int) -> datetime:
+    month_index = value.month - 1 + months
+    year = value.year + month_index // 12
+    month = month_index % 12 + 1
+    day = min(value.day, calendar.monthrange(year, month)[1])
+    return value.replace(year=year, month=month, day=day)
+
+
+def _apply_server_infra_expiry(detail: dict | None, processed_at: datetime) -> dict | None:
+    """신규·연장 서버 신청의 확정 만료일을 처리 완료 시점에 계산한다."""
+    if not isinstance(detail, dict):
+        return detail
+    items = detail.get("serverInfraRequests")
+    if not isinstance(items, list):
+        return detail
+    updated_detail = dict(detail)
+    updated_items = [dict(item) if isinstance(item, dict) else item for item in items]
+    process_date = (
+        processed_at.astimezone(ZoneInfo("Asia/Seoul")).date()
+        if processed_at.tzinfo is not None
+        else processed_at.date()
+    )
+    for item in updated_items:
+        if not isinstance(item, dict):
+            continue
+        item["processedAt"] = process_date.isoformat()
+        kind = item.get("requestKind")
+        if kind == "new":
+            item["expiryDate"] = (
+                _add_months(datetime.combine(process_date, datetime.min.time()), 3).date().isoformat()
+                if item.get("usagePeriod") == "3months" else ""
+            )
+        elif kind == "extend":
+            try:
+                expiry = datetime.strptime(str(item.get("existingExpiryDate", "")), "%Y-%m-%d")
+                years = int(item.get("extensionYears", ""))
+                if 1 <= years <= 10:
+                    item["expiryDate"] = _add_months(expiry, years * 12).date().isoformat()
+            except (TypeError, ValueError):
+                # Invalid requests are rejected before submission; retain data rather than
+                # silently replacing a prior expiry if legacy/malformed data is encountered.
+                continue
+    updated_detail["serverInfraRequests"] = updated_items
+    return updated_detail
 
 
 def _user_label(user: UserPublic) -> str:
@@ -647,6 +695,12 @@ async def change_status(
 
     now = datetime.now(timezone.utc)
     updates: dict = {"status": new_status, "updated_at": now, "updated_by": _user_label(current_user)}
+
+    if new_status == "COMPLETED" and old_status != "COMPLETED":
+        processed_at = body.actual_completed_at or now
+        completed_type_detail = _apply_server_infra_expiry(doc.get("type_detail"), processed_at)
+        if completed_type_detail is not doc.get("type_detail"):
+            updates["type_detail"] = completed_type_detail
 
     if body.process_result:
         updates["process_result"] = body.process_result

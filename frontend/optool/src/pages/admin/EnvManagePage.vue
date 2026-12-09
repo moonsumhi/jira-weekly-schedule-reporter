@@ -179,7 +179,7 @@ const loading = ref(false)
 // ── 회원 목록에서 선택하는 방식을 쓰는 카테고리 전용(방화벽 담당자 메일 등) ──
 // label은 드롭다운에 보여줄 "이름 (이메일)" 표시 텍스트, name은 항목의 표시 이름으로
 // 저장할 순수 이름, value는 실제 메일 발송에 쓰일 이메일.
-const MEMBER_PICKER_CATEGORY_KEYS = ['firewall_notify_emails']
+const MEMBER_PICKER_CATEGORY_KEYS = ['firewall_notify_emails', 'vm_notify_emails']
 const DIRECT_EMAIL_CATEGORY_KEYS = ['incident_notify_emails']
 function isMemberPickerCategory(key: string | undefined): boolean {
   return !!key && MEMBER_PICKER_CATEGORY_KEYS.includes(key)
@@ -226,7 +226,15 @@ function filterUserOptions(val: string, update: (cb: () => void) => void) {
 async function load(keepSelection = true) {
   loading.value = true
   try {
-    categories.value = await envCategoryService.list()
+    const loadedCategories = await envCategoryService.list()
+    const vmCategoryIndex = loadedCategories.findIndex((category) => category.key === 'vm_notify_emails')
+    const firewallCategoryIndex = loadedCategories.findIndex((category) => category.key === 'firewall_notify_emails')
+    if (vmCategoryIndex >= 0 && firewallCategoryIndex >= 0) {
+      const [vmCategory] = loadedCategories.splice(vmCategoryIndex, 1)
+      const nextFirewallIndex = loadedCategories.findIndex((category) => category.key === 'firewall_notify_emails')
+      loadedCategories.splice(nextFirewallIndex + 1, 0, vmCategory!)
+    }
+    categories.value = loadedCategories
     if (keepSelection && selected.value) {
       selected.value = categories.value.find((c) => c.id === selected.value?.id) ?? categories.value[0] ?? null
     } else {

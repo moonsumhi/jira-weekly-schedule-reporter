@@ -131,6 +131,15 @@
       >휴지통 {{ deletedCount }}</q-chip>
     </div>
 
+    <q-banner v-if="selectedActiveServerCount" rounded class="q-mb-md bg-blue-1 text-blue-9">
+      <template #avatar><q-icon name="swap_horiz" color="primary" /></template>
+      서버 자산 {{ selectedActiveServerCount }}건을 선택했습니다. 선택한 서버의 담당자를 한 번에 이관할 수 있습니다.
+      <template #action>
+        <q-btn dense unelevated color="primary" label="담당자 일괄 이관" icon="swap_horiz" @click="openBulkTransferDialog" />
+        <q-btn flat dense color="grey-7" label="선택 해제" @click="clearAssetSelection" />
+      </template>
+    </q-banner>
+
     <!-- 휴지통 안내 + 일괄 작업 바 -->
     <q-banner v-if="trashView" rounded class="trash-guide q-mb-md">
       <template #avatar><q-icon name="delete_outline" color="blue-grey-7" /></template>
@@ -393,11 +402,11 @@
                     v-if="col.name === 'select'"
                     :model-value="bulkSelectState"
                     dense
-                    color="negative"
+                    :color="trashView ? 'negative' : 'primary'"
                     @update:model-value="toggleAllDeleted"
                     @click.stop
                   >
-                    <q-tooltip>현재 목록의 삭제된 자산 전체 선택</q-tooltip>
+                    <q-tooltip>{{ trashView ? '현재 목록의 삭제된 자산 전체 선택' : '현재 목록의 서버 자산 전체 선택' }}</q-tooltip>
                   </q-checkbox>
                   <span v-else>{{ col.label }}</span>
                   <q-icon
@@ -426,14 +435,13 @@
               </th>
             </q-tr>
           </template>
-          <!-- 일괄 삭제 선택 체크박스 (삭제된 항목만 선택 가능) -->
+          <!-- 일괄 선택 체크박스: 휴지통에서는 삭제 자산, 일반 목록에서는 서버 자산 -->
           <template #body-cell-select="props">
             <q-td :props="props" class="bulk-select-col">
-              <q-checkbox
-                v-if="props.row.isDeleted"
+              <q-checkbox v-if="trashView ? props.row.isDeleted : isServerAssetRow(props.row) && !props.row.isDeleted"
                 :model-value="selectedIds.has(props.row.id)"
                 dense
-                color="negative"
+                :color="trashView ? 'negative' : 'primary'"
                 @update:model-value="toggleRowSelected(props.row.id)"
                 @click.stop
               />
@@ -2384,6 +2392,35 @@
       </div>
     </q-drawer>
 
+    <q-dialog v-model="bulkTransferDialog" persistent>
+      <q-card style="width: 560px; max-width: 95vw;">
+        <q-card-section class="row items-center">
+          <div class="text-h6">서버 담당자 일괄 이관</div><q-space /><q-btn flat round dense icon="close" v-close-popup />
+        </q-card-section>
+        <q-card-section class="q-pt-none">
+          <div class="text-body2 q-mb-md">선택한 {{ bulkTransferTargets.length }}개 서버의 담당자를 새 담당자로 변경합니다. 변경 이력은 자산별로 기록됩니다.</div>
+          <q-select
+            v-model="bulkTransferUserId" :options="bulkTransferUserOptions"
+            option-label="name" option-value="id" emit-value map-options use-input fill-input hide-selected
+            input-debounce="0" label="이관할 담당자 *" outlined dense
+            @filter="filterBulkTransferUsers"
+          >
+            <template #option="scope"><q-item v-bind="scope.itemProps"><q-item-section><q-item-label>{{ scope.opt.name }}</q-item-label><q-item-label caption>{{ scope.opt.email }}<span v-if="scope.opt.team"> · {{ scope.opt.team }}</span></q-item-label></q-item-section></q-item></template>
+          </q-select>
+          <div class="text-caption text-grey-6 q-mt-sm">선택한 서버에 저장된 기존 담당자 값을 새 담당자로 교체합니다.</div>
+          <q-list bordered separator class="q-mt-md" style="max-height: 220px; overflow-y: auto">
+            <q-item v-for="server in bulkTransferTargets" :key="server.id" dense>
+              <q-item-section><q-item-label>{{ server.name }}</q-item-label><q-item-label caption>{{ server.ip }} · 현재: {{ displayValue(server.fields?.['담당자']) || '미지정' }}</q-item-label></q-item-section>
+            </q-item>
+          </q-list>
+        </q-card-section>
+        <q-card-actions align="right" class="q-pa-md">
+          <q-btn flat label="취소" v-close-popup :disable="bulkTransferring" />
+          <q-btn unelevated color="primary" icon="swap_horiz" label="이관" :loading="bulkTransferring" :disable="!bulkTransferUserId || !bulkTransferTargets.length" @click="confirmBulkTransfer" />
+        </q-card-actions>
+      </q-card>
+    </q-dialog>
+
     <!-- 삭제 확인 다이얼로그 -->
     <q-dialog v-model="deleteDialog" no-backdrop-dismiss no-route-dismiss>
       <q-card style="min-width: 400px;">
@@ -2916,6 +2953,7 @@ import {
 } from 'src/services/eosDetection'
 
 import { listServers, createServer, patchServer, deleteServer, restoreServer, purgeServer, getServerHistory } from 'src/services/assets'
+import { listPmUsers, type PmUser } from 'src/services/pm/users'
 import { envCategoryService } from 'src/services/envCategory'
 import { eolStatusColor, eolStatusLabel, getAutoEol } from 'src/services/eolData'
 import { useMenuStore } from 'src/stores/menus'
@@ -3677,7 +3715,7 @@ const columns = computed<NonNullable<QTableProps['columns']>>(() => {
 
   const result: NonNullable<QTableProps['columns']> = []
 
-  if (trashView.value) {
+  if (trashView.value || !category.value || category.value === '서버') {
     result.push({
       name: 'select', label: '', field: 'select', align: 'center',
       style: 'width: 48px; min-width: 48px; max-width: 48px',
@@ -3844,9 +3882,16 @@ function enrichEosEol(row: ServerAsset): void {
   }
 }
 
+function isServerAssetRow(row: ServerAsset): boolean {
+  return ((row.fields?.['자산유형'] as string) || category.value || '서버') === '서버'
+}
+
 const selectableDeletedRows = computed(() => filteredRows.value.filter((row) => row.isDeleted))
+const selectableServerRows = computed(() => filteredRows.value.filter((row) => !row.isDeleted && isServerAssetRow(row)))
+const selectedActiveServerCount = computed(() => rows.value.filter(row => selectedIds.value.has(row.id) && !row.isDeleted && isServerAssetRow(row)).length)
+const bulkTransferTargets = computed(() => rows.value.filter(row => selectedIds.value.has(row.id) && !row.isDeleted && isServerAssetRow(row)))
 const bulkSelectState = computed<boolean | null>(() => {
-  const selectable = selectableDeletedRows.value
+  const selectable = trashView.value ? selectableDeletedRows.value : selectableServerRows.value
   if (!selectable.length) return false
   const selectedCount = selectable.filter((row) => selectedIds.value.has(row.id)).length
   if (selectedCount === 0) return false
@@ -4344,8 +4389,83 @@ async function doPurge(row: ServerAsset) {
 
 /** 휴지통 일괄 작업 (선택 복원 / 영구삭제) */
 const selectedIds = ref<Set<string>>(new Set())
+watch(category, () => { selectedIds.value = new Set() })
+watch([filter, trashView], () => { selectedIds.value = new Set() })
+function clearAssetSelection() {
+  selectedIds.value = new Set()
+}
 const bulkPurging = ref(false)
 const bulkRestoring = ref(false)
+const bulkTransferDialog = ref(false)
+const bulkTransferring = ref(false)
+const allBulkTransferUsers = ref<PmUser[]>([])
+const bulkTransferUserOptions = ref<PmUser[]>([])
+const bulkTransferUserId = ref('')
+
+async function openBulkTransferDialog() {
+  bulkTransferUserId.value = ''
+  bulkTransferDialog.value = true
+  try {
+    allBulkTransferUsers.value = await listPmUsers()
+    bulkTransferUserOptions.value = allBulkTransferUsers.value
+  } catch (err: unknown) {
+    bulkTransferDialog.value = false
+    $q.notify({ type: 'negative', message: getErrorMessage(err, '담당자 목록을 불러오지 못했습니다.') })
+  }
+}
+
+function filterBulkTransferUsers(value: string, update: (fn: () => void) => void) {
+  update(() => {
+    const needle = value.trim().toLocaleLowerCase()
+    bulkTransferUserOptions.value = needle
+      ? allBulkTransferUsers.value.filter(user => `${user.name} ${user.email} ${user.team ?? ''}`.toLocaleLowerCase().includes(needle))
+      : allBulkTransferUsers.value
+  })
+}
+
+function confirmBulkTransfer() {
+  const targetUser = allBulkTransferUsers.value.find(user => user.id === bulkTransferUserId.value)
+  if (!targetUser || !bulkTransferTargets.value.length) return
+  $q.dialog({
+    title: '담당자 일괄 이관',
+    message: `선택한 서버 ${bulkTransferTargets.value.length}건의 담당자를 '${targetUser.name}'(으)로 변경하시겠습니까? 자산 변경 이력에 기록됩니다.`,
+    cancel: true,
+    ok: { label: '이관', color: 'primary', unelevated: true },
+  }).onOk(() => void doBulkTransfer(targetUser))
+}
+
+async function doBulkTransfer(targetUser: PmUser) {
+  const targets = [...bulkTransferTargets.value]
+  bulkTransferring.value = true
+  try {
+    const results = await Promise.allSettled(targets.map(row => patchServer(
+      row.id,
+      {
+        fields: { ...(row.fields ?? {}), '담당자': targetUser.name },
+        ...(row.version !== undefined ? { version: row.version } : {}),
+      },
+      (row.fields?.['자산유형'] as string) || '서버',
+    )))
+    let succeeded = 0
+    results.forEach((result, index) => {
+      if (result.status !== 'fulfilled') return
+      succeeded += 1
+      const rowIndex = rows.value.findIndex(row => row.id === targets[index]?.id)
+      if (rowIndex >= 0) rows.value[rowIndex] = result.value
+      selectedIds.value.delete(targets[index]!.id)
+    })
+    selectedIds.value = new Set(selectedIds.value)
+    const failed = targets.length - succeeded
+    if (!failed) {
+      bulkTransferDialog.value = false
+      $q.notify({ type: 'positive', message: `${succeeded}개 서버의 담당자를 ${targetUser.name}(으)로 이관했습니다.` })
+    } else {
+      $q.notify({ type: 'warning', message: `${succeeded}건 이관 완료, ${failed}건 실패했습니다. 실패한 서버는 다시 선택해 처리할 수 있습니다.` })
+    }
+  } finally {
+    bulkTransferring.value = false
+  }
+}
 
 function toggleRowSelected(id: string) {
   const next = new Set(selectedIds.value)
@@ -4355,7 +4475,7 @@ function toggleRowSelected(id: string) {
 }
 
 function toggleAllDeleted() {
-  const selectableIds = selectableDeletedRows.value.map((row) => row.id)
+  const selectableIds = (trashView.value ? selectableDeletedRows.value : selectableServerRows.value).map((row) => row.id)
   const next = new Set(selectedIds.value)
   const shouldSelectAll = selectableIds.some((id) => !next.has(id))
   for (const id of selectableIds) {

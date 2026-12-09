@@ -336,7 +336,25 @@
 
                   <!-- SERVER_INFRA -->
                   <template v-else-if="sr.requestType === 'SERVER_INFRA'">
-                    <div class="q-gutter-sm type-detail-body">
+                    <div v-if="serverInfraDetailRows.length" class="q-gutter-sm type-detail-body">
+                      <q-card v-for="(request, index) in serverInfraDetailRows" :key="index" flat bordered class="q-mb-sm">
+                        <q-card-section class="q-pa-sm">
+                          <div class="text-subtitle2 text-weight-bold q-mb-sm">신청 항목 {{ index + 1 }} · {{ serverInfraRequestKindLabel(request.requestKind) }}</div>
+                          <div class="row q-col-gutter-md">
+                            <div class="col-12 col-sm-6"><div class="content-label">환경 / 서비스명</div><div class="content-text">{{ serverInfraEnvironmentLabel(request.environment) }} · {{ request.serviceName || '-' }}</div></div>
+                            <div class="col-12 col-sm-6"><div class="content-label">담당 부서</div><div class="content-text">{{ request.department || '-' }}</div></div>
+                            <div class="col-12 col-sm-6"><div class="content-label">사용목적</div><div class="content-text pre-wrap">{{ request.purpose || '-' }}</div></div>
+                            <div class="col-12 col-sm-6"><div class="content-label">담당자 / 부담당자</div><div class="content-text">{{ request.managerName || '-' }}<span v-if="request.deputyName"> / {{ request.deputyName }}</span></div></div>
+                            <div v-if="request.usagePeriod" class="col-12 col-sm-6"><div class="content-label">사용 기간</div><div class="content-text">{{ request.usagePeriod === 'permanent' ? '상시' : '3개월' }}</div></div>
+                            <div v-if="request.extensionYears" class="col-12 col-sm-6"><div class="content-label">연장 기간 / 기존 만료일</div><div class="content-text">{{ request.extensionYears }}년 / {{ request.existingExpiryDate || '-' }}</div></div>
+                            <div v-if="request.targetVm" class="col-12 col-sm-6"><div class="content-label">대상 VM</div><div class="content-text">{{ request.targetVm }}</div></div>
+                            <div v-if="request.expiryDate" class="col-12 col-sm-6"><div class="content-label">자동 계산 만료일</div><div class="content-text">{{ request.expiryDate }}</div></div>
+                            <div v-if="request.notes" class="col-12"><div class="content-label">요청 사항</div><div class="content-text pre-wrap">{{ request.notes }}</div></div>
+                          </div>
+                        </q-card-section>
+                      </q-card>
+                    </div>
+                    <div v-else class="q-gutter-sm type-detail-body">
                       <div class="row q-col-gutter-md q-pl-sm">
                         <div class="col-12 col-sm-6">
                           <div class="content-label">대상 서버/시스템</div>
@@ -1421,6 +1439,10 @@ function goToSR(id: string) {
 const loading        = ref(true)
 const exporting      = ref(false)
 const sr             = ref<SR | null>(null)
+const serverInfraDetailRows = computed(() => {
+  const rows = sr.value?.typeDetail?.serverInfraRequests
+  return Array.isArray(rows) ? rows : []
+})
 const comments       = ref<SRComment[]>([])
 const statusHistory  = ref<SRHistory[]>([])
 const activeTab      = ref('content')
@@ -1723,6 +1745,14 @@ function filterUserOptions(val: string, update: (fn: () => void) => void) {
 
 function userDisplayName(user: PmUser): string {
   return user.name || user.email
+}
+
+function serverInfraRequestKindLabel(value: string | undefined): string {
+  return ({ new: '신규', increase: '증설', extend: '기간연장', return: '반납' } as Record<string, string>)[value ?? ''] ?? value ?? '-'
+}
+
+function serverInfraEnvironmentLabel(value: string | undefined): string {
+  return ({ production: '운영', development: '개발', test: '테스트' } as Record<string, string>)[value ?? ''] ?? value ?? '-'
 }
 
 function filterRequesterOptions(val: string, update: (fn: () => void) => void) {
