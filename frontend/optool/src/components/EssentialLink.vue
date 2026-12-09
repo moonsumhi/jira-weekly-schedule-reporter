@@ -147,12 +147,18 @@ function onExpansionToggle(expanded: boolean) {
   isExpanded.value = expanded
 }
 
-const isGroupActive = computed(() => props.children.some((child) => {
-  if (!child.link || child.link === '#') return false
-  const [path = ''] = child.link.split('?')
+function hasActiveDescendant(children: EssentialLinkProps[], activePath: string): boolean {
+  return children.some((child) => {
+    if (child.children?.length && hasActiveDescendant(child.children, activePath)) return true
+    if (!child.link || child.link === '#') return false
+    const [path = ''] = child.link.split('?')
+    return activePath === path || activePath.startsWith(`${path}/`)
+  })
+}
+const isGroupActive = computed(() => {
   const activePath = route.meta.activeMenuLink ?? route.path
-  return typeof activePath === 'string' && (activePath === path || activePath.startsWith(`${path}/`))
-}))
+  return typeof activePath === 'string' && hasActiveDescendant(props.children, activePath)
+})
 watch(isGroupActive, (active) => { if (active) isExpanded.value = true }, { immediate: true })
 
 function navigate() {

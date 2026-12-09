@@ -118,7 +118,7 @@
                 :icon-color="menu.iconColor ?? menu.color ?? '#000000'"
                 :compact="miniDrawer"
                 :badge="pendingCount"
-                :children="menuChildren(menu, '/admin/approvals')"
+                :children="adminMenuChildren(menu)"
                 @expand-sidebar="expandSidebar"
               />
 
@@ -441,6 +441,26 @@ function menuChildren(menu: MenuOut, badgeLink?: string): EssentialLinkProps[] {
       indicator: s.link.split('?')[0] === '/pm/projects' && projectPendingCount.value > 0,
     }))
   return applySubOrder(items, menu)
+}
+
+function adminMenuChildren(menu: MenuOut): EssentialLinkProps[] {
+  const items = menuChildren(menu, '/admin/approvals')
+  const groups = [
+    { title: '회원 관리', icon: 'group', links: ['/admin/approvals', '/admin/users'] },
+    { title: '콘텐츠·메뉴', icon: 'dashboard_customize', links: ['/admin/menus', '/admin/notices'] },
+    { title: '시스템 설정', icon: 'settings', links: ['/admin/env', '/admin/audit-log', '/admin/settings', '/admin/theme'] },
+  ]
+  const groupedLinks = new Set(groups.flatMap(group => group.links))
+  const sections: EssentialLinkProps[] = groups.map(group => ({
+    title: group.title,
+    icon: group.icon,
+    color: menu.color,
+    iconColor: menu.iconColor ?? menu.color,
+    children: items.filter(item => group.links.includes(item.link ?? '')),
+  })).filter(section => section.children?.length)
+  const other = items.filter(item => !groupedLinks.has(item.link ?? ''))
+  if (other.length) sections.push({ title: '기타', icon: 'more_horiz', color: menu.color, children: other })
+  return sections
 }
 
 function boardChildrenOf(menuId: string) {
