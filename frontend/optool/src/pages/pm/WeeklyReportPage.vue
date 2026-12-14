@@ -2,14 +2,13 @@
   <q-page class="q-pa-md bo-page weekly-report-page">
 
     <!-- 헤더 -->
-    <div class="row items-center q-mb-md q-gutter-sm bo-page-heading">
+    <div class="row items-center q-mb-md bo-page-heading">
       <div>
         <div role="heading" aria-level="1" class="text-h5 text-weight-bold bo-page-title">주간 보고</div>
-        <div class="text-caption text-grey-6 bo-page-description">스케줄 관리 › 주간 보고</div>
       </div>
       <q-space />
       <HelpButton feature="weekly-report" guide-path="/pm/schedule/guide" />
-      <q-btn flat icon="download" label="목록 Excel" color="positive" no-caps
+      <q-btn flat icon="download" label="엑셀 다운로드" no-caps
         :disable="!!periodError || loading || !!loadError" :loading="exporting" @click="downloadList" />
       <q-btn v-if="authStore.me?.isAdmin" color="primary" icon="add" label="새 보고서 생성" no-caps @click="openCreate" />
     </div>

@@ -11,7 +11,7 @@
     <div class="bo-filterbar">
       <ProjectSearchInput
         ref="searchInput"
-        style="flex: 1; min-width: 0"
+        class="project-search"
         @search="search = $event"
       />
       <q-select
@@ -22,6 +22,14 @@
       >
         <template #prepend><q-icon name="sort" color="grey-5" size="18px" /></template>
       </q-select>
+      <div class="project-view" role="group" aria-label="프로젝트 보기 방식">
+        <q-btn dense flat icon="view_list" aria-label="목록 보기" :aria-pressed="!grid" @click="grid = false">
+          <q-tooltip>목록 보기</q-tooltip>
+        </q-btn>
+        <q-btn dense flat icon="grid_view" aria-label="카드 보기" :aria-pressed="grid" @click="grid = true">
+          <q-tooltip>카드 보기</q-tooltip>
+        </q-btn>
+      </div>
     </div>
 
     <q-inner-loading :showing="loading" />
@@ -43,7 +51,7 @@
 
     <!-- 즐겨찾기 (드래그로 순서 변경 가능) -->
     <template v-if="favoriteProjects.length">
-      <div class="text-caption text-grey-6 text-weight-medium q-mb-xs row items-center">
+      <div class="project-section row items-center">
         <q-icon name="star" color="amber-8" size="14px" class="q-mr-xs" />즐겨찾기
         <span v-if="search" class="q-ml-sm text-grey-5">(검색 중에는 순서 변경 불가)</span>
         <q-space />
@@ -57,93 +65,24 @@
         ghost-class="drag-ghost"
         :disabled="!!search"
         tag="div"
-        class="row q-col-gutter-md q-mb-lg"
+        class="entries q-mb-lg" :class="{ cards: grid }"
         @end="onFavoriteReorder"
       >
         <template #item="{ element: project }">
-          <div class="col-12 col-sm-6 col-md-4">
-            <q-card flat bordered class="cursor-pointer project-card"
-              @mousedown="preserveSearchResultClick($event, searchInput?.nativeEl)" @click="goToProject(project)">
-              <q-card-section>
-                <div class="row items-center q-gutter-sm q-mb-xs">
-                  <q-icon
-                    name="drag_indicator"
-                    class="drag-handle"
-                    :class="{ 'drag-active': !search }"
-                    size="18px"
-                    @click.stop
-                  />
-                  <q-badge color="primary" :label="project.key" class="pm-project-key-badge" />
-                  <q-badge v-if="project.isSrDefault" color="teal-6" label="SR 기본" class="pm-project-sr-badge" />
-                  <q-badge v-if="project.pendingAccessRequestCount" color="negative" :label="`접근 신청 ${project.pendingAccessRequestCount}건`" />
-                </div>
-                <div class="row items-start no-wrap q-gutter-x-xs">
-                  <q-btn
-                    flat dense round size="sm"
-                    :icon="project.isFavorite ? 'star' : 'star_border'"
-                    :color="project.isFavorite ? 'amber-8' : 'grey-5'"
-                    class="q-mt-xs"
-                    @click.stop="toggleFavorite(project)"
-                  >
-                    <q-tooltip>{{ project.isFavorite ? '즐겨찾기 해제' : '즐겨찾기' }}</q-tooltip>
-                  </q-btn>
-                  <div class="col" style="min-width: 0">
-                    <div class="text-h6 ellipsis">{{ project.name }}</div>
-                    <div class="text-caption text-grey-6 ellipsis-2-lines">{{ project.description || '설명 없음' }}</div>
-                  </div>
-                </div>
-              </q-card-section>
-              <q-card-actions align="right">
-                <q-btn flat dense icon="view_kanban" label="보드" @click.stop="goToBoard(project)" />
-                <q-btn flat dense icon="format_list_bulleted" label="백로그" @click.stop="goToBacklog(project)" />
-              </q-card-actions>
-            </q-card>
-          </div>
+          <ProjectEntry :project="project" :searching="!!search" :grid="grid" :requesting="requestingProjectId === project.id"
+            @mousedown="preserveSearchResultClick($event, searchInput?.nativeEl)"
+            @open="goToProject" @board="goToBoard" @backlog="goToBacklog" @favorite="toggleFavorite" @request="openAccessDialog" />
         </template>
       </draggable>
     </template>
 
     <!-- 나머지 프로젝트 -->
-    <div v-if="favoriteProjects.length && otherProjects.length" class="text-caption text-grey-6 text-weight-medium q-mb-xs">전체</div>
-    <div class="row q-col-gutter-md">
-      <div v-for="project in otherProjects" :key="project.id" class="col-12 col-sm-6 col-md-4">
-        <q-card flat bordered class="project-card" :class="{ 'cursor-pointer': project.hasAccess }"
-          @mousedown="preserveSearchResultClick($event, searchInput?.nativeEl)" @click="project.hasAccess && goToProject(project)">
-          <q-card-section>
-            <div class="row items-center q-gutter-sm q-mb-xs">
-              <q-badge color="primary" :label="project.key" class="pm-project-key-badge" />
-              <q-badge v-if="project.isSrDefault" color="teal-6" label="SR 기본" class="pm-project-sr-badge" />
-              <q-badge v-if="project.pendingAccessRequestCount" color="negative" :label="`접근 신청 ${project.pendingAccessRequestCount}건`" />
-              <q-badge v-if="!project.hasAccess" outline color="grey-6" label="접근 권한 없음" />
-            </div>
-            <div class="row items-start no-wrap q-gutter-x-xs">
-              <q-btn
-                v-if="project.hasAccess"
-                flat dense round size="sm"
-                :icon="project.isFavorite ? 'star' : 'star_border'"
-                :color="project.isFavorite ? 'amber-8' : 'grey-5'"
-                class="q-mt-xs"
-                @click.stop="toggleFavorite(project)"
-              >
-                <q-tooltip>{{ project.isFavorite ? '즐겨찾기 해제' : '즐겨찾기' }}</q-tooltip>
-              </q-btn>
-              <div class="col" style="min-width: 0">
-                <div class="text-h6 ellipsis">{{ project.name }}</div>
-                <div v-if="project.hasAccess" class="text-caption text-grey-6 ellipsis-2-lines">{{ project.description || '설명 없음' }}</div>
-              </div>
-            </div>
-          </q-card-section>
-          <q-card-actions v-if="project.hasAccess" align="right">
-            <q-btn flat dense icon="view_kanban" label="보드" @click.stop="goToBoard(project)" />
-            <q-btn flat dense icon="format_list_bulleted" label="백로그" @click.stop="goToBacklog(project)" />
-          </q-card-actions>
-          <q-card-actions v-else align="right">
-            <q-btn flat dense color="primary" :label="project.accessRequestStatus === 'PENDING' ? '승인 대기 중' : '권한 신청하기'"
-              :disable="project.accessRequestStatus === 'PENDING' || requestingProjectId === project.id"
-              :loading="requestingProjectId === project.id" @click.stop="openAccessDialog(project)" />
-          </q-card-actions>
-        </q-card>
-      </div>
+    <div v-if="favoriteProjects.length && otherProjects.length" class="project-section">그 외 프로젝트</div>
+    <div v-if="otherProjects.length" class="entries" :class="{ cards: grid }">
+      <ProjectEntry v-for="project in otherProjects" :key="project.id"
+        :project="project" :searching="!!search" :grid="grid" :requesting="requestingProjectId === project.id"
+        @mousedown="preserveSearchResultClick($event, searchInput?.nativeEl)"
+        @open="goToProject" @board="goToBoard" @backlog="goToBacklog" @favorite="toggleFavorite" @request="openAccessDialog" />
     </div>
 
     <section v-if="search.trim()" class="issue-search q-mb-lg" aria-label="일감 검색 결과" aria-live="polite" :aria-busy="issueSearchLoading">
@@ -244,6 +183,7 @@
 </template>
 
 <script setup lang="ts">
+import ProjectEntry from './components/ProjectEntry.vue'
 import { ref, onMounted, onBeforeUnmount, computed, watch, defineAsyncComponent } from 'vue'
 import { useRouter } from 'vue-router'
 import { Notify, Dialog } from 'quasar'
@@ -289,6 +229,7 @@ const detailDialogOpen = ref(false)
 const loadingIssueId = ref('')
 const issueSearchDirty = ref(false)
 let issueDetailRequest = 0
+const grid = ref(false)
 const sortKey = ref<string>('createdAt_desc')
 
 watch(() => search.value.trim(), query => {
@@ -543,26 +484,17 @@ function goToBacklog(project: Project) {
 :global(body.body--dark .issue-search-error) { background: #382d24; color: #ffd4ab; }
 :global(body.body--dark .issue-search-key) { color: #93c5fd; }
 :global(body.body--dark .issue-search-project) { color: #a9bdd6; }
-.project-card:hover {
-  border-color: var(--q-primary);
-}
-.ellipsis-2-lines {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.drag-handle {
-  color: #bbb;
-  opacity: 0;
-  transition: opacity 0.15s;
-}
-.project-card:hover .drag-handle.drag-active {
-  opacity: 1;
-  cursor: grab;
-}
-.drag-ghost {
-  opacity: 0.5;
-  background: #e8e8fb;
+.project-section { font-size: 14px; font-weight: 650; margin-bottom: 8px; }
+.project-search { flex: 1; min-width: 0; }
+.project-view { display: flex; padding: 3px; gap: 2px; border-radius: var(--bo-control-radius); background: var(--bo-surface-subtle); }
+.project-view .q-btn { color: var(--bo-muted); }
+.project-view [aria-pressed="true"] { background: var(--bo-surface); box-shadow: 0 1px 3px rgb(16 24 40 / 12%); color: var(--bo-accent-ink); }
+.project-view :deep(.q-icon) { font-size: 19px; }
+.entries:not(.cards) { background: var(--bo-surface); border: 1px solid var(--bo-border); border-radius: var(--bo-radius); overflow: hidden; }
+.entries.cards { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr)); }
+.entries .drag-ghost { opacity: 0.5; background: var(--bo-accent-soft); }
+@media (max-width: 720px) {
+  .project-search { flex-basis: 100%; }
+  .project-view { margin-left: auto; }
 }
 </style>

@@ -47,7 +47,7 @@ class InspectionPlanTests(unittest.IsolatedAsyncioTestCase):
         await M.get_pm_issues_collection().insert_one(self.issue)
         self.asset = {'id': str(self.aid), 'name': 'web-01', 'ip': '192.0.2.1', 'asset_name': '', 'is_deleted': False}
         await M.get_assets_servers_collection().insert_one({'_id': self.aid, 'name': 'web-01', 'ip': '192.0.2.1', 'fields': {}})
-        await M.get_form_templates_collection().insert_one({'_id': self.tid, 'menu': 'Job', 'jira_issue_key': 'JOB-PLAN-SERVICE', 'title': '작업계획서(서비스)'})
+        await M.get_form_templates_collection().insert_one({'_id': self.tid, 'menu': 'Job', 'template_key': 'JOB-PLAN-SERVICE', 'title': '작업계획서(서비스)'})
         self.entry = {'_id': self.eid, 'template_id': str(self.tid), 'data': {'기본 정보': {'작업명': 'Git migration', '작업 기간 (시작)': '2026-09-17'}, '문서 본문': [{'제목': 'Git migration', '내용': '원본 계획서 내용'}]},
                       'linked_assets': [self.asset], 'asset_ids': [str(self.aid)], 'version': 1, 'created_at': datetime(2026, 8, 1, tzinfo=timezone.utc)}
         await M.get_form_entries_collection().insert_one(deepcopy(self.entry))
@@ -97,7 +97,7 @@ class InspectionPlanTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.links(['invalid'])).status_code, 400)
         for ids in ([str(self.eid)] * 2, [str(ObjectId())]):
             self.assertEqual((await self.links(ids)).status_code, 422)
-        await M.get_form_templates_collection().update_one({'_id': self.tid}, {'$set': {'jira_issue_key': 'JOB-RESULT', 'title': '작업결과서'}})
+        await M.get_form_templates_collection().update_one({'_id': self.tid}, {'$set': {'template_key': 'JOB-RESULT', 'title': '작업결과서'}})
         self.assertEqual((await self.links()).status_code, 422)
         self.assertEqual((await self.rows())[0]['work_plans'], [])
 
@@ -169,7 +169,7 @@ class InspectionPlanTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([p['id'] for p in response.json()['items']], [str(self.eid)])
         await M.get_form_templates_collection().update_one({'_id': self.tid}, {'$set': {'title': '운영 변경 계획'}})
         self.assertEqual(len((await plans.search_plans('Git'))['items']), 1)
-        await M.get_form_templates_collection().update_one({'_id': self.tid}, {'$set': {'menu': 'Jira'}})
+        await M.get_form_templates_collection().update_one({'_id': self.tid}, {'$set': {'menu': 'Other'}})
         self.assertEqual((await plans.search_plans())['items'], [])
 
     async def direct_plan(self, **values):
@@ -228,7 +228,7 @@ class InspectionPlanTests(unittest.IsolatedAsyncioTestCase):
         self.user.permissions = ['job']
         self.assertEqual((await self.direct_plan()).status_code, 403)
         self.user.permissions = ['server_check', 'job']
-        await M.get_form_templates_collection().update_one({'_id': self.tid}, {'$set': {'jira_issue_key': 'JOB-RESULT'}})
+        await M.get_form_templates_collection().update_one({'_id': self.tid}, {'$set': {'template_key': 'JOB-RESULT'}})
         self.assertEqual((await self.direct_plan()).status_code, 422)
         self.assertEqual(await svc.collection().count_documents({}), 0)
 

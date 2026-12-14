@@ -13,7 +13,7 @@ from app.utils.mongo import oid
 def is_work_plan(template):
     if not template or not work_document_assets.is_work_document(template):
         return False
-    key = str(template.get('jira_issue_key') or '').upper()
+    key = str(template.get('template_key') or '').upper()
     return key in ('JOB-PLAN-SERVICE', 'JOB-PLAN-NONSERVICE') or (
         not key.startswith('JOB-') and
         ''.join(str(template.get('title') or '').split()).startswith('작업계획서'))
@@ -22,7 +22,7 @@ def is_work_plan(template):
 def is_work_result(template):
     if not template or not work_document_assets.is_work_document(template):
         return False
-    key = str(template.get('jira_issue_key') or '').upper()
+    key = str(template.get('template_key') or '').upper()
     return key == 'JOB-RESULT' or (not key.startswith('JOB-') and
         ''.join(str(template.get('title') or '').split()).startswith('작업결과서'))
 

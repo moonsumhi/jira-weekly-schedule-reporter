@@ -1,5 +1,5 @@
 import os
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DOTENV = os.path.join(
@@ -8,9 +8,6 @@ DOTENV = os.path.join(
 
 
 class Settings(BaseSettings):
-    JIRA_BASE_URL: str = Field(..., description="https://moonsumhi.atlassian.net")
-    JIRA_EMAIL: str = Field(..., description="Jira account email")
-    JIRA_API_TOKEN: str = Field(..., description="Jira API token")
     MONGO_URI: str = Field(..., description="MongoDB URI")
     JWT_SECRET_KEY: str = Field(..., description="JWT Secret Key")
     JWT_ALGORITHM: str = Field(..., description="JWT Algorithm")
@@ -57,10 +54,13 @@ class Settings(BaseSettings):
 
     DELAYED_DIGEST_ENABLED: bool = Field(default=True, description="지연 일정 담당자별 메일 다이제스트(매일 09시 KST) 활성화 여부")
 
-    PILOT_ENABLED: bool = Field(default=False, description="Enable Jira→Pilot polling")
-    PILOT_GATEWAY_URL: str = Field(default="http://pilot:9090", description="Pilot gateway URL")
-    PILOT_POLL_INTERVAL: int = Field(default=300, description="Polling interval in seconds")
-    PILOT_LABEL: str = Field(default="pilot", description="Jira label to filter")
+    @model_validator(mode="before")
+    @classmethod
+    def ignore_retired_settings(cls, values):
+        # 배포본의 기존 .env에서도 기동할 수 있게 폐기된 연동 설정만 제외한다.
+        if isinstance(values, dict):
+            return {key: value for key, value in values.items() if not key.startswith(("JIRA_", "PILOT_"))}
+        return values
 
     model_config = SettingsConfigDict(
         env_file=DOTENV,

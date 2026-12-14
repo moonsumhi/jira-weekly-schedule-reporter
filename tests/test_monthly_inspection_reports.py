@@ -708,7 +708,7 @@ class ReportTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_work_plan_references_refresh_and_freeze_without_copying_document_body(self):
         tid, eid = ObjectId(), ObjectId()
-        await M.get_form_templates_collection().insert_one({'_id': tid, 'menu': 'job', 'jira_issue_key': 'JOB-PLAN-SERVICE', 'title': '작업계획서(서비스)'})
+        await M.get_form_templates_collection().insert_one({'_id': tid, 'menu': 'job', 'template_key': 'JOB-PLAN-SERVICE', 'title': '작업계획서(서비스)'})
         await M.get_form_entries_collection().insert_one({'_id': eid, 'template_id': str(tid), 'version': 1,
             'data': {'기본 정보': {'작업명': 'Git 이관 계획'}, '문서 본문': [{'내용': '원본 전체 내용'}]}})
         self.user.permissions.append('job')
@@ -972,7 +972,7 @@ class ReportTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_plan_sourced_tasks_without_projects_support_reports_participants_and_shared_results(self):
         tid, eid = ObjectId(), ObjectId()
-        await M.get_form_templates_collection().insert_one({'_id': tid, 'menu': 'Job', 'jira_issue_key': 'JOB-PLAN-SERVICE', 'title': '작업계획서'})
+        await M.get_form_templates_collection().insert_one({'_id': tid, 'menu': 'Job', 'template_key': 'JOB-PLAN-SERVICE', 'title': '작업계획서'})
         await M.get_form_entries_collection().insert_one({'_id': eid, 'template_id': str(tid), 'version': 1,
             'data': {'기본 정보': {'작업명': '독립 계획 작업'}}, 'asset_ids': [str(self.aid)], 'linked_assets': []})
         self.user.permissions = ['server_check', 'job']

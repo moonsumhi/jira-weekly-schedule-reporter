@@ -505,7 +505,7 @@ function systemSubsOf(menu: MenuOut): { title: string; icon: string; link: strin
     return jobTemplates.value.map((t) => ({
       title: t.title,
       icon: 'fa-solid fa-file-alt',
-      link: `/job/forms/${t.jiraIssueKey || t.id}`,
+      link: `/job/forms/${t.templateKey || t.id}`,
     }))
   }
   return menu.submenus ?? []
@@ -672,9 +672,8 @@ async function load() {
       formTemplateService.list('Job'),
     ])
     jobTemplates.value = fetchedTemplates
-    const filtered = fetchedMenus.filter((m) => m.slug !== 'pilot')
-    menus.value = filtered
-    buildSubsMap(filtered, fetchedBoards)
+    menus.value = fetchedMenus
+    buildSubsMap(fetchedMenus, fetchedBoards)
     buildSysSubsMap()
     void menuStore.refresh()
   } finally {

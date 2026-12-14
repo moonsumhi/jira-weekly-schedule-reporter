@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from bson import ObjectId
+from pymongo.errors import DuplicateKeyError
 
 from app.db.mongo import MongoClientManager
 from app.services.pm.issue_service import next_issue_number
@@ -95,6 +96,12 @@ def compute_occurrences(template: dict, year: int, month: int) -> List[Dict[str,
     return out
 
 
+def preview_year(template: dict, year: int) -> list[str]:
+    """월 미리보기와 동일한 규칙으로 해당 연도의 회차일만 반환한다."""
+    return [occ["occurrence_date"] for month in range(1, 13)
+            for occ in compute_occurrences(template, year, month)]
+
+
 # ── 이슈 생성 ────────────────────────────────────────────────────────────────
 
 async def _existing_issue(template_id: ObjectId, occurrence_date: str) -> Optional[dict]:
@@ -167,6 +174,19 @@ async def _create_issue_from_occurrence(
     return issue
 
 
+async def _generate_once(template: dict, occ: dict) -> tuple[dict, bool]:
+    existing = await _existing_issue(template["_id"], occ["occurrence_date"])
+    if not existing:
+        try:
+            return await _create_issue_from_occurrence(template, occ), True
+        except DuplicateKeyError:
+            existing = await _existing_issue(template["_id"], occ["occurrence_date"])
+            if not existing:
+                raise
+    await register_recurring(existing)
+    return existing, False
+
+
 async def generate_month(
     template: dict, year: int, month: int,
 ) -> Dict[str, List[dict]]:
@@ -174,13 +194,12 @@ async def generate_month(
     created: List[dict] = []
     skipped: List[dict] = []
     for occ in compute_occurrences(template, year, month):
-        existing = await _existing_issue(template["_id"], occ["occurrence_date"])
-        if existing:
-            await register_recurring(existing)
-            skipped.append({**_occ_summary(occ), "issue_id": str(existing["_id"]), "already_exists": True})
-            continue
-        issue = await _create_issue_from_occurrence(template, occ)
-        created.append({**_occ_summary(occ), "issue_id": str(issue["_id"])})
+        issue, is_new = await _generate_once(template, occ)
+        summary = {**_occ_summary(occ), "issue_id": str(issue["_id"])}
+        if is_new:
+            created.append(summary)
+        else:
+            skipped.append({**summary, "already_exists": True})
     return {"created": created, "skipped": skipped}
 
 
@@ -203,12 +222,9 @@ async def generate_due(template: dict, today: datetime) -> List[dict]:
             occ_d = occ["occurrence_dt"].astimezone(KST).date()
             create_from = occ_d - timedelta(days=lead)
             if create_from <= today_d <= occ_d:  # lead 창 안
-                existing = await _existing_issue(template["_id"], occ["occurrence_date"])
-                if existing:
-                    await register_recurring(existing)
-                    continue
-                issue = await _create_issue_from_occurrence(template, occ)
-                created.append({**_occ_summary(occ), "issue_id": str(issue["_id"])})
+                issue, is_new = await _generate_once(template, occ)
+                if is_new:
+                    created.append({**_occ_summary(occ), "issue_id": str(issue["_id"])})
     return created
 
 
@@ -222,10 +238,12 @@ def _occ_summary(occ: Dict[str, Any]) -> dict:
 
 # ── 템플릿 CRUD ──────────────────────────────────────────────────────────────
 
-async def list_templates(project_id: Optional[str] = None) -> List[dict]:
+async def list_templates(project_id: Optional[str] = None, *, project_ids=None) -> List[dict]:
     q: dict = {}
     if project_id:
         q["project_id"] = ObjectId(project_id)
+    elif project_ids is not None:
+        q["project_id"] = {"$in": project_ids}
     docs = await _col().find(q).sort("created_at", -1).to_list(None)
     return [to_out(d) for d in docs]
 

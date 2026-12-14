@@ -21,12 +21,12 @@ export type InspectionWorkResult = InspectionWorkPlan;
 export type InspectionDocumentKind = 'PLAN' | 'RESULT';
 export function isWorkResultTemplate(template: FormTemplate | null) {
   if (template?.menu?.toLowerCase() !== 'job') return false;
-  const key = (template.jiraIssueKey || '').toUpperCase();
+  const key = (template.templateKey || '').toUpperCase();
   return key === 'JOB-RESULT' || (!key.startsWith('JOB-') && template.title.replace(/\s+/g, '').startsWith('작업결과서'));
 }
 export function isWorkPlanTemplate(template: FormTemplate | null) {
   if (template?.menu?.toLowerCase() !== 'job') return false;
-  const key = (template.jiraIssueKey || '').toUpperCase();
+  const key = (template.templateKey || '').toUpperCase();
   return (
     ['JOB-PLAN-SERVICE', 'JOB-PLAN-NONSERVICE'].includes(key) ||
     (!key.startsWith('JOB-') && template.title.replace(/\s+/g, '').startsWith('작업계획서'))

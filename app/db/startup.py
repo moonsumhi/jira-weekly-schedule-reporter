@@ -368,7 +368,7 @@ _INCIDENT_FOLLOWUP = {
 _JOB_FORM_TEMPLATES = [
     {
         "title": "작업계획서(서비스)",
-        "jira_issue_key": "JOB-PLAN-SERVICE",
+        "template_key": "JOB-PLAN-SERVICE",
         "menu": "Job",
         "sort_order": 1,
         "sections": [
@@ -386,7 +386,7 @@ _JOB_FORM_TEMPLATES = [
     },
     {
         "title": "작업계획서(서비스 외)",
-        "jira_issue_key": "JOB-PLAN-NONSERVICE",
+        "template_key": "JOB-PLAN-NONSERVICE",
         "menu": "Job",
         "sort_order": 2,
         "sections": [
@@ -403,7 +403,7 @@ _JOB_FORM_TEMPLATES = [
     },
     {
         "title": "작업결과서",
-        "jira_issue_key": "JOB-RESULT",
+        "template_key": "JOB-RESULT",
         "menu": "Job",
         "sort_order": 3,
         "sections": [
@@ -419,7 +419,7 @@ _JOB_FORM_TEMPLATES = [
     },
     {
         "title": "반입신청서",
-        "jira_issue_key": "JOB-INTAKE-REQUEST",
+        "template_key": "JOB-INTAKE-REQUEST",
         "menu": "Job",
         "sort_order": 4,
         "sections": [
@@ -430,7 +430,7 @@ _JOB_FORM_TEMPLATES = [
     },
     {
         "title": "장애보고서",
-        "jira_issue_key": "JOB-INCIDENT-REPORT",
+        "template_key": "JOB-INCIDENT-REPORT",
         "menu": "Job",
         "sort_order": 5,
         "schema_version": INCIDENT_TEMPLATE_VERSION,
@@ -475,6 +475,7 @@ _SYSTEM_MENU_EXTRAS: dict[str, dict] = {
             {"title": "주간 보고","icon": "fa-solid fa-calendar-week",    "link": "/pm/weekly-report"},
             {"title": "월간 보고","icon": "fa-solid fa-calendar-days",    "link": "/pm/monthly-report"},
             {"title": "반복 업무","icon": "fa-solid fa-repeat",           "link": "/pm/recurring-issues"},
+            {"title": "연간 업무관리", "icon": "fa-solid fa-calendar-check", "link": "/pm/annual-work"},
             {"title": "사용 가이드","icon": "fa-solid fa-circle-question","link": "/pm/schedule/guide"},
         ],
     },
@@ -611,7 +612,7 @@ async def migrate_recurring_issue_submenu() -> None:
 
 
 async def migrate_remove_deprecated_features() -> None:
-    """제거된 기능(ISMS-P·서버실 점검·문서 관리·Jira)의 메뉴·데이터를 정리한다 (멱등).
+    """제거된 기능(ISMS-P·서버실 점검·문서 관리·Jira 연동)의 메뉴·데이터를 정리한다 (멱등).
 
     코드가 삭제된 기능들. 기존 배포 DB에 남아있는 메뉴 문서와 고아 컬렉션·죽은 권한을
     제거한다. server_check(서버 점검)는 유지 대상이라 제외.
@@ -619,10 +620,17 @@ async def migrate_remove_deprecated_features() -> None:
     db = MongoClientManager.get_db()
 
     # 1) 삭제된 메뉴 문서 (server_check는 건드리지 않음)
-    dead_slugs = ["isms-p", "inspection", "documents", "jira"]
+    dead_slugs = ["isms-p", "inspection", "documents", "jira", "pilot"]
     r = await MongoClientManager.get_menus_collection().delete_many({"slug": {"$in": dead_slugs}})
     if r.deleted_count:
         logger.info("제거된 기능 메뉴 %d개 삭제: %s", r.deleted_count, dead_slugs)
+
+    # 다른 메뉴에 등록했던 연동 화면 링크도 제거하되, 원본 작업과 처리 이력은 보존한다.
+    retired_link = {"$regex": r"^/(jira(/|$)|pilot/tasks([/?#]|$))"}
+    await MongoClientManager.get_menus_collection().update_many(
+        {"submenus.link": retired_link},
+        {"$pull": {"submenus": {"link": retired_link}}},
+    )
 
     # 2) 고아 컬렉션 drop
     dead_collections = [
@@ -637,7 +645,7 @@ async def migrate_remove_deprecated_features() -> None:
             logger.info("고아 컬렉션 drop: %s", c)
 
     # 3) 유저 권한에서 죽은 문자열 제거
-    dead_perms = ["isms-p", "inspection", "documents", "document_manage", "jira"]
+    dead_perms = ["isms-p", "inspection", "documents", "document_manage", "jira", "pilot"]
     r2 = await MongoClientManager.get_users_collection().update_many(
         {"permissions": {"$in": dead_perms}},
         {"$pull": {"permissions": {"$in": dead_perms}}},
@@ -784,10 +792,15 @@ async def migrate_incident_entries(template_id) -> None:
 async def seed_job_form_templates() -> None:
     """Job 폼 템플릿이 없으면 초기 데이터를 삽입한다."""
     col = MongoClientManager.get_form_templates_collection()
+    # 기존 문서의 template_id와 양식별 URL을 유지한다. 이미 전환한 키는 덮어쓰지 않는다.
+    await col.update_many(
+        {"template_key": {"$exists": False}, "jira_issue_key": {"$type": "string"}},
+        [{"$set": {"template_key": "$jira_issue_key"}}],
+    )
     for tmpl in _JOB_FORM_TEMPLATES:
         existing = await col.find_one({
             "$or": [
-                {"jira_issue_key": tmpl["jira_issue_key"]},
+                {"template_key": tmpl["template_key"]},
                 {"title": tmpl["title"]},
             ]
         })
@@ -797,7 +810,7 @@ async def seed_job_form_templates() -> None:
                 "is_deleted": False,
                 "created_at": datetime.now(timezone.utc),
             })
-        elif tmpl["jira_issue_key"] == "JOB-INCIDENT-REPORT" and existing.get("schema_version") != INCIDENT_TEMPLATE_VERSION:
+        elif tmpl["template_key"] == "JOB-INCIDENT-REPORT" and existing.get("schema_version") != INCIDENT_TEMPLATE_VERSION:
             # 기존 템플릿을 삭제하거나 새 ID로 교체하지 않는다. 기존 문서가
             # 참조하는 template_id를 유지하면서 이전 섹션을 문서 안에 보관하고,
             # 새 HWP 구조를 활성 템플릿으로 적용한다.
@@ -822,10 +835,10 @@ async def seed_job_form_templates() -> None:
             )
             await migrate_incident_entries(existing["_id"])
             logger.info("장애보고서 템플릿 교체 및 이전 버전 보관: %s", existing["_id"])
-        elif not existing.get("jira_issue_key"):
+        elif not existing.get("template_key"):
             await col.update_one(
                 {"_id": existing["_id"]},
-                {"$set": {"jira_issue_key": tmpl["jira_issue_key"]}},
+                {"$set": {"template_key": tmpl["template_key"]}},
             )
 
 
@@ -907,7 +920,7 @@ async def migrate_plan_test_case_id_field() -> None:
     """
     templates = MongoClientManager.get_form_templates_collection()
     plan_keys = ("JOB-PLAN-SERVICE", "JOB-PLAN-NONSERVICE")
-    async for template in templates.find({"jira_issue_key": {"$in": plan_keys}, "is_deleted": {"$ne": True}}):
+    async for template in templates.find({"template_key": {"$in": plan_keys}, "is_deleted": {"$ne": True}}):
         for index, section in enumerate(template.get("sections") or []):
             if not isinstance(section, dict) or _job_section_key(section.get("title")) not in {"테스트케이스", "테스트계획"}:
                 continue
@@ -933,7 +946,7 @@ async def migrate_result_completion_field() -> None:
     """
     templates = MongoClientManager.get_form_templates_collection()
     async for template in templates.find({"is_deleted": {"$ne": True}}):
-        if template.get("jira_issue_key") != "JOB-RESULT":
+        if template.get("template_key") != "JOB-RESULT":
             continue
         sections = template.get("sections", [])
         if not isinstance(sections, list):

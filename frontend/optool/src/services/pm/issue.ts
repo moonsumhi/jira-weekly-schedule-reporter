@@ -78,6 +78,8 @@ export type SubtaskSummary = {
 }
 
 export type Issue = {
+  annualWorkId?: string
+  annualWorkName?: string
   id: string
   projectId: string
   projectKey: string | null
@@ -126,6 +128,7 @@ export type Attachment = {
 }
 
 export type IssueCreate = {
+  annual_work_id?: string
   title: string
   description?: string
   type?: IssueType

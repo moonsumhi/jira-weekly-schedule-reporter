@@ -23,6 +23,7 @@ from app.models.pm.recurring_issue import (
 from app.routers.auth import get_current_user
 from app.services.pm.permission import require_pm_member
 from app.services.pm import recurring_issue_service as svc
+from app.services.pm.annual_work import new_link, project_keys
 
 router = APIRouter()
 
@@ -31,9 +32,12 @@ router = APIRouter()
 async def list_recurring_templates(
     project_id: Optional[str] = Query(None),
     current_user: UserPublic = Depends(get_current_user),
+    accessible_only: bool = False,
 ):
     if project_id:
         await require_pm_member(current_user, project_id)
+    elif accessible_only:
+        return await svc.list_templates(project_ids=list(await project_keys(current_user)))
     return await svc.list_templates(project_id)
 
 
@@ -43,9 +47,11 @@ async def create_recurring_template(
     current_user: UserPublic = Depends(get_current_user),
 ):
     await require_pm_member(current_user, body.project_id)
-    return await svc.create_template(
-        body.model_dump(), actor_email=current_user.email, actor_id=current_user.id,
-    )
+    async with new_link(body.annual_work_id, current_user, "templates", body.project_id) as link:
+        return await svc.create_template(
+            {**body.model_dump(exclude={"annual_work_id"}), **link},
+            actor_email=current_user.email, actor_id=current_user.id,
+        )
 
 
 async def _load_or_404(template_id: str) -> dict:

@@ -13,7 +13,7 @@ export const SOFTWARE_CATEGORIES = [
   { value: '데이터 처리·연계', label: '데이터 처리·연계', description: 'ETL, CDC, Kafka' },
   { value: '운영·자동화', label: '운영·자동화', description: 'Ansible, 배치 스케줄러' },
   { value: '개발·배포', label: '개발·배포', description: 'GitLab, Jenkins, Nexus' },
-  { value: '업무용', label: '업무·협업', description: 'Microsoft 365, 한글, Jira' },
+  { value: '업무용', label: '업무·협업', description: 'Microsoft 365, 한글' },
   { value: '기타', label: '기타', description: '위 분류에 해당하지 않는 제품' },
 ]
 export function softwareCategoryLabel(value: string): string {

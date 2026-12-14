@@ -1,15 +1,18 @@
 <template>
-  <q-dialog :model-value="modelValue" :persistent="loading" @update:model-value="onDialogModelUpdate" @show="onDialogShow">
-    <q-card class="issue-create-dialog" style="width: 1080px; max-width: 96vw">
+  <DialogFrame :embedded="embedded" :model-value="modelValue" :persistent="loading" @update:model-value="onDialogModelUpdate" @show="onDialogShow">
+    <PmConfirmPanel v-if="discarding" title="저장하지 않은 변경사항이 있습니다"
+      message="변경사항을 저장하지 않고 돌아가시겠습니까?" action="저장 안 함"
+      @cancel="cancel" @confirm="emit('update:modelValue', false)" />
+    <q-card v-show="!discarding && !(embedded && previewOpen)" class="issue-create-dialog" style="width: 1080px; max-width: 96vw">
 
       <!-- 헤더 -->
-      <q-card-section class="row items-center q-pb-none q-pt-md q-px-lg">
-        <div>
-          <div class="text-h6 text-weight-bold">{{ createdIssue ? '점검 작업 연결' : '이슈 추가' }}</div>
-          <div class="text-caption text-grey-6">{{ createdIssue ? '생성된 이슈에 점검 정보를 연결합니다' : '새 이슈를 생성합니다' }}</div>
+      <q-card-section class="row items-center no-wrap q-pb-none q-pt-md q-px-lg">
+        <q-btn v-if="embedded" flat dense round icon="arrow_back" class="q-mr-sm" aria-label="상세로 돌아가기" :disable="loading" @click="cancel" />
+        <div class="col">
+          <div class="text-h6 text-weight-bold">{{ createdIssue ? '점검 작업 연결' : embedded ? '스케줄 추가' : '이슈 추가' }}</div>
+          <div class="text-caption text-grey-6 ellipsis">{{ createdIssue ? '생성된 이슈에 점검 정보를 연결합니다' : embedded ? annualWork?.name : '새 이슈를 생성합니다' }}</div>
         </div>
-        <q-space />
-        <q-btn flat round dense icon="close" :disable="loading" @click="onDialogModelUpdate(false)" />
+        <q-btn v-if="!embedded" flat round dense icon="close" :disable="loading" @click="onDialogModelUpdate(false)" />
       </q-card-section>
 
       <q-separator class="q-mt-md" />
@@ -36,7 +39,7 @@
             outlined dense hide-bottom-space
           />
           <div style="display: flex; gap: 12px">
-            <q-select
+            <q-select :behavior="selectBehavior"
               v-model="form.type"
               :options="typeOptions"
               label="타입"
@@ -47,7 +50,7 @@
                 <q-icon :name="typeIcon(form.type)" :color="typeColor(form.type)" size="18px" />
               </template>
             </q-select>
-            <q-select
+            <q-select :behavior="selectBehavior"
               v-model="form.priority"
               :options="priorityOptions"
               label="우선순위"
@@ -66,7 +69,7 @@
                 </q-item>
               </template>
             </q-select>
-            <q-select
+            <q-select :behavior="selectBehavior"
               v-model="form.status"
               :options="statusOptions"
               label="상태"
@@ -84,7 +87,7 @@
         <div class="section-label q-mb-sm">담당</div>
         <div style="display: flex; flex-direction: column; gap: 12px">
           <div style="display: flex; gap: 12px">
-            <q-select
+            <q-select :behavior="selectBehavior"
               ref="assigneeSelectRef"
               v-model="form.assigneeId"
               :options="filteredMemberOptions"
@@ -111,7 +114,7 @@
             </q-input>
           </div>
           <div v-if="form.type !== 'EPIC'" style="display: flex; gap: 12px">
-            <q-select
+            <q-select :behavior="selectBehavior"
               ref="epicSelectRef"
               v-model="form.epicId"
               :options="filteredEpicOptions"
@@ -147,7 +150,7 @@
         <!-- ── 일정 ── -->
         <div class="section-label q-mb-sm">일정</div>
         <div style="display: flex; gap: 12px">
-          <q-select
+          <q-select :behavior="selectBehavior"
             v-model="form.sprintId"
             :options="sprintOptions"
             label="스프린트"
@@ -233,7 +236,7 @@
         <!-- ── 기타 ── -->
         <div class="section-label q-mb-sm">기타</div>
         <div style="display: flex; flex-direction: column; gap: 12px; padding-bottom: 16px">
-          <q-select
+          <q-select :behavior="selectBehavior"
             v-model="form.labelIds"
             :options="labelOptions"
             label="라벨"
@@ -341,13 +344,15 @@
       </q-card-actions>
 
     </q-card>
-    <AttachmentPreviewDialog v-model="previewOpen" :attachment="previewAttachment" />
-  </q-dialog>
+    <AttachmentPreviewDialog :embedded="embedded" v-model="previewOpen" :attachment="previewAttachment" />
+  </DialogFrame>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
+import DialogFrame from 'src/components/DialogFrame.vue'
+import PmConfirmPanel from './PmConfirmPanel.vue'
 import MarkdownEditor from 'src/components/MarkdownEditor.vue'
 import { Dialog, Notify, type QInput, type QSelect } from 'quasar'
 import {
@@ -370,12 +375,15 @@ import {
 } from 'src/services/inspection'
 
 const props = defineProps<{
+  embedded?: boolean
+  annualWork?: { id: string; name: string } | undefined
   modelValue: boolean
   projectId: string
   sprintId?: string
   initialEpicId?: string | null
 }>()
 
+const selectBehavior = computed(() => props.embedded ? 'menu' : 'default')
 const emit = defineEmits<{
   'update:modelValue': [boolean]
   'created': [Issue]
@@ -403,7 +411,7 @@ const inspectionDate = ref('')
 const inspectionDateLoading = ref(false)
 const submitLabel = computed(() => {
   if (createdIssue.value) return inspectionEnabled.value ? '점검 연결 재시도' : workAssetsChanged.value ? '자산 연결 저장' : '닫기'
-  return inspectionEnabled.value ? '이슈 및 점검 작업 추가' : '이슈 추가'
+  return inspectionEnabled.value ? '이슈 및 점검 작업 추가' : props.embedded ? '스케줄 추가' : '이슈 추가'
 })
 let inspectionDateRequest = 0
 watch([inspectionEnabled, inspectionMonth, () => props.modelValue], async () => {
@@ -591,7 +599,7 @@ watch(() => props.modelValue, async (open) => {
     inspectionCommon.value = false
     workAssets.value = []
     form.value = {
-      title: '',
+      title: props.annualWork?.name ?? '',
       type: 'TASK',
       priority: 'MEDIUM',
       status: props.sprintId ? 'TODO' : 'BACKLOG',
@@ -604,7 +612,7 @@ watch(() => props.modelValue, async (open) => {
       description: '',
       startDate: '',
       dueDate: '',
-      showOnDashboard: false,
+      showOnDashboard: !!props.annualWork,
     }
     attachments.value = []
     formSnapshot.value = JSON.stringify(form.value)
@@ -623,6 +631,16 @@ const isDirty = computed(() =>
   JSON.stringify(form.value) !== formSnapshot.value || attachments.value.length > 0 || inspectionEnabled.value || workAssets.value.length > 0
 )
 
+const discarding = ref(false)
+function cancel() {
+  if (previewOpen.value) previewOpen.value = false
+  else if (discarding.value) {
+    discarding.value = false
+    onDialogShow()
+  } else onDialogModelUpdate(false)
+}
+defineExpose({ cancel })
+
 function onDialogModelUpdate(val: boolean) {
   if (loading.value) return
   if (val) {
@@ -631,6 +649,10 @@ function onDialogModelUpdate(val: boolean) {
   }
   if ((createdIssue.value && !workAssetsChanged.value) || (!createdIssue.value && !isDirty.value)) {
     emit('update:modelValue', false)
+    return
+  }
+  if (props.embedded) {
+    discarding.value = true
     return
   }
   Dialog.create({
@@ -729,6 +751,7 @@ async function submit() {
     }
     if (!createdIssue.value) {
       const created = await createIssue(props.projectId, {
+        ...(props.annualWork ? { annual_work_id: props.annualWork.id } : {}),
         title: form.value.title.trim(),
         type: form.value.type,
         priority: form.value.priority,

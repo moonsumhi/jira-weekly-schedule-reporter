@@ -150,7 +150,7 @@ class WorkDocumentAssetsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 403)
         self.user.permissions = ['job']
         # A matching document title in another menu must not grant asset-link access.
-        await M.get_form_templates_collection().update_one({'_id': self.tid}, {'$set': {'menu': 'Jira'}})
+        await M.get_form_templates_collection().update_one({'_id': self.tid}, {'$set': {'menu': 'Other'}})
         response = await self.client.post('/form-entries', json={'template_id': str(self.tid), 'data': self.data, 'asset_ids': [str(self.aid)]})
         self.assertEqual(response.status_code, 422)
         self.assertEqual((await self.history())['total'], 0)
