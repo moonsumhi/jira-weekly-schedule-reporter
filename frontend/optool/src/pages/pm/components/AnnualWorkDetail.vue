@@ -16,9 +16,8 @@
       <h2 id="annual-detail-title">{{ row.name }}</h2>
       <div class="meta">
         <span><q-icon name="person_outline" /> 관리 담당자 <b>{{ row.owner }}</b></span>
-        <span v-if="row.plannedMonth"><q-icon name="event" /> 계획 월 <b>{{ row.plannedMonth }}월</b></span>
+        <span><q-icon name="event" /> 계획 월 <b>{{ formatPlannedMonths(row.plannedMonths) }}</b></span>
         <span v-if="row.linked"><q-icon name="link" /> {{ row.type }}</span>
-        <span v-if="row.target != null"><q-icon name="flag" /> 연간 목표 <b>{{ row.target }}회</b></span>
       </div>
     </q-card-section>
     <q-card-section class="scroll detail-body">
@@ -41,37 +40,20 @@
         {{ !row.active ? '미사용 업무에는 일정을 추가할 수 없습니다.' : '아직 일정이 없습니다. 등록자나 관리 담당자에게 일정 등록을 요청하세요.' }}
       </p>
       <template v-else>
-        <div class="performance">
-          <div v-for="metric in metrics" :key="metric.label" class="metric">
-            <div>
-              <strong>{{ metric.label }} {{ metric.value }}건</strong>
-              <b v-if="row.target">{{ metric.rate }}</b>
-            </div>
-            <q-linear-progress v-if="row.target" rounded size="6px" :color="metric.color" :value="Math.min(1, metric.value / row.target)" />
-            <span v-if="row.target" class="muted">{{ metric.remaining }}</span>
-          </div>
-          <div class="breakdown">
-            <strong>미완료 {{ row.open }}건</strong>
-            <span>예정 {{ row.planned }} · 진행 중 {{ row.working }}</span>
-            <span :class="row.delayed ? 'text-negative' : 'muted'">미완료 중 지연 {{ row.delayed }}건</span>
-          </div>
-        </div>
         <div v-if="row.rules.length" class="section-heading">
           <h3>반복 규칙 <b>{{ row.rules.length }}</b></h3>
-          <span v-if="row.expected != null" class="muted">연간 예상 {{ row.expected }}회</span>
           <q-space />
           <q-btn flat dense color="primary" icon-right="open_in_new" label="반복 업무 관리" to="/pm/recurring-issues" />
         </div>
         <q-markup-table v-if="row.rules.length" flat bordered dense>
-          <thead><tr><th>규칙명 · 반복 일정</th><th>연간 예상</th><th>등록 / 완료 / 미완료</th><th>다음 회차</th><th v-if="row.editable">관리</th></tr></thead>
+          <thead><tr><th>규칙명 · 반복 일정</th><th>등록 스케줄</th><th>다음 회차</th><th v-if="row.editable">관리</th></tr></thead>
           <tbody><tr v-for="t in row.rules" :key="t.id">
             <td>
               <b>{{ t.name }}</b>
               <div class="muted">{{ !t.active ? '비활성' : t.autoEnabled ? '자동' : '수동' }} · {{ t.schedule }}</div>
               <div v-if="t.missing.length" class="text-negative">미생성 회차 · {{ t.missing.join(', ') }}</div>
             </td>
-            <td data-label="연간 예상">{{ t.expected == null ? '—' : t.expected + '회' }}</td>
-            <td data-label="등록 / 완료 / 미완료">{{ t.stats.total }} / {{ t.stats.done }} / {{ t.stats.open }}</td>
+            <td data-label="등록 스케줄">{{ t.stats.total }}건</td>
             <td data-label="다음 회차">
               {{ t.nextDate ?? '—' }}
               <q-btn v-if="t.nextDate && t.nextIssue" flat dense no-caps color="primary"
@@ -81,7 +63,10 @@
             <td v-if="row.editable"><q-btn dense flat label="연결 해제" @click="unlink('templates', t.id, t.name)" /></td>
           </tr></tbody>
         </q-markup-table>
-        <div class="section-heading"><h3>등록 스케줄 <b>{{ row.total }}</b></h3></div>
+        <div class="section-heading">
+          <h3>등록 스케줄 <b>{{ row.total }}</b></h3>
+          <span v-if="row.delayed" class="text-negative">지연 {{ row.delayed }}건</span>
+        </div>
         <q-markup-table v-if="row.issues.length" flat bordered dense>
           <thead><tr><th>스케줄</th><th>담당자</th><th>시작일</th><th>마감일</th><th>상태</th><th>D-Day</th><th>연결</th></tr></thead>
           <tbody><tr v-for="issue in row.issues" :key="issue.id">
@@ -114,12 +99,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { ref } from 'vue'
 import PmConfirmPanel from './PmConfirmPanel.vue'
 import { useQuasar } from 'quasar'
 import { canonicalIssueStatus, STATUS_COLOR, STATUS_LABEL } from 'src/services/pm/issue'
 import { unlinkItem, type AnnualIssue, type LinkKind } from 'src/services/pm/annualWork'
-import { stateColors, workLabel, type WorkRow } from 'src/utils/pm/annualWork'
+import { formatPlannedMonths, stateColors, workLabel, type WorkRow } from 'src/utils/pm/annualWork'
 import { dDayLabel, daysUntil } from 'src/utils/time/dday'
 import { getErrorMessage } from 'src/utils/http/error'
 
@@ -130,16 +115,6 @@ const choices = [
   { kind: 'issues', icon: 'event', title: '스케줄 추가', hint: '한 번만 진행할 일정을 등록합니다.' },
   { kind: 'templates', icon: 'repeat', title: '반복업무 연결', hint: '매월·매년 반복할 일정을 정합니다.' },
 ] as const
-const metrics = computed(() => {
-  const r = props.row
-  const target = r.target ?? 0
-  return [
-    { label: '스케줄 등록', value: r.total, rate: r.registered, color: 'primary',
-      remaining: target > r.total ? `등록 기준 ${target - r.total}회 남음` : '목표 횟수만큼 등록됨' },
-    { label: '완료', value: r.done, rate: r.progress, color: 'positive',
-      remaining: target > r.done ? `목표 달성까지 ${target - r.done}회 남음` : '연간 목표 달성' },
-  ]
-})
 const pending = ref<{ kind: LinkKind; id: string; message: string }>()
 const unlinking = ref(false)
 function cancel() {
@@ -219,14 +194,9 @@ h3 b { margin-left: 4px; color: var(--bo-accent-ink); }
 .choice strong { display: block; color: var(--bo-text); font-size: 15px; }
 .choice span span { display: block; margin-top: 3px; font-size: 13px; }
 .choices .q-btn { justify-self: center; color: var(--bo-secondary); }
-.performance { background: var(--bo-surface-subtle); border-radius: var(--bo-control-radius); }
 .annual-detail :deep(.q-btn .q-icon) { font-size: 18px; }
-.performance { display: grid; grid-template-columns: repeat(3, 1fr); padding: 18px 20px; gap: 28px; }
-.metric, .breakdown { display: grid; gap: 6px; align-content: center; font-size: 13px; }
-.performance strong { font-size: 14px; }
-.metric > div:first-child { display: flex; justify-content: space-between; gap: 4px; flex-wrap: wrap; }
-.breakdown { border-left: 1px solid var(--bo-border); padding-left: 24px; }
-.section-heading { margin: 24px 0 10px; }
+.section-heading { margin-bottom: 10px; }
+.q-markup-table + .section-heading { margin-top: 24px; }
 th, td { text-align: left; }
 .annual-detail td { height: 48px; }
 td:first-child, td:nth-child(2), td:last-child { white-space: normal; max-width: 170px; }
@@ -239,8 +209,6 @@ body.body--dark .annual-detail :deep(.text-primary) { color: var(--bo-accent-ink
 .annual-detail .q-card__actions { padding: 16px 24px; gap: 8px; border-top: 1px solid var(--bo-border); }
 .q-card__actions .q-btn { margin: 0; }
 @media (max-width: 820px) {
-  .performance { padding: 12px; grid-template-columns: 1fr 1fr; gap: 16px; }
-  .breakdown { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px 12px; border: 0; padding: 0; align-items: baseline; }
   .detail-body :deep(table), tbody { display: block; }
   thead { display: none; }
   .annual-detail tbody tr { display: grid; height: auto; gap: 8px; padding: 12px; }

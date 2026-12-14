@@ -20,6 +20,7 @@ export interface AnnualRule {
   name: string
   rule: RecurrenceRule | null
   expected: number | null
+  allGenerated?: boolean
   monthlyExpected: number[] | null
   nextDate: string | null
   missing: string[]
@@ -34,8 +35,7 @@ export interface WorkFields {
   description: string
   ownerId: string
   active: boolean
-  manualTarget: number | null
-  plannedMonth: number | null
+  plannedMonths: number[]
 }
 
 export interface AnnualWork extends WorkFields {
@@ -51,12 +51,16 @@ export type LinkKind = 'issues' | 'templates'
 const path = '/pm/annual-work'
 
 export async function listAnnualWork(year: number) {
-  return (await api.get<AnnualWork[]>(path, { params: { year } })).data
+  const { data } = await api.get<(AnnualWork & { plannedMonth?: number | null })[]>(path, { params: { year } })
+  return data.map(work => ({
+    ...work, plannedMonths: work.plannedMonths ?? (work.plannedMonth ? [work.plannedMonth] : []),
+  }))
 }
 
 export async function saveWork(id: string | undefined, fields: WorkFields) {
-  const { year, name, category, description, active, ownerId, manualTarget, plannedMonth } = fields
-  const data = { year, name, category, description, active, owner_id: ownerId, planned_month: plannedMonth, manual_target: manualTarget || null }
+  const { year, name, category, description, active, ownerId, plannedMonths } = fields
+  const data = { year, name, category, description, active, owner_id: ownerId,
+    planned_months: [...plannedMonths].sort((a, b) => a - b) }
   const response = id ? await api.put<{ id: string }>(path + '/' + id, data) : await api.post<{ id: string }>(path, data)
   return response.data.id
 }

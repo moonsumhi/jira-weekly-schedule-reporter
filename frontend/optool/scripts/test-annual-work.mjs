@@ -11,12 +11,12 @@ async function moduleUrl(file, replacements = {}) {
 }
 const dates = await moduleUrl('time/dday')
 const { dDayLabel } = await import(dates)
-const { summarize, breakdown, workLabel, workMonths, monthlyWork } = await import(await moduleUrl('pm/annualWork', {
+const { summarize, breakdown, workLabel, matchesPlannedMonth, formatPlannedMonths } = await import(await moduleUrl('pm/annualWork', {
   '../time/dday': dates, './recurringRule': await moduleUrl('pm/recurringRule'),
 }))
 const today = Date.parse('2026-04-01T00:00:00Z')
 const work = { id: 'work', ownerId: 'u', owner: '김', category: '운영', manualTarget: 8, issues: [], templates: [] }
-const rule = { id: 'a', expected: 24, missing: [], rule: { freq: 'monthly', daysOfMonth: [5, 19], time: '09:00' } }
+const rule = { id: 'a', active: true, expected: 24, missing: [], rule: { freq: 'monthly', daysOfMonth: [5, 19], time: '09:00' } }
 const done = { status: 'DONE', due: '2026-01-01', templateId: 'a' }
 const working = { status: 'IN_PROGRESS', due: '2026-04-02', templateId: 'a' }
 const row = (issues, templates = [], extra = {}) => summarize({ ...work, issues, templates, ...extra }, today)
@@ -34,15 +34,47 @@ test('no generated issue is different from an unlinked work or a missed deadline
   assert.equal(row([]).state, '미등록')
   const pending = row([], [rule])
   assert.equal(pending.state, '반복 규칙 연결')
-  assert.equal(pending.target, 24)
   assert.equal(pending.delayed, 0)
-  assert.equal(row([], [rule, { ...rule, id: 'b', expected: 1 }]).target, 25)
-  assert.equal(row([], [{ ...rule, expected: null }]).target, 8)
-  assert.equal(row([], [rule], { restricted: true }).target, null)
 })
-test('registration and completion use separate numerators and the live annual goal', () => {
+
+test('one-off completion uses the linked schedules even when a legacy goal exists', () => {
+  const oneOff = { status: 'DONE' }
+  const finished = row([oneOff], [], { manualTarget: 8 })
+  assert.equal(finished.state, '완료')
+  assert.equal(row([oneOff, { status: 'IMPLEMENTED' }]).state, '완료')
+  assert.equal(row([oneOff, { status: 'TODO' }], [], { manualTarget: 1 }).state, '일부 완료')
+  assert.equal(row([oneOff], [], { restricted: true }).state, '일부 비공개')
+  assert.equal(row([], [], { manualTarget: 1 }).state, '미등록')
+})
+
+test('a one-off or a different rule cannot substitute for remaining occurrences', () => {
+  const a = { ...rule, expected: 1 }
+  const b = { ...a, id: 'b' }
+  const direct = { status: 'DONE' }
+  assert.equal(row([done, direct], [a, b]).state, '일부 완료')
+  assert.equal(row([done, done], [a, b]).state, '일부 완료')
+  assert.equal(row([done, { ...done, templateId: 'b' }], [a, b]).state, '완료')
+  assert.equal(row([done], [{ ...a, nextDate: '2026-12-05' }]).state, '일부 완료')
+  assert.equal(row([done], [{ ...a, missing: ['2026-03-05'] }]).state, '일부 완료')
+  assert.equal(row([done], [{ ...a, expected: null }]).state, '일부 완료')
+  assert.equal(row([done], [{ ...rule, active: false }]).state, '완료')
+})
+
+test('an October rule is complete after its three schedules, even with a full-year preview of twelve', () => {
+  const monthly = { ...rule, expected: 12, allGenerated: true }
+  const issues = ['2026-10-22', '2026-11-26', '2026-12-24'].map(occurrenceDate => ({ ...done, occurrenceDate }))
+  assert.equal(row(issues, [monthly], { manualTarget: 12 }).state, '완료')
+  assert.equal(row(issues, [{ ...monthly, allGenerated: false }]).state, '일부 완료')
+  assert.equal(row([done, done, working], [monthly]).state, '일부 완료')
+  assert.equal(row([...issues, { status: 'TODO' }], [monthly]).state, '일부 완료')
+  assert.equal(row(issues, [monthly, { ...rule, id: 'b', allGenerated: false }]).state, '일부 완료')
+  assert.equal(row([], [monthly]).state, '반복 규칙 연결')
+})
+
+test('recurring work waits for all occurrences and all open schedules', () => {
   const r = row([...Array(7).fill(done), working], [rule])
-  assert.deepEqual([r.registered, r.progress, r.done, r.working, r.open], ['33.3%', '29.2%', 7, 1, 1])
+  assert.deepEqual([r.done, r.working, r.open], [7, 1, 1])
+  assert.equal(row([done], [rule]).state, '일부 완료')
   assert.equal(r.state, '일부 완료')
   assert.equal(r.soon, true)
   assert.equal(row(Array(24).fill(done), [rule]).state, '완료')
@@ -59,7 +91,7 @@ test('completed schedules drop out of D-Day, overdue requires a real open due da
   assert.equal(dDayLabel(row([done, working]).next.due, today), 'D-1')
   assert.equal(dDayLabel('2026-04-01', today), 'D-Day')
   assert.equal(row([done]).next, undefined)
-  assert.equal(row([done]).state, '일부 완료')
+  assert.equal(row([done], [rule]).state, '일부 완료')
 })
 test('period counts use due dates, start dates and separate undated events', () => {
   const r = row([done, working, { status: 'TODO', start: '2026-04-20' }, { status: 'TODO' }])
@@ -69,47 +101,53 @@ test('period counts use due dates, start dates and separate undated events', () 
   assert.equal(breakdown([r], '분류별', 2026, today)[0].미완료, 3)
 })
 
-test('planned and undated work remain visible until an actual schedule determines the month', () => {
-  const plan = { year: 2026, plannedMonth: 5 }
-  assert.deepEqual([...workMonths(row([], [], plan))], [5])
-  assert.deepEqual([...workMonths(row([]))], [0])
-  assert.deepEqual([...workMonths(row([{ status: 'TODO', due: null }], [], plan))], [5])
-  const moved = row([{ status: 'DONE', due: '2026-07-31' }, { status: 'TODO', start: '2026-09-01' }], [], plan)
-  assert.deepEqual([...workMonths(moved)], [7, 9])
-  assert.equal(monthlyWork(moved, 7, today).state, '완료')
-  assert.equal(monthlyWork(moved, 9, today).state, '예정')
-  assert.equal(moved.state, '일부 완료')
-  assert.equal(row([{ status: 'DONE' }, { status: 'TODO' }], [], { manualTarget: 1 }).state, '일부 완료')
+const visibleMonths = work => Array.from({ length: 13 }, (_, m) => m).filter(m => matchesPlannedMonth(work, m))
+
+test('a January plan stays in January even with a December schedule, D-Day and progress use real schedules', () => {
+  const schedule = { status: 'BACKLOG', start: '2026-12-01', due: '2026-12-10' }
+  const plan = { year: 2026, plannedMonths: [1] }
+  const r = row([schedule], [], plan)
+  assert.deepEqual(visibleMonths(r), [1])
+  assert.equal(matchesPlannedMonth(r, null), true)
+  assert.equal(r.total, 1)
+  assert.equal(r.next.due, '2026-12-10')
+  const changed = row([{ ...schedule, due: '2026-02-10' }], [], plan)
+  assert.deepEqual(visibleMonths(changed), [1])
+  assert.equal(changed.state, '지연')
 })
 
-test('monthly work uses engine occurrence months and never divides annual goals into monthly targets', () => {
+test('plans with no schedule, one-off schedules and recurring schedules match only selected months', () => {
+  const plannedMonths = [1, 4, 7, 10]
+  const plan = { year: 2026, plannedMonths }
   const template = { ...rule, active: true, monthlyExpected: Array(12).fill(2), missing: ['2026-02-19'] }
-  const r = row([{ ...done, occurrenceDate: '2026-03-19', due: '2026-04-01' },
-    { ...done, occurrenceDate: '2026-03-05' }, working], [template], { year: 2026 })
-  assert.equal(workMonths(r).size, 12)
-  const march = monthlyWork(r, 3, today)
-  assert.equal(march.target, 2)
-  assert.equal(march.state, '완료')
-  assert.equal(march.done, 2)
-  assert.equal(r.state, '일부 완료')
-  assert.equal(monthlyWork(r, 2, today).missing, 1)
-  const future = monthlyWork(r, 12, today)
-  assert.equal(future.state, '반복 규칙 연결')
-  assert.equal(future.missing, 0)
-  assert.equal(future.total, 0)
-  const once = row([], [{ ...template, monthlyExpected: [0,0,0,0,0,0,0,1,0,0,0,0] }], { year: 2026 })
-  assert.deepEqual([...workMonths(once)], [8])
-  assert.deepEqual([...workMonths(row([], [], { restricted: true }))], [])
+  const recurring = row([{ ...done, occurrenceDate: '2026-03-05' }, working], [template], plan)
+  const records = [row([], [], plan), row([{ status: 'TODO', due: '2026-11-01' }], [], plan), recurring]
+  for (const r of records) assert.deepEqual(visibleMonths(r), plannedMonths)
+  assert.equal(records.filter(r => matchesPlannedMonth(r, null)).length, 3)
+  assert.deepEqual([recurring.total, recurring.done, recurring.missing], [2, 1, 1])
+  assert.equal(recurring.state, '일부 완료')
+  assert.deepEqual(visibleMonths({ ...recurring, plannedMonths: [2] }), [2])
 })
 
-test('an unknown recurrence month keeps the rule link under the planned or unspecified month', () => {
-  const unknown = { ...rule, active: true, monthlyExpected: null, expected: null, rule: null }
-  for (const plannedMonth of [null, 4]) {
-    const r = row([], [unknown], { year: 2026, plannedMonth })
-    const month = plannedMonth ?? 0
-    assert.deepEqual([...workMonths(r)], [month])
-    const result = monthlyWork(r, month, today)
-    assert.equal(result.state, '반복 규칙 연결')
-    assert.equal(result.expected, null)
+test('unplanned work remains in the unspecified group regardless of dates and rules', () => {
+  const plan = { year: 2026, plannedMonths: [] }
+  const pending = row([], [{ ...rule, active: true, monthlyExpected: Array(12).fill(2) }], plan)
+  for (const r of [row([], [], plan), pending, row([working], [], plan)]) {
+    assert.deepEqual(visibleMonths(r), [0])
+    assert.equal(matchesPlannedMonth(r, null), true)
   }
+  assert.equal(pending.state, '반복 규칙 연결')
+  assert.equal(pending.total, 0)
+  const privateWork = row([], [], { ...plan, plannedMonths: [1, 5], restricted: true })
+  assert.deepEqual(visibleMonths(privateWork), [1, 5])
+  assert.equal(privateWork.state, '일부 비공개')
+})
+
+test('plan labels cover unselected, single, multiple and all months', () => {
+  assert.equal(formatPlannedMonths([]), '미정')
+  assert.equal(formatPlannedMonths([1]), '1월')
+  assert.equal(formatPlannedMonths([1, 4, 7, 10]), '1·4·7·10월')
+  const months = Array.from({ length: 12 }, (_, i) => i + 1)
+  assert.equal(formatPlannedMonths(months), '매월')
+  assert.deepEqual(visibleMonths({ plannedMonths: months }), months)
 })
