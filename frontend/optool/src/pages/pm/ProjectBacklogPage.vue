@@ -10,7 +10,7 @@
         <div class="text-caption text-grey-5 q-mt-xs bo-page-description">백로그</div>
       </div>
       <q-space />
-      <q-btn color="primary" unelevated icon="add" label="이슈 추가" @click="createDialog.open = true" />
+      <q-btn color="primary" unelevated icon="add" label="이슈 추가" @click="openCreateIssue()" />
     </div>
 
     <!-- 필터 카드 -->
@@ -589,6 +589,7 @@
       v-model="createDialog.open"
       :key="`create:${filterScopeKey}`"
       :project-id="projectId"
+      :initial-epic-id="createDialog.epicId"
       @created="onIssueCreated"
       @updated="onIssueUpdated"
     />
@@ -599,6 +600,7 @@
       :project-id="projectId"
       :project-key="project?.key ?? ''"
       :issue="detailDialog.issue"
+      @add-child="openEpicChildIssue"
       @updated="onIssueUpdated"
       @deleted="onIssueDeleted"
       @update:model-value="!$event && loadIssues()"
@@ -607,7 +609,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, reactive, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, reactive, onBeforeUnmount, nextTick } from 'vue'
 import { useRoute } from 'vue-router'
 import draggable from 'vuedraggable'
 import {
@@ -640,7 +642,7 @@ let readyFilterScope = ''
 let dataRequest = 0
 
 const collapsed = ref(new Set<string>())
-const createDialog = ref({ open: false })
+const createDialog = ref({ open: false, epicId: null as string | null })
 const detailDialog = ref({ open: false, issue: null as Issue | null })
 
 // ── 필터 ──────────────────────────────────────────────────────────────
@@ -926,7 +928,7 @@ watch([projectId, userId], () => {
   loading.value = false
   loadError.value = ''
   collapsed.value = new Set()
-  createDialog.value = { open: false }
+  createDialog.value = { open: false, epicId: null }
   detailDialog.value = { open: false, issue: null }
   const saved = readBacklogFilters(userId.value, projectId.value, localStorage)
   setFilters(saved.filters)
@@ -940,6 +942,16 @@ watch([projectId, userId], () => {
 onBeforeUnmount(() => { ++dataRequest })
 
 function openDetail(issue: Issue) { detailDialog.value = { open: true, issue } }
+
+function openCreateIssue(epicId: string | null = null) {
+  createDialog.value = { open: true, epicId }
+}
+
+function openEpicChildIssue(epicId: string) {
+  detailDialog.value.open = false
+  createDialog.value = { open: false, epicId }
+  void nextTick(() => { createDialog.value.open = true })
+}
 
 function onIssueCreated(issue: Issue) {
   if (issue.projectId === projectId.value) allIssues.value = [...allIssues.value, issue]

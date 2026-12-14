@@ -130,7 +130,14 @@
               <!-- ── 하위 작업 (EPIC·SUB_TASK 제외) ── -->
               <template v-if="localIssue?.type === 'EPIC'">
                 <q-separator class="q-mb-md" />
-                <div class="text-subtitle2 q-mb-sm">하위 작업 {{ epicTasks.length ? `(${epicTasks.length})` : '' }}</div>
+                <div class="row items-center q-mb-sm">
+                  <div class="text-subtitle2">하위 작업 {{ epicTasks.length ? `(${epicTasks.length})` : '' }}</div>
+                  <q-space />
+                  <q-btn
+                    flat dense size="sm" icon="add" label="하위 작업 추가" color="primary"
+                    @click="localIssue && emit('add-child', localIssue.id)"
+                  />
+                </div>
                 <div v-if="epicTasks.length === 0" class="text-grey-6 text-caption q-mb-md">하위 작업이 없습니다.</div>
                 <div v-for="task in epicTasks" :key="task.id" class="row items-center q-px-sm q-py-xs sub-task-row cursor-pointer" @click="drillDown(task)">
                   <q-icon :name="TYPE_ICON[task.type]" color="primary" class="q-mr-sm" />
@@ -628,6 +635,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'update:modelValue': [boolean]
+  'add-child': [string]
   'updated': [Issue]
   'deleted': [string]
 }>()

@@ -373,6 +373,7 @@ const props = defineProps<{
   modelValue: boolean
   projectId: string
   sprintId?: string
+  initialEpicId?: string | null
 }>()
 
 const emit = defineEmits<{
@@ -596,7 +597,7 @@ watch(() => props.modelValue, async (open) => {
       status: props.sprintId ? 'TODO' : 'BACKLOG',
       sprintId: props.sprintId ?? null,
       assigneeId: null,
-      epicId: null,
+      epicId: props.initialEpicId ?? null,
       storyPoints: null,
       effortValue: null,
       labelIds: [],
