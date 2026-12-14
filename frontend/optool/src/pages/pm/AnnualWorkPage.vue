@@ -47,12 +47,10 @@
     </q-card>
     <template v-else>
       <q-card flat bordered class="summary q-mb-md" :aria-busy="loading">
-        <div class="summary-options" role="group" aria-label="업무 현황별 조회">
-          <button v-for="item in scopes" :key="item.label" type="button" :aria-pressed="scope === item.label"
-            :class="{ 'has-delay': item.label === '지연' && late }" @click="selectScope(item.label)">
-            <span><q-icon :name="item.icon" size="17px" />{{ workLabel(item.label) }}</span>
-            <strong v-if="item.count">{{ item.count }}</strong>
-          </button>
+        <div class="work-counts" role="group" aria-label="업무 현황">
+          <span>전체 업무 <b>{{ rows.length }}</b></span>
+          <span>일정 미등록 <b>{{ rows.length - linked }}</b></span>
+          <span>지연 <b :class="{ 'text-negative': late }">{{ late }}</b></span>
         </div>
         <div v-if="summary.total" class="schedules">
           <span>등록 스케줄 <b>{{ summary.total }}건</b></span>
@@ -72,43 +70,21 @@
       <p v-if="rows.some(r => r.restricted)" class="muted">프로젝트 접근 권한이 있는 스케줄만 집계됩니다.</p>
       <q-card flat bordered class="workspace">
         <div class="list-header">
-          <h2>{{ periodLabel }} 업무 <span>{{ filtered.length }}건</span></h2>
-          <span v-if="summary.total && needsSchedule" class="list-hint">상세 보기에서 스케줄을 추가하거나 반복업무를 연결하세요.</span>
-          <q-space />
-          <q-btn flat dense round icon="refresh" aria-label="새로고침" :loading="loading" @click="reload">
-            <q-tooltip>새로고침</q-tooltip>
-          </q-btn>
-          <q-btn flat dense icon="file_download" label="엑셀" :disable="!filtered.length || loading"
-            :loading="exporting" @click="download"><q-tooltip>선택한 업무의 연간 내역 다운로드</q-tooltip></q-btn>
-        </div>
-        <div role="search" aria-label="연간 업무 검색" class="filters" :class="{ expanded }">
+          <h2>{{ periodLabel }} 업무 <span role="status">{{ filtered.length }}건</span></h2>
           <q-input v-model="query" class="search" dense outlined clearable placeholder="업무명 검색" aria-label="업무명 검색">
             <template #prepend><q-icon name="search" size="20px" /></template>
           </q-input>
-          <q-select v-model="category" :options="categories" dense outlined clearable label="업무 분류" />
-          <q-select v-model="owner" :options="owners" dense outlined clearable emit-value map-options label="관리 담당자" />
-          <q-select v-model="state" :options="Object.keys(stateColors)" :option-label="workLabel" dense outlined clearable label="진행 상태" />
-          <q-btn class="filter-toggle" outline icon="tune" :aria-expanded="expanded" :class="{ 'text-primary': expanded }"
-            :icon-right="expanded ? 'expand_less' : 'expand_more'" @click="expanded = !expanded">
-            필터{{ filterCount ? ' ' + filterCount : '' }}
-          </q-btn>
-          <q-btn v-if="hasFilters" flat round dense icon="restart_alt" aria-label="초기화" @click="reset">
-            <q-tooltip>검색 조건 초기화</q-tooltip>
-          </q-btn>
-          <div v-if="expanded" class="more-filters">
-            <q-select v-model="type" :options="['일회성', '반복업무', '미등록', '스케줄 0건', '지난 회차 미생성']" :option-label="workLabel" dense outlined clearable label="연결 유형" />
-            <q-select v-model="deadline" :options="['7일 이내', '지연']" dense outlined clearable label="D-Day" />
-            <q-select v-model="usage" :options="['사용', '미사용']" dense outlined clearable label="사용 여부" />
-          </div>
-          <div v-else-if="filterCount" class="applied">
-            <q-chip v-for="f in activeFilters" :key="f.label" dense removable :class="{ 'compact-only': f.main }"
-              @remove="f.clear()">{{ f.label }} · {{ f.value }}</q-chip>
+          <div class="list-actions">
+            <q-btn flat dense round icon="refresh" aria-label="새로고침" :loading="loading" @click="reload">
+              <q-tooltip>새로고침</q-tooltip>
+            </q-btn>
+            <q-btn flat dense no-wrap icon="file_download" label="엑셀" :disable="!filtered.length || loading"
+              :loading="exporting" @click="download"><q-tooltip>선택한 업무의 연간 내역 다운로드</q-tooltip></q-btn>
           </div>
         </div>
         <div v-if="!loading && !filtered.length" class="empty">
           <q-icon name="search_off" size="32px" />
-          <strong>조건에 맞는 업무가 없습니다.</strong>
-          <q-btn flat color="primary" label="검색 조건 초기화" @click="reset" />
+          <strong>검색 결과가 없습니다.</strong>
         </div>
         <q-table v-else flat class="works" :class="{ unlinked: !linked }" :rows="filtered" :columns="columns" row-key="id"
           :visible-columns="visibleColumns" :loading="loading" v-model:pagination="pagination" :hide-pagination="filtered.length <= 10"
@@ -223,7 +199,6 @@ const monthLabel = computed(() => periods.find(option => option.month === month.
 const periodLabel = computed(() => month.value === null ? '연간' : month.value ? monthLabel.value + ' 계획' : '월 미정')
 const rows = computed(() => annualRows.value.filter(row => matchesPlannedMonth(row, month.value)))
 const categories = computed(() => [...new Set(rows.value.map(r => r.category))])
-const owners = computed(() => Array.from(new Map(rows.value.map(r => [r.ownerId, r.owner])), ([value, label]) => ({ value, label })))
 const selected = ref('')
 const detail = computed(() => annualRows.value.find(r => r.id === selected.value))
 const justCreated = ref(false)
@@ -235,63 +210,14 @@ const linked = computed(() => rows.value.filter(r => r.linked).length)
 const late = computed(() => rows.value.filter(r => r.delayed).length)
 const summary = computed(() => counts(rows.value.flatMap(r => r.issues), today.value))
 const pagination = ref({ page: 1, rowsPerPage: 20 })
-const expanded = ref(false)
-const scope = ref('전체 업무')
-const scopes = computed(() => [
-  { label: '전체 업무', count: rows.value.length, icon: 'assignment' },
-  { label: '미등록', count: rows.value.length - linked.value, icon: 'event_busy' },
-  { label: '지연', count: late.value, icon: 'schedule' },
-  { label: '완료', icon: 'task_alt' },
-])
 const query = ref('')
-const category = ref<string | null>(null)
-const owner = ref<string | null>(null)
-const state = ref<string | null>(null)
-const type = ref<string | null>(null)
-const deadline = ref<string | null>(null)
-const usage = ref<string | null>(null)
-const activeFilters = computed(() => [
-  { label: '분류', main: true, value: category.value, clear: () => { category.value = null } },
-  { label: '담당자', main: true, value: owners.value.find(o => o.value === owner.value)?.label, clear: () => { owner.value = null } },
-  { label: '상태', main: true, value: workLabel(state.value ?? ''), clear: () => { state.value = null } },
-  { label: '연결', value: workLabel(type.value ?? ''), clear: () => { type.value = null } },
-  { label: 'D-Day', value: deadline.value, clear: () => { deadline.value = null } },
-  { label: '사용 여부', value: usage.value, clear: () => { usage.value = null } },
-].filter(f => f.value))
-const filterCount = computed(() => activeFilters.value.length)
-const hasFilters = computed(() => !!query.value || !!filterCount.value || scope.value !== '전체 업무')
-function matchesScope(row: WorkRow) {
-  switch (scope.value) {
-    case '완료': return row.state === '완료'
-    case '미등록': return !row.linked
-    case '지연': return !!row.delayed
-    default: return true
-  }
-}
-const filtered = computed(() => rows.value.filter(r =>
-  matchesScope(r) && (!query.value || r.name.toLowerCase().includes(query.value.trim().toLowerCase()))
-  && (!category.value || category.value === r.category)
-  && (!owner.value || owner.value === r.ownerId)
-  && (!state.value || state.value === r.state)
-  && matchesLink(r)
-  && (!deadline.value || (deadline.value === '지연' ? r.delayed : r.soon))
-  && (!usage.value || r.active === (usage.value === '사용'))))
-const needsSchedule = computed(() => filtered.value.some(r => r.editable && r.active && !r.linked))
-function matchesLink(row: WorkRow) {
-  if (type.value === '지난 회차 미생성') return row.missing > 0
-  if (type.value === '스케줄 0건') return !row.restricted && !row.total
-  return !type.value || row.type.includes(type.value)
-}
-function reset() {
-  scope.value = '전체 업무'
-  query.value = ''
-  category.value = owner.value = state.value = type.value = deadline.value = usage.value = null
-}
-function selectScope(label: string) {
-  scope.value = scope.value === label ? '전체 업무' : label
-  state.value = type.value = deadline.value = null
-}
-watch([query, category, owner, state, type, deadline, usage, scope, year, month], () => { pagination.value.page = 1 })
+const filtered = computed(() => {
+  const search = query.value?.trim().toLowerCase()
+  return search ? rows.value.filter(r => r.name.toLowerCase().includes(search)) : rows.value
+})
+const needsSchedule = computed(() => rows.value.some(r => r.editable && r.active && !r.linked))
+function clearSearch() { query.value = '' }
+watch([query, year, month], () => { pagination.value.page = 1 })
 function colorFor(row: WorkRow) { return stateColors[row.state] }
 
 const visibleColumns = computed(() => [
@@ -355,7 +281,7 @@ function changed() {
 function saved(y: number, id?: string) {
   if (view.value === 'new' && id) {
     createdId = id
-    reset()
+    clearSearch()
   } else {
     if (!id) selected.value = ''
     back()
@@ -376,7 +302,7 @@ function copy() {
         $q.notify({ type: 'positive', message: `${r.copied}개 복사, ${r.skipped}개 건너뜀` })
         if (year.value === to) {
           month.value = null
-          reset()
+          clearSearch()
         }
       }
       return reload()
@@ -407,9 +333,9 @@ function closeIssue() {
   void reload()
 }
 
-watch(month, reset)
+watch(month, clearSearch)
 watch(year, () => {
-  reset()
+  clearSearch()
   data.value = []
   selected.value = ''
   void reload()
@@ -431,7 +357,7 @@ onUnmounted(() => {
 <style scoped>
 .annual-page { container-type: inline-size; font-variant-numeric: tabular-nums; }
 .annual-page :deep(.q-btn .q-icon) { font-size: 18px; }
-.period-picker, .list-header, .filters, .applied {
+.period-picker, .list-header, .list-actions {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -457,6 +383,11 @@ onUnmounted(() => {
   gap: 4px;
 }
 .month-options button {
+  font: inherit;
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
   grid-column: span 2;
   min-height: 40px;
   font-size: 14px;
@@ -472,58 +403,35 @@ onUnmounted(() => {
   .month-options button { min-height: 44px; }
 }
 .plan { color: var(--bo-accent-ink); margin-right: 6px; }
-.summary { display: grid; grid-template-columns: 3fr 2fr; overflow: hidden; }
-.summary-options { display: grid; grid-template-columns: repeat(4, auto); padding: 0 12px; }
-button { font: inherit; color: inherit; background: none; border: none; padding: 0; cursor: pointer; }
-.summary-options button {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 6px;
-  padding: 0 6px;
-  min-height: 56px;
-  border-bottom: 3px solid transparent;
-  color: var(--bo-secondary);
-  font-size: 13px;
-  font-weight: 550;
-}
-.summary-options button:hover { background: var(--bo-surface-subtle); }
-.summary-options button:focus-visible { outline-offset: -4px; }
-.summary-options span { display: flex; align-items: center; justify-content: center; gap: 6px; }
-.summary-options strong { font-size: 15px; }
-.summary-options button[aria-pressed="true"] { border-color: var(--q-primary); color: var(--q-primary); }
-.summary-options .has-delay strong { color: var(--q-negative); }
-body.body--dark .annual-page { --q-negative: #fda29b; }
-body.body--dark .summary-options button[aria-pressed="true"],
-body.body--dark .annual-page :deep(.text-primary) { color: var(--bo-accent-ink) !important; }
-.summary > .schedules:last-child {
+.summary { display: grid; grid-template-columns: 1fr 1fr; align-items: center; }
+.work-counts, .schedules {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  align-self: center;
+  padding-inline: 24px;
+  font-size: 13px;
+  color: var(--bo-secondary);
+}
+.work-counts { min-height: 56px; }
+.summary b { color: var(--bo-text); margin-left: 4px; }
+.work-counts b { font-size: 15px; }
+.summary > .schedules:last-child {
   border-left: 1px solid var(--bo-border);
   border-radius: 0;
-  padding: 4px 28px;
-  font-size: 13px;
+  padding-block: 4px;
   color: var(--bo-muted);
 }
-.schedules b { color: var(--bo-text); margin-left: 4px; }
+body.body--dark .annual-page { --q-negative: #fda29b; }
+body.body--dark .annual-page :deep(.text-primary) { color: var(--bo-accent-ink) !important; }
 .summary > .schedules.hint { display: grid; gap: 2px; padding-block: 10px; line-height: 1.55; word-break: keep-all; }
 .hint strong { color: var(--bo-text); font-size: 14px; }
-.list-hint { color: var(--bo-muted); font-size: 13px; margin-left: 8px; word-break: keep-all; }
-.list-header { padding: 12px 16px 0 20px; }
-.list-header h2 { margin: 0; font-size: 16px; font-weight: 650; line-height: 1.5; color: var(--bo-text); }
+.list-header { padding: 16px 20px; }
+.list-header h2 { white-space: nowrap; margin: 0; font-size: 16px; font-weight: 650; line-height: 1.5; color: var(--bo-text); }
 .list-header h2 span { margin-left: 4px; font-size: 13px; font-weight: 550; color: var(--bo-muted); }
-.filters { padding: 12px 20px 16px; flex-wrap: wrap; gap: 10px; }
-.filters .q-field { min-width: 0; flex: 1 1 125px; }
-.filters .search { flex: 2 1 200px; }
-.filters .filter-toggle { min-height: 40px; }
-.more-filters { display: flex; flex-basis: 100%; gap: 10px; }
-.applied { flex-basis: 100%; flex-wrap: wrap; gap: 4px; }
-.applied:where(:not(:has(.q-chip:not(.compact-only)))) { display: none; }
-.compact-only, .mobile-label { display: none; }
-.applied .q-chip { background: var(--bo-accent-soft); color: var(--bo-accent-ink); margin: 0; }
+.search { margin-left: auto; min-width: 0; width: clamp(220px, 26cqi, 340px); }
+.list-actions { flex: none; border-left: 1px solid var(--bo-border); padding-left: 12px; margin-left: 4px; }
+.mobile-label { display: none; }
 .muted, .mobile-label { font-size: 12px; color: var(--bo-muted); }
 .empty { display: grid; justify-items: center; gap: 8px; padding: 48px 16px; color: var(--bo-muted); text-align: center; }
 .empty strong { color: var(--bo-text); font-size: 15px; }
@@ -559,18 +467,11 @@ body.body--dark .annual-page :deep(.text-primary) { color: var(--bo-accent-ink) 
 .view-detail:hover, .view-detail:focus-visible { background: var(--bo-accent-soft); }
 .view-detail :deep(.q-icon.on-right) { margin-left: 0; }
 @container (max-width: 1099px) {
-  .summary > .schedules:last-child { padding-inline: 16px; }
+  .work-counts, .schedules { padding-inline: 16px; }
   .works :deep(th), .works :deep(td) { padding-inline: 8px; }
   .work-name { width: 30%; }
 }
 @container (max-width: 900px) {
-  .list-header { flex-wrap: wrap; }
-  .list-hint { order: 1; margin-left: 0; flex-basis: 100%; }
-  .more-filters { display: contents; }
-  .filters .q-select { display: none; }
-  .filters.expanded .q-select { display: flex; order: 1; flex: 1 1 30%; }
-  .filters .search { flex-basis: 57%; }
-  .filters .applied, .applied .compact-only { display: flex; }
   .works :deep(thead) { display: none; }
   .works :deep(table), .works :deep(tbody) { display: block; }
   .works :deep(tbody tr) {
@@ -600,22 +501,19 @@ body.body--dark .annual-page :deep(.text-primary) { color: var(--bo-accent-ink) 
   .works .detail-cell { grid-area: detail; justify-self: end; margin-right: -8px; }
 }
 @media (pointer: coarse) {
-  .detail-cell .view-detail { min-height: 44px; }
+  .detail-cell .view-detail, .search :deep(.q-field__control) { min-height: 44px; }
+  .search :deep(.q-field__marginal) { height: 44px; }
 }
 @container (max-width: 690px) {
   .summary { grid-template-columns: 1fr; }
-  .summary-options { padding: 0 4px; }
-  .summary-options button { min-height: 48px; padding: 0 2px; gap: 4px; }
-  .summary-options .q-icon, .bo-page-heading .q-space { display: none; }
+  .work-counts { min-height: 48px; }
+  .bo-page-heading .q-space { display: none; }
   .summary > .schedules:last-child { border-left: 0; border-top: 1px solid var(--bo-border); padding: 12px 16px; gap: 6px; }
   .annual-page .bo-page-heading { align-items: center; justify-content: space-between; }
   .bo-page-heading .bo-page-actions { width: 100%; justify-content: flex-end; }
-  .filters { padding: 12px; gap: 8px; }
-  .filters .search { flex-basis: 40%; }
-  .filters.expanded .q-select { flex-basis: 42%; }
-  .list-header { padding: 10px 8px 0 12px; gap: 4px; }
-  .filters .filter-toggle { padding-inline: 10px; }
-  .filters .filter-toggle :deep(.on-right) { display: none; }
+  .list-header { padding: 12px; flex-wrap: wrap; }
+  .list-actions { margin-left: auto; border: 0; padding: 0; }
+  .search { order: 1; width: 100%; }
 }
 @container (max-width: 389px) {
   .period-picker { padding-left: 8px; gap: 2px; }
@@ -624,8 +522,7 @@ body.body--dark .annual-page :deep(.text-primary) { color: var(--bo-accent-ink) 
 @container (max-width: 325px) {
   .period-picker { padding-inline: 6px 1px; }
   .period-picker .month-trigger { min-width: 78px; padding-inline: 3px; }
-  .filters .filter-toggle { padding-inline: 6px; }
-  .filters .search { flex-basis: 32%; }
-  .filters :deep(.q-field__prepend) { display: none; }
+  .list-header h2 { font-size: 14px; }
+  .list-header h2 span { margin-left: 2px; }
 }
 </style>

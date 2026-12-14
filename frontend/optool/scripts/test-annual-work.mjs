@@ -76,7 +76,7 @@ test('recurring work waits for all occurrences and all open schedules', () => {
   assert.deepEqual([r.done, r.working, r.open], [7, 1, 1])
   assert.equal(row([done], [rule]).state, '일부 완료')
   assert.equal(r.state, '일부 완료')
-  assert.equal(r.soon, true)
+  assert.equal(r.next, working)
   assert.equal(row(Array(24).fill(done), [rule]).state, '완료')
   assert.equal(row([working], [rule]).state, '진행 중')
   assert.equal(row([{ status: 'TODO', due: null }]).state, '예정')
