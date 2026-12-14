@@ -236,8 +236,11 @@ onUnmounted(() => {
 <style scoped>
 .dday-calendar { display: flex; flex-direction: column; min-height: 0; height: auto; color: var(--bo-text); }
 .calendar-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 12px; }
-.calendar-toolbar h3 { margin: 0; font-size: 18px; line-height: 1.45; font-weight: 650; }
+.calendar-toolbar h3 { margin: 0; font-size: 16px; line-height: 1.45; font-weight: 650; }
 .calendar-navigation { display: flex; align-items: center; gap: 4px; }
+.calendar-navigation .q-btn:first-child { padding-inline: 12px; border: 1px solid var(--bo-border); }
+.calendar-navigation :deep(.q-icon) { font-size: 18px; }
+.calendar-month :deep(.fc-scrollgrid) { border-radius: var(--bo-control-radius); overflow: hidden; }
 .calendar-notice { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 4px; margin-bottom: 8px; color: var(--bo-muted); font-size: 12px; }
 .calendar-month { flex: none; min-height: 230px; }
 .calendar-month :deep(.fc) { --fc-border-color: var(--bo-border); --fc-today-bg-color: var(--bo-accent-soft); --fc-neutral-bg-color: var(--bo-surface-subtle); --fc-page-bg-color: var(--bo-surface); font-size: 12px; }
@@ -246,7 +249,10 @@ onUnmounted(() => {
 .calendar-month :deep(.fc-daygrid-day-frame) { cursor: pointer; }
 .calendar-month :deep(.fc-daygrid-day-number:focus-visible) { outline: 2px solid var(--bo-accent-ink); outline-offset: -2px; }
 .calendar-month :deep(.fc-daygrid-day-events) { min-height: 0; }
-.calendar-month :deep(.fc-day-today .fc-daygrid-day-number) { color: var(--bo-accent-ink); font-weight: 750; }
+.calendar-month :deep(.fc-daygrid-day.fc-day-today .fc-daygrid-day-number) {
+  display: grid; place-items: center; margin: 2px 4px; padding: 0; width: 23px; height: 23px;
+  background: var(--bo-accent-ink); color: var(--bo-surface); border-radius: 50%; font-weight: 700;
+}
 .calendar-month :deep(.fc-day-sun .fc-col-header-cell-cushion),
 .calendar-month :deep(.fc-day-sun .fc-daygrid-day-number) { color: #b42318; }
 .calendar-month :deep(.fc-day-sat .fc-col-header-cell-cushion),

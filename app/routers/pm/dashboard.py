@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends
 
 from app.db.mongo import MongoClientManager
 from app.models.user import UserPublic
+from app.services.pm.annual_work import annotate_calendar
 from app.routers.auth import get_current_user
 from app.services.pm.issue_service import attach_linked_sr_info, enrich_issue
 
@@ -12,7 +13,7 @@ router = APIRouter()
 
 
 @router.get("/my-issues")
-async def get_my_open_issues(current_user: UserPublic = Depends(get_current_user)):
+async def get_my_open_issues(current_user: UserPublic = Depends(get_current_user), include_annual: bool = False):
     """홈의 내 일감: 오래된 지연 건도 빠지지 않도록 담당 미완료 이슈 전체를 반환."""
     issues_col = MongoClientManager.get_pm_issues_collection()
     docs = await issues_col.find({
@@ -21,6 +22,8 @@ async def get_my_open_issues(current_user: UserPublic = Depends(get_current_user
         "status": {"$nin": ["DONE", "IMPLEMENTED"]},
     }).sort("updated_at", -1).to_list(None)
     await attach_linked_sr_info(docs)
+    if include_annual:
+        await annotate_calendar(docs, current_user)
     return [await enrich_issue(doc) for doc in docs]
 
 

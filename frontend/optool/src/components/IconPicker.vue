@@ -164,7 +164,6 @@ const icons = [
   { cls: 'fa-solid fa-wrench', label: '렌치' },
   { cls: 'fa-solid fa-screwdriver-wrench', label: '도구' },
   { cls: 'fa-solid fa-hammer', label: '해머' },
-  { cls: 'fa-brands fa-jira', label: 'Jira' },
   { cls: 'fa-brands fa-github', label: 'GitHub' },
   { cls: 'fa-brands fa-slack', label: 'Slack' },
   // 보안

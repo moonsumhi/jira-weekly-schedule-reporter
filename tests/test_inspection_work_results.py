@@ -21,7 +21,7 @@ class WorkResultTests(unittest.IsolatedAsyncioTestCase):
     async def entry(self, kind='RESULT', title='Git 이관 결과', asset_ids=None):
         tid, eid = ObjectId(), ObjectId()
         await M.get_form_templates_collection().insert_one({
-            '_id': tid, 'menu': 'Job', 'jira_issue_key': 'JOB-' + kind,
+            '_id': tid, 'menu': 'Job', 'template_key': 'JOB-' + kind,
             'title': '작업결과서' if kind == 'RESULT' else '작업계획서(서비스)'})
         await M.get_form_entries_collection().insert_one({
             '_id': eid, 'template_id': str(tid), 'version': 1, 'created_at': fixtures.svc.now(),

@@ -11,18 +11,21 @@
 
 // Shared workspace foundations. Screen-only rules leave document printing intact.
 :root {
-  --bo-canvas: #f6f8fb;
+  --bo-canvas: #f6f7fa;
   --bo-surface: #ffffff;
-  --bo-surface-subtle: #f9fafb;
-  --bo-text: #182230;
-  --bo-secondary: #344054;
-  --bo-muted: #667085;
-  --bo-border: #e4e7ec;
-  --bo-border-strong: #cdd3dd;
+  --bo-surface-subtle: #f5f7fa;
+  --bo-text: #172033;
+  --bo-secondary: #394457;
+  --bo-muted: #5f6b7c;
+  --bo-border: #e1e5eb;
+  --bo-border-strong: #c9d0db;
+  --bo-danger: #b42318;
+  --bo-warning: #93430b;
+  --bo-success: #087550;
   --bo-accent-soft: #eef4ff;
   --bo-accent-ink: #1d3f86;
   --bo-radius: 12px;
-  --bo-control-radius: 8px;
+  --bo-control-radius: 7px;
   --bo-floating-shadow: 0 12px 32px rgb(16 24 40 / 14%);
   --bo-font: -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Segoe UI', sans-serif;
 }
@@ -53,7 +56,8 @@
   a { text-underline-offset: 3px; }
   :focus-visible { outline: 2px solid var(--bo-accent-ink); outline-offset: 3px; }
   .q-field__native:focus-visible { outline: none; }
-  .q-field:has(:focus-visible) .q-field__control { outline: 2px solid var(--bo-accent-ink); outline-offset: 2px; }
+  .q-field--outlined.q-field--focused:not(.q-field--error) .q-field__control::after { border-color: var(--bo-accent-ink); }
+  .q-field:not(.q-field--outlined):has(:focus-visible) .q-field__control { outline: 2px solid var(--bo-accent-ink); outline-offset: 2px; }
 
   .backoffice-layout .q-page-container { background: var(--bo-canvas); }
   .backoffice-layout .q-page.q-pa-md,
@@ -79,6 +83,15 @@
   .q-btn--dense:not(.q-btn--round) { min-height: 30px; padding: 4px 8px; }
   .q-btn__content { gap: 4px; }
   .q-btn__content .q-icon.on-left { margin-right: 3px; }
+  :is(.bo-page, .q-dialog, .dashboard-page) .q-btn:not(.q-btn--round) .q-icon:is(.on-left, .on-right) { font-size: 18px; }
+  :is(.bo-page, .q-dialog, .dashboard-page) .q-field--dense :is(.q-field__prepend, .q-field__append) .q-icon { font-size: 19px; }
+  .q-menu .q-item { border-radius: 5px; }
+  .q-menu .q-item--active { color: var(--bo-accent-ink); background: var(--bo-accent-soft); }
+  .q-menu .q-item--dense { min-height: 36px; }
+  .backoffice-layout :is(.q-table__middle, .workspace-nav-scroll, .dash-card-body), .q-dialog .scroll {
+    scrollbar-width: thin;
+    scrollbar-color: var(--bo-border-strong) transparent;
+  }
   .q-btn__content .q-icon.on-right { margin-left: 3px; }
   .q-btn .q-focus-helper { transition: background-color 160ms ease-out, opacity 160ms ease-out; }
 
@@ -118,12 +131,13 @@
   .q-table { font-variant-numeric: tabular-nums; }
   .q-table__bottom { min-height: 52px; color: var(--bo-muted); border-color: var(--bo-border); }
   .q-table__top { padding: 16px 20px; }
-  .q-table tbody tr:hover > td::before { background: rgb(24 34 48 / 3%); }
+  .q-table tbody tr:hover > td::before { background: color-mix(in srgb, var(--q-primary) 4%, transparent); }
   .q-table--dense .q-table tbody td { height: 40px; }
   .q-table--dense .q-table thead th { height: 38px; }
 
   .q-menu { border-radius: var(--bo-control-radius); box-shadow: var(--bo-floating-shadow); padding: 4px; }
   .q-menu .q-item { border-radius: 6px; font-size: 13px; }
+  .q-dialog__inner:not(.q-dialog__inner--maximized) > .q-card { border-radius: var(--bo-radius); }
   .q-dialog__inner > .q-card { box-shadow: var(--bo-floating-shadow); }
   .q-dialog__backdrop { background: rgb(16 24 40 / 38%); }
   .q-dialog .q-card__section > .text-h6 { font-size: 20px; font-weight: 650; letter-spacing: -0.4px; }
@@ -149,7 +163,7 @@
 
 // app global css in SCSS form
 
-// Keep Jira issue status badges readable when Quasar's standard status colors
+// Keep issue status badges readable when Quasar's standard status colors
 // are shown against the dark application background.
 // Quasar badge colors are shared by project, SR, asset, space, and report views.
 // Keep the semantic hue, but replace light-mode fills and dark text in dark mode.
@@ -3348,12 +3362,12 @@ body.body--dark .q-dialog .source-dialog {
     --bo-accent-soft: #21364e;
     --bo-accent-ink: #bfdbfe;
 
-    .my-work-row--overdue { background: #3a2528; }
-    .my-work-overdue-count,
+    --bo-danger: #ffaaa5;
+    --bo-warning: #ffd08a;
+    --bo-success: #75dfb5;
     .my-work-row--overdue .my-work-deadline-label,
     .dday-calendar .fc-day-sun .fc-col-header-cell-cushion,
     .dday-calendar .fc-day-sun .fc-daygrid-day-number { color: #ffaaa5; }
-    .my-work-today-count,
     .my-work-row--today .my-work-deadline-label { color: #ffd08a; }
   }
 }

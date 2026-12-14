@@ -1,9 +1,89 @@
 <template>
   <q-page class="q-pa-md bo-page asset-page">
-    <header class="asset-page-heading bo-page-heading">
+    <header class="asset-page-heading bo-page-heading justify-between">
       <div>
         <h1 class="bo-page-title">자산 관리</h1>
         <p class="bo-page-description">등록된 자산과 운영 이력을 확인합니다.</p>
+      </div>
+      <div v-if="category !== '랙'" class="asset-toolbar bo-page-actions">
+        <q-btn
+          v-if="trashView" flat dense no-caps color="primary"
+          icon="arrow_back" label="자산 목록"
+          @click="trashView = false"
+        >
+          <q-tooltip>휴지통을 닫고 자산 목록으로 돌아갑니다.</q-tooltip>
+        </q-btn>
+        <q-separator v-if="trashView" vertical inset />
+        <div v-if="trashView" class="text-weight-medium">{{ category || '전체' }} 자산 휴지통</div>
+
+        <template v-if="!trashView">
+          <!-- Import 결과 알림 (있을 때만) -->
+          <q-btn
+            v-if="importFailedRows.filter(r => !r.retrySuccess).length > 0"
+            flat dense no-caps icon="error_outline" color="negative"
+            :label="`실패 ${importFailedRows.filter(r => !r.retrySuccess).length}`"
+            @click="importResultTab = 'failed'; importFailDialog = true"
+          />
+          <q-btn
+            v-if="importSkippedRows.length > 0"
+            flat dense no-caps icon="skip_next" color="warning"
+            :label="`건너뜀 ${importSkippedRows.length}`"
+            @click="importResultTab = 'skipped'; importFailDialog = true"
+          />
+          <q-btn
+            v-if="duplicateSkippedRows.filter(r => !r.separateSaved).length > 0"
+            flat dense no-caps icon="add_circle_outline" color="teal"
+            :label="`별도저장 ${duplicateSkippedRows.filter(r => !r.separateSaved).length}`"
+            @click="importResultTab = 'separate'; importFailDialog = true"
+          />
+
+          <!-- 더보기: 유틸리티 모음 -->
+          <q-btn outline no-caps icon="more_horiz" label="더보기" class="asset-more-button">
+            <q-menu anchor="bottom right" self="top right">
+              <q-list style="min-width: 200px">
+                <q-item clickable v-close-popup @click="openColVisDialog">
+                  <q-item-section avatar><q-icon name="view_column" /></q-item-section>
+                  <q-item-section>컬럼 상세보기</q-item-section>
+                </q-item>
+                <q-separator />
+                <q-item clickable v-close-popup @click="templateChoiceDialog = true">
+                  <q-item-section avatar><q-icon name="file_download" /></q-item-section>
+                  <q-item-section>템플릿 다운로드</q-item-section>
+                </q-item>
+                <q-item clickable v-close-popup @click="triggerImport">
+                  <q-item-section avatar><q-icon name="upload_file" /></q-item-section>
+                  <q-item-section>엑셀 가져오기</q-item-section>
+                </q-item>
+                <q-item v-if="inspectionAuth.me?.isAdmin" clickable v-close-popup @click="openImportHistory()">
+                  <q-item-section avatar><q-icon name="history" /></q-item-section>
+                  <q-item-section>자산 등록 이력 및 롤백</q-item-section>
+                </q-item>
+                <q-item clickable v-close-popup :disable="exportLoading" @click="doExport">
+                  <q-item-section avatar>
+                    <q-spinner v-if="exportLoading" size="20px" />
+                    <q-icon v-else name="download" />
+                  </q-item-section>
+                  <q-item-section>엑셀 다운로드</q-item-section>
+                </q-item>
+                <q-separator />
+                <q-item clickable v-close-popup @click="trashView = true">
+                  <q-item-section avatar><q-icon name="delete_outline" /></q-item-section>
+                  <q-item-section>휴지통 (삭제된 자산)</q-item-section>
+                  <q-item-section side><q-badge v-if="deletedCount" color="grey-6">{{ deletedCount }}</q-badge></q-item-section>
+                </q-item>
+              </q-list>
+            </q-menu>
+          </q-btn>
+
+          <input ref="importFileInput" type="file" accept=".xlsx,.xls" style="display:none" @change="onImportFile" />
+
+          <q-btn
+            color="primary" unelevated no-caps
+            icon="add"
+            :label="category ? `${category} 등록` : '자산 등록'"
+            @click="category ? openCreate() : (assetTypeDialog = true)"
+          />
+        </template>
       </div>
     </header>
     <!-- 카테고리 탭 (항상 표시, 랙 포함) -->
@@ -21,98 +101,15 @@
     <RackManagementPage v-if="category === '랙'" />
 
     <template v-else>
-    <!-- Header -->
-    <div class="asset-toolbar row items-center q-gutter-sm q-mb-sm">
-      <q-btn
-        v-if="trashView" flat dense no-caps color="primary"
-        icon="arrow_back" label="자산 목록"
-        @click="trashView = false"
-      >
-        <q-tooltip>휴지통을 닫고 자산 목록으로 돌아갑니다.</q-tooltip>
-      </q-btn>
-      <q-separator v-if="trashView" vertical inset />
-      <div class="text-h6">{{ trashView ? '휴지통' : pageTitle }}</div>
-      <div v-if="trashView" class="text-caption text-grey-6">{{ category ? `${category} 자산` : '전체 자산' }}</div>
-      <q-space />
-
-      <template v-if="!trashView">
-        <!-- Import 결과 알림 (있을 때만) -->
-        <q-btn
-          v-if="importFailedRows.filter(r => !r.retrySuccess).length > 0"
-          flat dense no-caps icon="error_outline" color="negative"
-          :label="`실패 ${importFailedRows.filter(r => !r.retrySuccess).length}`"
-          @click="importResultTab = 'failed'; importFailDialog = true"
-        />
-        <q-btn
-          v-if="importSkippedRows.length > 0"
-          flat dense no-caps icon="skip_next" color="warning"
-          :label="`건너뜀 ${importSkippedRows.length}`"
-          @click="importResultTab = 'skipped'; importFailDialog = true"
-        />
-        <q-btn
-          v-if="duplicateSkippedRows.filter(r => !r.separateSaved).length > 0"
-          flat dense no-caps icon="add_circle_outline" color="teal"
-          :label="`별도저장 ${duplicateSkippedRows.filter(r => !r.separateSaved).length}`"
-          @click="importResultTab = 'separate'; importFailDialog = true"
-        />
-
-      <!-- 더보기: 유틸리티 모음 -->
-      <q-btn outline dense no-caps icon="more_horiz" label="더보기" color="grey-7" class="asset-more-button">
-        <q-menu anchor="bottom right" self="top right">
-          <q-list style="min-width: 200px">
-            <q-item clickable v-close-popup @click="openColVisDialog">
-              <q-item-section avatar><q-icon name="view_column" /></q-item-section>
-              <q-item-section>컬럼 상세보기</q-item-section>
-            </q-item>
-            <q-separator />
-            <q-item clickable v-close-popup @click="templateChoiceDialog = true">
-              <q-item-section avatar><q-icon name="file_download" /></q-item-section>
-              <q-item-section>템플릿 다운로드</q-item-section>
-            </q-item>
-            <q-item clickable v-close-popup @click="triggerImport">
-              <q-item-section avatar><q-icon name="upload_file" /></q-item-section>
-              <q-item-section>Import (엑셀)</q-item-section>
-            </q-item>
-            <q-item v-if="inspectionAuth.me?.isAdmin" clickable v-close-popup @click="openImportHistory()">
-              <q-item-section avatar><q-icon name="history" /></q-item-section>
-              <q-item-section>자산 등록 이력 및 롤백</q-item-section>
-            </q-item>
-            <q-item clickable v-close-popup :disable="exportLoading" @click="doExport">
-              <q-item-section avatar>
-                <q-spinner v-if="exportLoading" size="20px" />
-                <q-icon v-else name="download" />
-              </q-item-section>
-              <q-item-section>Export (엑셀)</q-item-section>
-            </q-item>
-            <q-separator />
-            <q-item clickable v-close-popup @click="trashView = true">
-              <q-item-section avatar><q-icon name="delete_outline" /></q-item-section>
-              <q-item-section>휴지통 (삭제된 자산)</q-item-section>
-              <q-item-section side><q-badge v-if="deletedCount" color="grey-6">{{ deletedCount }}</q-badge></q-item-section>
-            </q-item>
-          </q-list>
-        </q-menu>
-      </q-btn>
-
-      <input ref="importFileInput" type="file" accept=".xlsx,.xls" style="display:none" @change="onImportFile" />
-
-        <q-btn
-          color="primary" unelevated no-caps
-          icon="add"
-          :label="category ? `${category} 등록` : '자산 등록'"
-          @click="category ? openCreate() : (assetTypeDialog = true)"
-        />
-      </template>
-    </div>
-
     <!-- 상태 요약 (일반 뷰: 클릭 시 필터) -->
     <div v-if="!trashView" class="asset-summary row items-center q-gutter-xs q-mb-md">
       <q-chip
         dense clickable
-        class="asset-status-chip"
-        color="blue-grey-1" text-color="blue-grey-9"
+        class="asset-status-chip" :class="{ 'asset-status-all': !includedStatusFilters.length && !excludedStatusFilters.length }"
+        color="grey-2" text-color="grey-8"
+        :aria-pressed="!includedStatusFilters.length && !excludedStatusFilters.length"
         @click="clearStatusFilters"
-      >전체 {{ visibleTotal }}</q-chip>
+      >전체 <strong>{{ visibleTotal }}</strong></q-chip>
       <q-chip
         v-for="s in ['운영', '점검', '미사용', '폐기예정', '폐기']" :key="s"
         dense clickable
@@ -120,8 +117,9 @@
         :icon="excludedStatusFilters.includes(s) ? 'remove_circle_outline' : undefined"
         :color="includedStatusFilters.includes(s) ? statusColor(s) : excludedStatusFilters.includes(s) ? 'red-1' : 'grey-2'"
         :text-color="includedStatusFilters.includes(s) ? 'white' : excludedStatusFilters.includes(s) ? 'red-9' : 'grey-8'"
+        :aria-pressed="includedStatusFilters.includes(s) || excludedStatusFilters.includes(s)"
         @click="toggleStatusFilter(s)"
-      >{{ s }} {{ statusSummary[s] }}{{ excludedStatusFilters.includes(s) ? ' 제외' : '' }}</q-chip>
+      >{{ s }} <strong>{{ statusSummary[s] }}</strong>{{ excludedStatusFilters.includes(s) ? ' 제외' : '' }}</q-chip>
       <q-space />
       <q-chip
         v-if="deletedCount" dense clickable icon="delete_outline"
@@ -149,7 +147,7 @@
       </template>
     </q-banner>
 
-    <q-card bordered>
+    <q-card flat bordered class="asset-results">
       <!-- Filters -->
       <q-card-section class="asset-filter-bar row items-center q-gutter-sm">
         <q-select
@@ -187,7 +185,7 @@
           outlined
           clearable
           debounce="200"
-          placeholder="검색어 입력"
+          placeholder="검색어 입력" aria-label="자산 검색"
           class="col"
           @clear="filter = ''"
         />
@@ -369,6 +367,7 @@
           @row-click="onAssetRowClick"
           flat
           bordered
+          rows-per-page-label="페이지당 자산"
           class="sticky-header-table asset-clickable-table"
           style="max-height: calc(100vh - 200px)"
         >
@@ -614,7 +613,7 @@
             <q-item-section avatar><q-icon name="table_view" color="primary" /></q-item-section>
             <q-item-section>
               <q-item-label>전체 자산</q-item-label>
-              <q-item-label caption>자산 기본 정보용 · 이 화면의 Import (엑셀)로 등록</q-item-label>
+              <q-item-label caption>자산 기본 정보용 · 이 화면의 엑셀 가져오기로 등록</q-item-label>
             </q-item-section>
             <q-item-section side><q-icon name="download" /></q-item-section>
           </q-item>
@@ -3005,7 +3004,7 @@ function selectCategoryTab(v: string) {
 }
 
 const category = computed(() => (route.query.category as string) || '')
-const pageTitle = computed(() => category.value ? `${category.value} 자산 관리` : '전체 자산 관리')
+
 
 watch(category, () => { void load() })
 watch(() => route.query.assetId, id => {
@@ -5680,8 +5679,30 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.asset-cat-tabs {
-  border-bottom: 1px solid #e0e0e0;
+.asset-cat-tabs { border-bottom: 1px solid var(--bo-border); }
+.asset-cat-tabs :deep(.q-tabs__arrow) { background: var(--bo-canvas); }
+.asset-results .asset-filter-bar { padding: 8px 16px 14px; }
+.asset-summary .asset-status-chip {
+  border-radius: 6px;
+  padding: 6px 10px;
+  min-height: 32px;
+  font-size: 13px;
+}
+.asset-summary .asset-status-chip.bg-grey-2 { background: transparent !important; color: var(--bo-secondary) !important; }
+.asset-summary .asset-status-chip.asset-status-all {
+  background: var(--bo-accent-soft) !important;
+  color: var(--bo-accent-ink) !important;
+}
+.asset-status-chip strong { font-weight: 650; margin-left: 6px; font-variant-numeric: tabular-nums; }
+.asset-results .sticky-header-table thead tr th { background: var(--bo-surface-subtle); }
+.asset-results .sticky-header-table tbody tr:hover { background: var(--bo-surface-subtle); }
+@media (max-width: 599px) {
+  .asset-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; margin-left: 0; }
+  .asset-summary .q-space { display: none; }
+  .asset-summary .asset-status-chip { margin: 0; padding-inline: 6px; min-height: 34px; }
+  .asset-summary .asset-status-chip :deep(.q-chip__content) { justify-content: center; }
+  .asset-summary .asset-trash-chip { grid-column: 1 / -1; justify-self: end; }
+  .asset-page-heading .asset-toolbar { justify-content: flex-end; }
 }
 .asset-toolbar {
   min-height: 40px;

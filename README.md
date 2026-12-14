@@ -1,6 +1,6 @@
-# Jira Schedule Reporter
+# ATOM 데이터운영팀 백오피스
 
-Jira 업무 조회/보고, 서버 자산 관리(감사 추적 포함), 당직 일정 관리를 위한 풀스택 애플리케이션입니다.
+스케줄·연간 업무 관리와 주간보고, 서버 자산 관리(감사 추적 포함), 당직 일정 관리를 위한 풀스택 애플리케이션입니다.
 
 ## 기술 스택
 
@@ -20,9 +20,6 @@ project/
 │   ├─ models/                   # Pydantic schemas
 │   ├─ utils/
 │   │    └─ time.py              # TimeProvider, TimeUtil (KST/UTC helpers)
-│   ├─ jira/
-│   │    ├─ jql_builder.py       # JqlBuilder (immutable, chainable)
-│   │    └─ client.py            # JiraClient (REST/search/pagination)
 │   ├─ services/                 # Business logic layer
 │   ├─ routers/                  # FastAPI route handlers
 │   └─ db/

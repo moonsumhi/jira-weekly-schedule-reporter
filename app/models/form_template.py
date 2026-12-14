@@ -1,10 +1,10 @@
 from typing import Any
-from pydantic import BaseModel
+from pydantic import AliasChoices, BaseModel, Field
 
 
 class FormTemplateCreate(BaseModel):
     title: str
-    jira_issue_key: str
+    template_key: str = Field(validation_alias=AliasChoices("template_key", "jira_issue_key"))
     sections: list[Any]
     menu: str | None = None
     sort_order: int | None = None
@@ -17,7 +17,7 @@ class FormTemplatePatch(BaseModel):
 class FormTemplateOut(BaseModel):
     id: str
     title: str
-    jira_issue_key: str
+    template_key: str
     sections: list[Any]
     menu: str | None = None
     sort_order: int | None = None

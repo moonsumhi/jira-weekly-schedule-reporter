@@ -12,7 +12,8 @@ from datetime import datetime, timezone
 
 from app.db.mongo import MongoClientManager
 from app.services.pm import recurring_issue_service as svc
-from app.utils.time import next_9am_kst
+from app.services.pm.annual_work import copy_previous_year
+from app.utils.time import kst_calendar_date, next_9am_kst
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +53,11 @@ class RecurringIssueScheduler:
 
     async def _run_once(self) -> None:
         now = datetime.now(timezone.utc)
+        # 연도별 기준정보와 규칙 참조만 이월한다. 실패해도 기존 회차 생성은 계속한다.
+        try:
+            await copy_previous_year(kst_calendar_date(now).year)
+        except Exception:
+            logger.exception("연간 업무 반복 규칙 이월 실패")
         col = MongoClientManager.get_recurring_issue_templates_collection()
         templates = await col.find({"active": True, "auto_enabled": True}).to_list(None)
         if not templates:

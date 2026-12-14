@@ -2,6 +2,7 @@
   <section class="favorite-backlogs" aria-labelledby="favorite-backlogs-title" :aria-busy="loading">
     <div class="favorite-heading">
       <slot name="drag-handle" />
+      <q-icon name="star_outline" size="20px" />
       <div class="favorite-heading-title">
         <h2 id="favorite-backlogs-title">즐겨찾는 프로젝트</h2>
         <span v-if="!loading && !loadFailed && favorites.length" class="favorite-count">{{ favorites.length }}</span>
@@ -92,18 +93,18 @@ onMounted(() => { void loadFavorites() })
 </script>
 
 <style scoped>
-.favorite-backlogs { display: flex; flex-direction: column; min-width: 0; margin: 0; padding: 20px; background: var(--bo-surface); border: 1px solid var(--bo-border); border-radius: var(--bo-radius); }
-.favorite-heading { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; flex-shrink: 0; }
+.favorite-backlogs { display: flex; flex-direction: column; min-width: 0; margin: 0; padding: 16px 20px; background: var(--bo-surface); border: 1px solid var(--bo-border); border-radius: var(--bo-radius); }
+.favorite-heading { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; min-height: 30px; flex-shrink: 0; }
 .favorite-body { flex: 1; min-height: 0; overflow-y: auto; }
 .favorite-heading-title { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
-.favorite-heading h2 { margin: 0; color: var(--bo-text); font-size: 15px; line-height: 1.45; font-weight: 700; }
+.favorite-heading h2 { margin: 0; color: var(--bo-text); font-size: 16px; line-height: 1.45; font-weight: 700; }
 .favorite-count { color: var(--bo-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .favorite-grid { display: grid; grid-template-columns: minmax(0, 1fr); margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--bo-border); }
 .favorite-grid > li { min-width: 0; border-bottom: 1px solid var(--bo-border); }
 .favorite-project-link, .favorite-placeholder {
-  min-height: 80px;
+  min-height: 68px;
   height: 100%;
-  padding: 14px 8px;
+  padding: 10px 8px;
   border-radius: var(--bo-control-radius);
 }
 .favorite-project-link { display: flex; align-items: center; gap: 16px; text-decoration: none; transition: background-color 160ms ease-out; }

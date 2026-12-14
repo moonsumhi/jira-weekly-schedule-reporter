@@ -11,11 +11,17 @@ from app.models.user import UserPublic
 from app.models.pm.issue import IssueOut
 from app.routers.auth import get_current_user
 from app.services.pm.issue_service import enrich_issue
+from app.services.pm.annual_work import annotate_calendar
 
 router = APIRouter()
 
 
-@router.get("/work-status", response_model=List[IssueOut])
+class CalendarIssue(IssueOut):
+    annual_work_id: str | None = None
+    annual_work_name: str | None = None
+
+
+@router.get("/work-status", response_model=List[CalendarIssue])
 async def get_work_status(
     start_date: str = Query(..., description="시작일 (YYYY-MM-DD)"),
     end_date: str = Query(..., description="종료일 (YYYY-MM-DD)"),
@@ -87,4 +93,5 @@ async def get_work_status(
         result_docs.append(d)
     result_docs.extend(all_subtask_docs)
 
+    await annotate_calendar(result_docs, current_user)
     return [await enrich_issue(d) for d in result_docs]

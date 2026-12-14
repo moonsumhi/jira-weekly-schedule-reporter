@@ -17,7 +17,11 @@
       <div class="col-12">
         <q-card flat bordered>
           <q-card-section class="work-status-filters">
-            <ProjectFilter v-model="selectedProjectId" :issues="allIssues" class="work-status-select" />
+            <div class="work-status-select">
+              <ProjectFilter v-model="selectedProjectId" :issues="allIssues" />
+              <q-select v-if="annualOptions.length" v-model="annualId" class="q-mt-sm" dense outlined clearable
+                emit-value map-options :options="annualOptions" label="연간 업무" />
+            </div>
             <div class="work-status-assignees" role="group" aria-label="담당자 필터">
               <button type="button" class="assignee-toggle" :class="{ 'assignee-toggle--active': selectedIds.size === 0 }"
                 :aria-pressed="selectedIds.size === 0" @click="clearAssignees">
@@ -79,6 +83,7 @@ import {
   type Issue,
 } from 'src/services/pm/issue'
 import { getErrorMessage } from 'src/utils/http/error'
+import { fmtDateKst } from 'src/utils/time/kst'
 
 // ── 색상 팔레트 ────────────────────────────────────────────────────────
 // 골든 앵글(137.508°)로 색상환을 순회하며 명도/채도를 3단계로 번갈아
@@ -131,7 +136,16 @@ const selectedIds = ref(new Set<string>())
 const selectedProjectId = ref<string | null>(null)
 const loading = ref(false)
 const loadFailed = ref(false)
-const hasFilters = computed(() => !!selectedProjectId.value || selectedIds.value.size > 0)
+const annualId = ref<string | null>(null)
+const annualOptions = computed(() => {
+  const options = new Map<string, string>()
+  for (const i of allIssues.value) {
+    if (i.annualWorkId && i.annualWorkName) options.set(i.annualWorkId, i.annualWorkName)
+  }
+  if (annualId.value && !options.has(annualId.value)) options.set(annualId.value, '선택한 연간 업무')
+  return Array.from(options, ([value, label]) => ({ value, label }))
+})
+const hasFilters = computed(() => !!annualId.value || !!selectedProjectId.value || selectedIds.value.size > 0)
 
 const detailOpen  = ref(false)
 const detailIssue = ref<Issue | null>(null)
@@ -190,6 +204,7 @@ function clearAssignees() {
 }
 
 function resetFilters() {
+  annualId.value = null
   selectedProjectId.value = null
   clearAssignees()
 }
@@ -230,13 +245,14 @@ const filteredEvents = computed<EventInput[]>(() => {
 
   return base
     .filter(i => (!selectedProjectId.value || i.projectId === selectedProjectId.value)
+      && (!annualId.value || i.annualWorkId === annualId.value)
       && isWorkStatusIssue(i) && (i.dueDate ?? i.startDate))
     .map(i => {
       const assigneeId = workStatusAssigneeId(i)
       const color = getAssigneeColor(assigneeId)
       const eventColor = i.type === 'SUB_TASK' ? lightenSubTaskColor(color) : color
-      const start = (i.startDate ?? i.dueDate)!.slice(0, 10)
-      const rawEnd = i.dueDate ? i.dueDate.slice(0, 10) : null
+      const start = fmtDateKst(i.startDate ?? i.dueDate)
+      const rawEnd = i.dueDate ? fmtDateKst(i.dueDate) : null
       const end = rawEnd
         ? DateTime.fromISO(rawEnd).plus({ days: 1 }).toFormat('yyyy-MM-dd')
         : null
@@ -338,7 +354,7 @@ watch(filteredEvents, () => {
 // ── 이슈 업데이트 반영 ────────────────────────────────────────────────
 function onIssueUpdated(updated: Issue) {
   const idx = allIssues.value.findIndex(i => i.id === updated.id)
-  if (idx !== -1) allIssues.value[idx] = updated
+  if (idx !== -1) allIssues.value[idx] = { ...allIssues.value[idx], ...updated }
   calendarRef.value?.getApi()?.refetchEvents()
 }
 

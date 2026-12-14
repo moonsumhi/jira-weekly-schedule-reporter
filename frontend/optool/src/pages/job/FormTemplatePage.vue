@@ -17,7 +17,7 @@
       <div class="row items-center q-gutter-sm q-mb-md bo-page-heading">
         <div>
           <div role="heading" aria-level="1" class="text-h6 bo-page-title">{{ trashView ? '작업 관리 휴지통' : (isAllJobs ? '전체 작업 관리' : template?.title) }}</div>
-          <div class="text-caption text-grey bo-page-description">{{ trashView ? `${isAllJobs ? '전체' : template?.title} · 삭제된 문서 ${deletedCount}건` : (isAllJobs ? `전체 문서 ${rows.length}건` : template?.jiraIssueKey) }}</div>
+          <div class="text-caption text-grey bo-page-description">{{ trashView ? `${isAllJobs ? '전체' : template?.title} · 삭제된 문서 ${deletedCount}건` : (isAllJobs ? `전체 문서 ${rows.length}건` : template?.templateKey) }}</div>
         </div>
         <q-space />
         <q-btn v-if="trashView" flat dense no-caps icon="arrow_back" label="작업 목록" @click="closeTrash" />
@@ -538,7 +538,7 @@ const canLinkWorkDocument = computed(() => isJobPage.value && template.value?.me
   && !!(auth.me?.isAdmin || auth.me?.permissions?.includes('job')))
 const isAllJobs = computed(() => isJobPage.value && !route.params['id'])
 function templateRouteKey(item: FormTemplate): string {
-  return item.jiraIssueKey || item.id
+  return item.templateKey || item.id
 }
 
 const activeJobTab = computed(() => {
@@ -1635,7 +1635,7 @@ async function loadPage() {
       template.value = null
       rows.value = entries.flat().sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''))
     } else if (id) {
-      const tmpl = templates.find((item) => item.id === id || item.jiraIssueKey === id) ?? await formTemplateService.get(id)
+      const tmpl = templates.find((item) => item.id === id || item.templateKey === id) ?? await formTemplateService.get(id)
       const entries = await formEntryService.list(tmpl.id, jobPage)
       if (request !== pageRequest) return
       template.value = tmpl
