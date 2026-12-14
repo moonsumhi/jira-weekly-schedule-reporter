@@ -17,7 +17,7 @@ function percent(value: number, total: number) {
 }
 
 export function counts(issues: AnnualIssue[], today: number) {
-  let done = 0, working = 0, delayed = 0, soon = false
+  let done = 0, working = 0, delayed = 0
   let upcoming: AnnualIssue | undefined, overdue: AnnualIssue | undefined
   for (const issue of issues) {
     if (issue.status === 'DONE' || issue.status === 'IMPLEMENTED') { done++; continue }
@@ -28,13 +28,12 @@ export function counts(issues: AnnualIssue[], today: number) {
     if (days < 0) {
       delayed++
       if (!overdue?.due || issue.due > overdue.due) overdue = issue
-    } else {
-      if (days <= 7) soon = true
-      if (!upcoming?.due || issue.due < upcoming.due) upcoming = issue
+    } else if (!upcoming?.due || issue.due < upcoming.due) {
+      upcoming = issue
     }
   }
   const total = issues.length
-  return { total, done, working, planned: total - done - working, open: total - done, delayed, soon, next: upcoming ?? overdue }
+  return { total, done, working, planned: total - done - working, open: total - done, delayed, next: upcoming ?? overdue }
 }
 
 export function summarize(work: AnnualWork, today: number) {
