@@ -14,6 +14,8 @@ class DriveAccessTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.owner = SimpleNamespace(id="owner", full_name="작성자", email="owner@example.com")
         self.editor = SimpleNamespace(id="editor", full_name="편집자", email="editor@example.com")
+        self.owner.is_admin = False
+        self.editor.is_admin = False
         self.now = datetime.now(timezone.utc)
 
     async def test_private_document_rejects_editor_ids(self):
@@ -39,13 +41,59 @@ class DriveAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(raised.exception.status_code, 403)
         collection.find_one_and_update.assert_not_awaited()
 
-    async def test_delete_is_limited_to_owner(self):
-        collection = SimpleNamespace(find_one=AsyncMock(return_value=None), delete_one=AsyncMock(return_value=SimpleNamespace(deleted_count=0)))
+    async def test_direct_delete_requires_admin(self):
+        collection = SimpleNamespace(find_one=AsyncMock(), delete_one=AsyncMock())
         with patch.object(drive, "_collection", return_value=collection):
             with self.assertRaises(HTTPException) as raised:
                 await drive.delete_document("507f1f77bcf86cd799439011", self.editor)
-        self.assertEqual(raised.exception.status_code, 404)
-        self.assertEqual(collection.delete_one.await_args.args[0]["owner_id"], "editor")
+        self.assertEqual(raised.exception.status_code, 403)
+        collection.delete_one.assert_not_awaited()
+
+    async def test_regular_user_cannot_review_deletion_request(self):
+        payload = drive.DriveDeletionReviewInput(decision="approve")
+        with self.assertRaises(HTTPException) as raised:
+            await drive.review_deletion_request("507f1f77bcf86cd799439011", payload, self.editor)
+        self.assertEqual(raised.exception.status_code, 403)
+
+    async def test_shared_document_folder_must_include_every_editor(self):
+        folder = {"is_shared": True, "editor_ids": ["editor"]}
+        collection = SimpleNamespace(find_one=AsyncMock(return_value=folder))
+        with patch.object(drive, "_folder_collection", return_value=collection), patch.object(drive, "parse_oid", return_value="folder"):
+            with self.assertRaises(HTTPException) as raised:
+                await drive._validate_document_folder("folder", True, ["editor", "other"], "owner")
+        self.assertEqual(raised.exception.status_code, 400)
+
+    async def test_owner_can_move_document_to_accessible_folder(self):
+        document = {
+            "_id": "document", "kind": "post", "title": "Spec", "content": "", "owner_id": "owner",
+            "is_shared": False, "editor_ids": [], "tags": [], "version": 3,
+            "created_at": self.now, "updated_at": self.now,
+        }
+        moved = {**document, "folder_id": "folder", "version": 4}
+        collection = SimpleNamespace(
+            find_one=AsyncMock(return_value=document),
+            find_one_and_update=AsyncMock(return_value=moved),
+        )
+        payload = drive.DriveDocumentMoveInput(folder_id="folder", expected_version=3)
+        with patch.object(drive, "_collection", return_value=collection), \
+             patch.object(drive, "parse_oid", return_value="document"), \
+             patch.object(drive, "_validate_document_folder", new=AsyncMock()) as validate_folder:
+            result = await drive.move_document("document", payload, self.owner)
+        self.assertEqual(result["folder_id"], "folder")
+        validate_folder.assert_awaited_once_with("folder", False, [], "owner")
+        self.assertEqual(collection.find_one_and_update.await_args.args[1]["$set"]["folder_id"], "folder")
+
+    async def test_deletion_request_requires_a_reason_and_records_target(self):
+        document = {"_id": "document", "title": "Spec", "owner_id": "owner"}
+        documents = SimpleNamespace(find_one=AsyncMock(return_value=document))
+        requests = SimpleNamespace(find_one=AsyncMock(return_value=None), insert_one=AsyncMock(return_value=SimpleNamespace(inserted_id="request")))
+        payload = drive.DriveDeletionRequestInput(target_type="document", target_id="507f1f77bcf86cd799439011", reason="No longer needed")
+        with patch.object(drive, "_collection", return_value=documents), \
+             patch.object(drive, "_deletion_request_collection", return_value=requests), \
+             patch.object(drive, "parse_oid", return_value="document"):
+            result = await drive.create_deletion_request(payload, self.owner)
+        self.assertEqual(result["target_title"], "Spec")
+        self.assertEqual(requests.insert_one.await_args.args[0]["reason"], "No longer needed")
 
     async def test_shared_child_requires_parent_visible_to_every_editor(self):
         parent = {"_id": "parent", "owner_id": "owner", "is_shared": True, "editor_ids": ["other"]}

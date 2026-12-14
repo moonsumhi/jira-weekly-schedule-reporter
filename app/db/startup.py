@@ -21,7 +21,7 @@ _SYSTEM_MENUS = [
     {"slug": "asset",    "title": "자산",        "icon": "fa-solid fa-computer",   "sort_order": 3},
     {"slug": "watch",    "title": "당직 시간표", "icon": "fa-solid fa-clock",      "sort_order": 4},
     {"slug": "board",    "title": "게시판",      "icon": "fa-solid fa-clipboard-list", "sort_order": 5},
-    {"slug": "drive",    "title": "공유 드라이브", "icon": "fa-solid fa-folder-open", "sort_order": 6, "link": "/drive"},
+    {"slug": "drive",    "title": "협업관리", "icon": "fa-solid fa-folder-open", "sort_order": 6, "link": "/drive"},
     {"slug": "pm",           "title": "스케줄 관리",  "icon": "fa-solid fa-diagram-project",  "sort_order": 7},
     {"slug": "sr",           "title": "SR",           "icon": "fa-solid fa-paper-plane",      "sort_order": 8},
     {"slug": "server_check", "title": "서버 점검",    "icon": "fa-solid fa-server",           "sort_order": 10},
@@ -91,6 +91,11 @@ async def create_indexes() -> None:
     drive_docs_col = db["drive_documents"]
     await drive_docs_col.create_index([("owner_id", 1), ("updated_at", -1)])
     await drive_docs_col.create_index([("editor_ids", 1), ("updated_at", -1)])
+    await drive_docs_col.create_index([("folder_id", 1), ("updated_at", -1)])
+    await db["drive_folders"].create_index([("owner_id", 1), ("updated_at", -1)])
+    await db["drive_folders"].create_index([("editor_ids", 1), ("updated_at", -1)])
+    await db["drive_deletion_requests"].create_index([("status", 1), ("created_at", -1)])
+    await db["drive_deletion_requests"].create_index([("requester_id", 1), ("created_at", -1)])
     await db["board_post_presets"].create_index([("owner_id", 1), ("created_at", -1)])
 
     notices_col = MongoClientManager.get_notices_collection()
@@ -133,6 +138,11 @@ async def seed_system_menus() -> None:
         elif sm["slug"] == "spaces" and existing.get("title") == "조직·공간관리":
             await menus_col.update_one(
                 {"slug": "spaces", "title": "조직·공간관리"},
+                {"$set": {"title": sm["title"]}},
+            )
+        elif sm["slug"] == "drive" and existing.get("title") == "공유 드라이브":
+            await menus_col.update_one(
+                {"slug": "drive", "title": "공유 드라이브"},
                 {"$set": {"title": sm["title"]}},
             )
 
@@ -737,7 +747,7 @@ async def seed_env_categories() -> None:
         ]
         await col.insert_one({
             "key": "board_document_types",
-            "label": "게시판·공유 드라이브 문서 유형",
+            "label": "게시판·협업관리 문서 유형",
             "is_system": True,
             "items": [
                 {"id": str(uuid4()), "label": label, "value": value, "sort_order": index, "is_active": True}
@@ -746,6 +756,10 @@ async def seed_env_categories() -> None:
             "created_at": datetime.now(timezone.utc),
         })
         logger.info("env_categories 초기값 삽입: board_document_types")
+    await col.update_one(
+        {"key": "board_document_types", "label": "게시판·공유 드라이브 문서 유형"},
+        {"$set": {"label": "게시판·협업관리 문서 유형"}},
+    )
     if not await col.find_one({"key": "asset_location"}):
         from uuid import uuid4
         _locs = ["암빅데이터센터", "정보화팀", "정보보호팀"]

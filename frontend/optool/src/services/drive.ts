@@ -16,6 +16,7 @@ export interface DriveDocument {
   editorNames: Record<string, string>
   tags: string[]
   parentId: string | null
+  folderId: string | null
   version: number
   createdAt: string
   updatedAt: string
@@ -30,7 +31,43 @@ export interface DriveDocumentInput {
   editor_ids: string[]
   tags: string[]
   parent_id: string | null
+  folder_id?: string | null
   expected_version?: number
+}
+
+export interface DriveFolder {
+  id: string
+  title: string
+  ownerId: string
+  ownerName: string
+  isShared: boolean
+  editorIds: string[]
+  editorNames: Record<string, string>
+  parentId: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface DriveFolderInput {
+  title: string
+  parent_id: string | null
+  is_shared: boolean
+  editor_ids: string[]
+}
+
+export interface DriveDeletionRequest {
+  id: string
+  targetType: 'document' | 'folder'
+  targetId: string
+  targetTitle: string
+  reason: string
+  requesterId: string
+  requesterName: string
+  requesterEmail: string
+  status: 'pending' | 'approved' | 'rejected'
+  createdAt: string
+  reviewedBy: string | null
+  reviewedAt: string | null
 }
 
 export interface DriveDocumentTypeOption {
@@ -60,6 +97,20 @@ export interface DrivePostPresetInput {
 
 export const driveService = {
   list: () => api.get<DriveDocument[]>('/drive/documents').then((response) => response.data),
+  listFolders: () => api.get<DriveFolder[]>('/drive/folders').then((response) => response.data),
+  createFolder: (input: DriveFolderInput) => api.post<DriveFolder>('/drive/folders', input).then((response) => response.data),
+  moveDocument: (id: string, folderId: string | null, expectedVersion: number) => api.patch<DriveDocument>(`/drive/documents/${id}/folder`, {
+    folder_id: folderId,
+    expected_version: expectedVersion,
+  }).then((response) => response.data),
+  removeFolder: (id: string) => api.delete(`/drive/folders/${id}`),
+  listDeletionRequests: () => api.get<DriveDeletionRequest[]>('/drive/deletion-requests').then((response) => response.data),
+  createDeletionRequest: (targetType: DriveDeletionRequest['targetType'], targetId: string, reason: string) => api.post<DriveDeletionRequest>('/drive/deletion-requests', {
+    target_type: targetType,
+    target_id: targetId,
+    reason,
+  }).then((response) => response.data),
+  reviewDeletionRequest: (id: string, decision: 'approve' | 'reject') => api.patch<DriveDeletionRequest>(`/drive/deletion-requests/${id}`, { decision }).then((response) => response.data),
   create: (input: DriveDocumentInput) => api.post<DriveDocument>('/drive/documents', input).then((response) => response.data),
   uploadExcel: (id: string, file: File) => {
     const form = new FormData()
