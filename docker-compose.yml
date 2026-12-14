@@ -20,6 +20,8 @@ services:
       - MONGO_URI=mongodb://${APP_DB_USER}:${APP_DB_PASS}@mongo:27017/?authSource=${APP_DB_NAME}
       - APP_DB_NAME=${APP_DB_NAME}
       - PILOT_ENABLED=${PILOT_ENABLED}
+      - ONLYOFFICE_JWT_SECRET=${ONLYOFFICE_JWT_SECRET:-}
+      - DRIVE_ONLYOFFICE_PUBLIC_URL=${DRIVE_ONLYOFFICE_PUBLIC_URL:-http://127.0.0.1:9004}
     volumes:
       - ./app/secret:/app/app/secret:ro
       - ./data/uploads:/app/uploads
@@ -41,6 +43,20 @@ services:
       - "9002:80"
     depends_on:
       - backend
+
+  drive-onlyoffice:
+    image: onlyoffice/documentserver:latest
+    container_name: jira-drive-onlyoffice
+    restart: unless-stopped
+    ports:
+      - "9004:80"
+    environment:
+      - JWT_ENABLED=true
+      - JWT_SECRET=${ONLYOFFICE_JWT_SECRET:-}
+      - ALLOW_PRIVATE_IP_ADDRESS=true
+    volumes:
+      - drive_onlyoffice_data:/var/www/onlyoffice/Data
+      - drive_onlyoffice_logs:/var/log/onlyoffice
 
   mongo:
     image: mongo:7
@@ -124,6 +140,10 @@ services:
       ME_CONFIG_MONGODB_ADMINUSERNAME: ${MONGO_INITDB_ROOT_USERNAME}
       ME_CONFIG_MONGODB_ADMINPASSWORD: ${MONGO_INITDB_ROOT_PASSWORD}
       ME_CONFIG_MONGODB_SERVER: mongo
+
+volumes:
+  drive_onlyoffice_data:
+  drive_onlyoffice_logs:
 
 networks:
   default:

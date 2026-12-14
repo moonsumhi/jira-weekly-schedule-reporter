@@ -167,6 +167,11 @@ const routes: RouteRecordRaw[] = [
         ]
       },
       {
+        path: 'drive',
+        meta: { requiresAuth: true },
+        component: () => import('pages/drive/DrivePage.vue'),
+      },
+      {
         path: 'calendar',
         meta: { requiresAuth: true },
         children: [

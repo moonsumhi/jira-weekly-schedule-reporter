@@ -28,6 +28,9 @@ from app.routers import branding as branding_router
 from app.routers import pm as pm_router
 from app.routers import sr as sr_router
 from app.routers import notifications as notifications_router
+from app.routers import drive as drive_router
+from app.routers import drive_sheets as drive_sheets_router
+from app.routers import drive_excel as drive_excel_router
 
 from app.core.config import settings
 from app.db.mongo import MongoClientManager
@@ -176,6 +179,9 @@ app.include_router(form_templates.router, prefix="/form-templates", tags=["form-
 app.include_router(form_entries.router, prefix="/form-entries", tags=["form-entries"])
 app.include_router(menus.router, prefix="/menus", tags=["menus"])
 app.include_router(boards.router, prefix="/boards", tags=["boards"])
+app.include_router(drive_router.router, prefix="/drive", tags=["drive"])
+app.include_router(drive_sheets_router.router, prefix="/drive", tags=["drive-sheets"])
+app.include_router(drive_excel_router.router, prefix="/drive", tags=["drive-excel"])
 app.include_router(notices.router, prefix="/notices", tags=["notices"])
 app.include_router(health_reports.router, prefix="/health-reports", tags=["health-reports"])
 app.include_router(inspection_tasks.router, prefix="/inspection-tasks", tags=["inspection-tasks"])

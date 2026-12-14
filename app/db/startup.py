@@ -7,6 +7,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 
 from app.db.mongo import MongoClientManager
+from app.utils.board_document_types import BOARD_DOCUMENT_TYPE_DEFAULTS
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +21,7 @@ _SYSTEM_MENUS = [
     {"slug": "asset",    "title": "자산",        "icon": "fa-solid fa-computer",   "sort_order": 3},
     {"slug": "watch",    "title": "당직 시간표", "icon": "fa-solid fa-clock",      "sort_order": 4},
     {"slug": "board",    "title": "게시판",      "icon": "fa-solid fa-clipboard-list", "sort_order": 5},
+    {"slug": "drive",    "title": "공유 드라이브", "icon": "fa-solid fa-folder-open", "sort_order": 6, "link": "/drive"},
     {"slug": "pm",           "title": "스케줄 관리",  "icon": "fa-solid fa-diagram-project",  "sort_order": 7},
     {"slug": "sr",           "title": "SR",           "icon": "fa-solid fa-paper-plane",      "sort_order": 8},
     {"slug": "server_check", "title": "서버 점검",    "icon": "fa-solid fa-server",           "sort_order": 10},
@@ -85,6 +87,11 @@ async def create_indexes() -> None:
     board_posts_col = MongoClientManager.get_board_posts_collection()
     await board_posts_col.create_index("board_id")
     await board_posts_col.create_index("created_at")
+
+    drive_docs_col = db["drive_documents"]
+    await drive_docs_col.create_index([("owner_id", 1), ("updated_at", -1)])
+    await drive_docs_col.create_index([("editor_ids", 1), ("updated_at", -1)])
+    await db["board_post_presets"].create_index([("owner_id", 1), ("created_at", -1)])
 
     notices_col = MongoClientManager.get_notices_collection()
     await notices_col.create_index("start_date")
@@ -720,6 +727,25 @@ async def seed_env_categories() -> None:
             "created_at": datetime.now(timezone.utc),
         })
         logger.info("env_categories 초기값 삽입: board_post_categories")
+    if not await col.find_one({"key": "board_document_types"}):
+        from uuid import uuid4
+
+        drive_document_types = [
+            (label, value)
+            for label, value, _template in BOARD_DOCUMENT_TYPE_DEFAULTS
+            if value not in {"person", "inbox"}
+        ]
+        await col.insert_one({
+            "key": "board_document_types",
+            "label": "게시판·공유 드라이브 문서 유형",
+            "is_system": True,
+            "items": [
+                {"id": str(uuid4()), "label": label, "value": value, "sort_order": index, "is_active": True}
+                for index, (label, value) in enumerate(drive_document_types)
+            ],
+            "created_at": datetime.now(timezone.utc),
+        })
+        logger.info("env_categories 초기값 삽입: board_document_types")
     if not await col.find_one({"key": "asset_location"}):
         from uuid import uuid4
         _locs = ["암빅데이터센터", "정보화팀", "정보보호팀"]
