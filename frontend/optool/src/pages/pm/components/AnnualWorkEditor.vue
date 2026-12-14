@@ -33,12 +33,7 @@
             input-debounce="0" new-value-mode="add-unique" @input-value="categoryText = $event" @blur="useTypedCategory"
             :rules="[required]" />
         </div>
-        <div>
-          <label for="annual-month">계획 월</label>
-          <q-select behavior="menu" for="annual-month" v-model="form.plannedMonth" :options="months" outlined dense
-            emit-value map-options clearable :display-value="form.plannedMonth ? form.plannedMonth + '월' : '미정'" />
-        </div>
-        <div>
+        <div class="full">
           <label for="annual-owner">관리 담당자 <span>*</span></label>
           <q-select behavior="menu" for="annual-owner" v-model="form.ownerId" :options="owners" outlined dense emit-value map-options
             use-input fill-input hide-selected input-debounce="0" @filter="filterOwners" aria-required="true" hide-bottom-space :rules="[required]">
@@ -46,10 +41,25 @@
             <template #no-option><q-item><q-item-section>일치하는 담당자가 없습니다.</q-item-section></q-item></template>
           </q-select>
         </div>
+        <div class="full" role="group" aria-labelledby="annual-months">
+          <div class="months-header">
+            <strong id="annual-months">계획 월</strong>
+            <span>복수 선택</span>
+            <q-space />
+            <q-btn flat dense label="전체 선택" :disable="form.plannedMonths.length === 12"
+              @click="form.plannedMonths = [...months]" />
+            <q-btn flat dense label="선택 해제" :disable="!form.plannedMonths.length"
+              @click="form.plannedMonths = []" />
+          </div>
+          <div class="months">
+            <q-checkbox v-for="m in months" :key="m" v-model="form.plannedMonths" :val="m"
+              :label="m + '월'" dense size="sm" color="primary" />
+          </div>
+        </div>
         <button v-if="!original" type="button" class="extra-toggle full" :aria-expanded="expanded"
           aria-controls="annual-extra" @click="expanded = !expanded">
           <strong>추가 항목</strong>
-          <span>업무 설명 · 연간 목표 · 사용 여부</span>
+          <span>업무 설명 · 사용 여부</span>
           <q-icon :name="expanded ? 'expand_less' : 'expand_more'" size="20px" />
         </button>
         <div v-show="original || expanded" id="annual-extra" class="extra full">
@@ -57,15 +67,6 @@
             <label for="annual-description">업무 설명</label>
             <q-input for="annual-description" v-model="form.description" outlined dense type="textarea" rows="3" maxlength="5000"
               placeholder="업무 목적과 주요 내용을 입력하세요." />
-          </div>
-          <div v-if="!original?.restricted" class="full target">
-            <div>
-              <label for="annual-target">연간 목표</label>
-              <q-input v-if="original?.expected == null" for="annual-target" v-model.number="form.manualTarget"
-                outlined dense type="number" min="1" max="100000" placeholder="선택" suffix="회" />
-              <q-input v-else for="annual-target" :model-value="original.expected" outlined dense readonly suffix="회" />
-            </div>
-            <p>{{ original?.expected != null ? '연결된 반복업무의 연간 예상 횟수입니다.' : '한 해에 완료할 횟수입니다. 반복업무에 예상 횟수가 있으면 그 값을 사용합니다.' }}</p>
           </div>
           <div class="full usage">
             <strong>사용 여부</strong>
@@ -94,7 +95,7 @@ import type { WorkRow } from 'src/utils/pm/annualWork'
 import { getErrorMessage } from 'src/utils/http/error'
 
 const props = defineProps<{ original: WorkRow | undefined; year: number; month: number | null; categories: string[] }>()
-const months = Array.from({ length: 12 }, (_, i) => ({ label: (i + 1) + '월', value: i + 1 }))
+const months = Array.from({ length: 12 }, (_, i) => i + 1)
 const emit = defineEmits<{ close: []; saved: [year: number, id?: string] }>()
 const $q = useQuasar()
 const auth = useAuthStore()
@@ -115,9 +116,9 @@ function useTypedCategory() {
   if (categoryText.value.trim()) form.value.category = categoryText.value.trim()
 }
 function blank(): WorkFields {
-  return { year: props.year, plannedMonth: props.month || null, name: '', category: '', ownerId: String(auth.me?.id ?? ''), description: '', active: true, manualTarget: null }
+  return { year: props.year, plannedMonths: props.month ? [props.month] : [], name: '', category: '', ownerId: String(auth.me?.id ?? ''), description: '', active: true }
 }
-const form = ref<WorkFields>(props.original ? { ...props.original } : blank())
+const form = ref<WorkFields>(props.original ? { ...props.original, plannedMonths: [...props.original.plannedMonths] } : blank())
 onMounted(async () => {
   try { people.value = await listPmUsers() }
   catch (e) { notifyError(e); emit('close') }
@@ -156,8 +157,26 @@ defineExpose({ cancel })
 .bo-dialog-heading, .q-card__actions { flex: none; padding: 16px 24px; }
 .bo-dialog-heading h2 { font-size: 19px; font-weight: 700; }
 .editor-help { margin: 4px 0 0; font-size: 13px; color: var(--bo-muted); word-break: keep-all; }
-.fields, .target { display: grid; grid-template-columns: minmax(116px, 1fr) minmax(0, 2fr); gap: 18px 16px; }
-.fields { padding: 20px 24px; min-height: 0; }
+.fields { display: grid; grid-template-columns: minmax(116px, 1fr) minmax(0, 2fr); gap: 18px 16px; padding: 20px 24px; min-height: 0; }
+.months-header { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; font-size: 13px; color: var(--bo-secondary); }
+.months-header span { color: var(--bo-muted); font-size: 12px; }
+.months-header .q-btn { padding-inline: 6px; font-size: 12px; color: var(--bo-accent-ink); }
+.months { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.months .q-checkbox {
+  min-height: 38px;
+  justify-content: center;
+  font-size: 13px;
+  border: 1px solid var(--bo-border);
+  border-radius: var(--bo-control-radius);
+  color: var(--bo-secondary);
+}
+.months .q-checkbox[aria-checked="true"] {
+  color: var(--bo-accent-ink);
+  background: var(--bo-accent-soft);
+  border-color: var(--bo-accent-ink);
+  font-weight: 600;
+}
+.months .q-checkbox:focus-visible { outline: 2px solid var(--bo-accent-ink); outline-offset: 1px; }
 .extra { display: grid; gap: 18px; }
 .extra-toggle {
   display: flex;
@@ -183,15 +202,17 @@ defineExpose({ cancel })
 .fields label, .usage strong { display: block; font-size: 13px; line-height: 20px; font-weight: 600; color: var(--bo-secondary); }
 .fields label { margin-bottom: 6px; }
 .fields label span { color: var(--q-negative); }
-.target { align-items: end; }
-.target p { margin: 0; padding-bottom: 2px; color: var(--bo-muted); font-size: 12px; line-height: 1.6; word-break: keep-all; }
 .usage { display: flex; align-items: center; justify-content: space-between; }
 .q-card__actions { border-top: 1px solid var(--bo-border); }
 .q-card__actions .q-btn[type="submit"] { min-width: 84px; }
 @media (max-width: 520px) {
+  .months { grid-template-columns: repeat(4, 1fr); }
+  .months .q-checkbox { min-height: 44px; }
   .bo-dialog-heading, .q-card__actions { padding: 12px 16px; }
   .fields { padding: 16px; gap: 16px 12px; }
-  .target { grid-template-columns: 1fr; gap: 6px; }
   .q-card__actions .q-btn[type="submit"] { min-width: 64px; }
+}
+@media (max-width: 360px) {
+  .months { grid-template-columns: repeat(3, 1fr); }
 }
 </style>

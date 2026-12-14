@@ -7,9 +7,9 @@
         <q-select v-model="year" dense borderless :options="years" :display-value="year + '년'" aria-label="조회 연도" />
         <q-btn flat dense round icon="chevron_right" aria-label="다음 연도" :disable="year >= 9998" @click="year++" />
         <q-separator vertical inset />
-        <q-btn flat dense no-caps class="month-trigger" :aria-label="'조회 월 선택, ' + monthLabel">
+        <q-btn flat dense no-caps class="month-trigger" :aria-label="'계획 월 선택, ' + monthLabel">
           {{ monthLabel }}<q-icon name="arrow_drop_down" />
-          <q-menu role="dialog" aria-label="조회 월 선택" anchor="bottom right" self="top right" :offset="[0, 8]">
+          <q-menu role="dialog" aria-label="계획 월 선택" anchor="bottom right" self="top right" :offset="[0, 8]">
             <div class="month-options">
               <button v-for="option in periods" :key="option.label" v-close-popup type="button"
                 :aria-pressed="month === option.month" :data-autofocus="month === option.month || undefined"
@@ -51,20 +51,13 @@
           <button v-for="item in scopes" :key="item.label" type="button" :aria-pressed="scope === item.label"
             :class="{ 'has-delay': item.label === '지연' && late }" @click="selectScope(item.label)">
             <span><q-icon :name="item.icon" size="17px" />{{ workLabel(item.label) }}</span>
-            <strong>{{ item.count }}</strong>
+            <strong v-if="item.count">{{ item.count }}</strong>
           </button>
         </div>
         <div v-if="summary.total" class="schedules">
-          <div class="schedule-title">
-            <span>등록 스케줄 <b>{{ summary.total }}건</b></span>
-            <span>스케줄 완료율 <b>{{ percent(summary.done, summary.total) }}</b></span>
-          </div>
-          <q-linear-progress :value="summary.done / summary.total" rounded size="6px" />
-          <div class="schedule-counts">
-            <span>예정 <b>{{ summary.planned }}</b></span>
-            <span>진행 중 <b>{{ summary.working }}</b></span>
-            <span>완료 <b>{{ summary.done }}</b></span>
-          </div>
+          <span>등록 스케줄 <b>{{ summary.total }}건</b></span>
+          <span>예정 <b>{{ summary.planned }}</b></span>
+          <span>진행 중 <b>{{ summary.working }}</b></span>
         </div>
         <div v-else-if="needsSchedule" class="schedules hint">
           <strong>일정을 정할 업무를 선택하세요</strong>
@@ -72,7 +65,7 @@
         </div>
         <div v-else-if="linked && !rows.some(r => r.restricted)" class="schedules hint">
           <strong>반복업무가 연결되어 있습니다</strong>
-          <span>스케줄이 생성되면 여기에 진행 상황이 표시됩니다.</span>
+          <span>스케줄이 생성되면 여기에 일정이 표시됩니다.</span>
         </div>
         <div v-else class="schedules hint">조회할 수 있는 스케줄이 없습니다.</div>
       </q-card>
@@ -123,8 +116,8 @@
           <template #body-cell-name="p">
             <q-td :props="p" class="work-name">
               <span :id="'annual-title-' + p.row.id" class="work-title">{{ p.row.name }}</span>
-              <div v-if="p.row.description || (month === null && !p.row.linked)" class="muted ellipsis">
-                <span v-if="month === null && !p.row.linked" class="plan">{{ p.row.plannedMonth ? p.row.plannedMonth + '월 계획' : '월 미정' }}</span>
+              <div v-if="p.row.description || month === null" class="muted ellipsis">
+                <span v-if="month === null" class="plan">{{ p.row.plannedMonths.length ? formatPlannedMonths(p.row.plannedMonths) + ' 계획' : '월 미정' }}</span>
                 <span class="work-description">{{ p.row.description }}</span>
               </div>
             </q-td>
@@ -135,24 +128,9 @@
           <template #body-cell-owner="p">
             <q-td :props="p" class="owner">{{ p.row.owner }}</q-td>
           </template>
-          <template #body-cell-progress="p">
-            <q-td :props="p" class="goal">
-              <span class="mobile-label">연간 완료 / 목표</span>
-              <div class="goal-label">
-                <span v-if="p.row.annual.restricted">일부 비공개</span>
-                <span v-else-if="p.row.annual.target"><b>{{ p.row.annual.done }}</b> / {{ p.row.annual.target }}회</span>
-                <span v-else>{{ p.row.annual.done }}건 완료</span>
-                <q-icon v-if="p.row.annual.state === '완료'" name="check_circle" class="fulfilled" size="17px" aria-label="연간 이행 완료" />
-                <b v-else-if="p.row.annual.total && p.row.annual.target">{{ p.row.annual.progress }}</b>
-              </div>
-              <q-linear-progress v-if="p.row.annual.total && p.row.annual.target" rounded class="q-mt-xs" size="5px"
-                :value="Math.min(1, p.row.annual.done / p.row.annual.target)" :color="p.row.annual.state === '완료' ? 'positive' : 'primary'" />
-            </q-td>
-          </template>
           <template #body-cell-total="p">
             <q-td :props="p" class="registered">
               <span class="mobile-label">스케줄</span>{{ p.row.total }}건
-              <span v-if="month !== null && p.row.expected" class="muted">예상 {{ p.row.expected }}건</span>
               <div v-if="p.row.linked" class="muted rule-text">
                 <span v-if="!p.row.rules.length || p.row.direct">{{ p.row.type }}</span>
                 <div v-for="rule in p.row.rules" :key="rule.id">
@@ -211,7 +189,7 @@ import ReportIssueCreateDialog from './components/ReportIssueCreateDialog.vue'
 import { copyWork, listAnnualWork, type AnnualIssue, type AnnualWork } from 'src/services/pm/annualWork'
 import { fmtDateKst, getCalendarMonthKst } from 'src/utils/time/kst'
 import { dateStringDayKey, dDayLabel, daysUntil } from 'src/utils/time/dday'
-import { counts, monthlyWork, percent, stateColors, summarize, workLabel, workMonths, type WorkRow } from 'src/utils/pm/annualWork'
+import { counts, formatPlannedMonths, matchesPlannedMonth, stateColors, summarize, workLabel, type WorkRow } from 'src/utils/pm/annualWork'
 import { exportAnnual } from 'src/utils/pm/annualExport'
 import { getErrorMessage } from 'src/utils/http/error'
 import AnnualWorkEditor from './components/AnnualWorkEditor.vue'
@@ -242,12 +220,8 @@ const periods = [
   ...Array.from({ length: 12 }, (_, i) => ({ month: i + 1, label: (i + 1) + '월' })),
 ]
 const monthLabel = computed(() => periods.find(option => option.month === month.value)?.label ?? '연간 전체')
-const periodLabel = computed(() => month.value === null ? '연간' : monthLabel.value)
-const rows = computed(() => {
-  const m = month.value
-  return annualRows.value.filter(row => m === null || workMonths(row).has(m))
-    .map(row => ({ ...(m === null ? row : monthlyWork(row, m, today.value)), annual: row }))
-})
+const periodLabel = computed(() => month.value === null ? '연간' : month.value ? monthLabel.value + ' 계획' : '월 미정')
+const rows = computed(() => annualRows.value.filter(row => matchesPlannedMonth(row, month.value)))
 const categories = computed(() => [...new Set(rows.value.map(r => r.category))])
 const owners = computed(() => Array.from(new Map(rows.value.map(r => [r.ownerId, r.owner])), ([value, label]) => ({ value, label })))
 const selected = ref('')
@@ -267,7 +241,7 @@ const scopes = computed(() => [
   { label: '전체 업무', count: rows.value.length, icon: 'assignment' },
   { label: '미등록', count: rows.value.length - linked.value, icon: 'event_busy' },
   { label: '지연', count: late.value, icon: 'schedule' },
-  { label: '완료', count: rows.value.filter(r => r.state === '완료').length, icon: 'task_alt' },
+  { label: '완료', icon: 'task_alt' },
 ])
 const query = ref('')
 const category = ref<string | null>(null)
@@ -321,21 +295,19 @@ watch([query, category, owner, state, type, deadline, usage, scope, year, month]
 function colorFor(row: WorkRow) { return stateColors[row.state] }
 
 const visibleColumns = computed(() => [
-  'name', 'category', 'owner', 'progress', 'state', 'detail',
+  'name', 'category', 'owner', 'state', 'detail',
   ...(linked.value ? ['total'] : []),
   ...(rows.value.some(r => r.next) ? ['next'] : []),
 ])
-const columns = computed<NonNullable<QTableProps['columns']>>(() => [
+const columns: NonNullable<QTableProps['columns']> = [
   { name: 'name', label: '업무명', field: 'name', sortable: true, align: 'left' },
   { name: 'category', label: '업무 분류', field: 'category', align: 'left', sortable: true },
   { name: 'owner', label: '관리 담당자', field: 'owner', align: 'left', sortable: true },
-  { name: 'total', label: month.value ? periodLabel.value + ' 스케줄' : '스케줄', field: 'total', align: 'left', sortable: true },
-  { name: 'progress', label: '연간 완료 / 목표', align: 'left',
-    field: ({ annual }: { annual: WorkRow }) => annual.target ? annual.done / annual.target : annual.done, sortable: true },
+  { name: 'total', label: '스케줄', field: 'total', align: 'left', sortable: true },
   { name: 'next', label: 'D-Day', field: (r: WorkRow) => r.next?.due, align: 'center', sortable: true },
-  { name: 'state', label: month.value ? periodLabel.value + ' 상태' : '진행 상태', field: 'state', align: 'center', sortable: true },
+  { name: 'state', label: '진행 상태', field: 'state', align: 'center', sortable: true },
   { name: 'detail', label: '', field: 'id', align: 'right' },
-])
+]
 
 const loading = ref(false)
 const error = ref('')
@@ -371,7 +343,7 @@ function openCreatedWork() {
     $q.notify({ type: 'warning', message: '업무는 등록됐지만 상세를 열지 못했습니다. 목록을 새로고침하세요.' })
     return
   }
-  if (month.value !== null && !workMonths(work).has(month.value)) month.value = null
+  if (!matchesPlannedMonth(work, month.value)) month.value = work.plannedMonths[0] ?? 0
   selected.value = work.id
   justCreated.value = true
 }
@@ -414,7 +386,7 @@ function copy() {
 }
 async function download() {
   exporting.value = true
-  try { await exportAnnual(filtered.value.map(row => row.annual), year.value, today.value) }
+  try { await exportAnnual(filtered.value, year.value, today.value) }
   catch (e) { $q.notify({ type: 'negative', message: getErrorMessage(e, '엑셀 다운로드에 실패했습니다.') }) }
   finally { exporting.value = false }
 }
@@ -500,12 +472,16 @@ onUnmounted(() => {
   .month-options button { min-height: 44px; }
 }
 .plan { color: var(--bo-accent-ink); margin-right: 6px; }
-.fulfilled { color: var(--bo-success); }
-.summary { display: grid; grid-template-columns: 3fr 2fr; align-items: center; overflow: hidden; }
-.summary-options { display: grid; grid-template-columns: repeat(4, 1fr); padding: 0 12px; }
+.summary { display: grid; grid-template-columns: 3fr 2fr; overflow: hidden; }
+.summary-options { display: grid; grid-template-columns: repeat(4, auto); padding: 0 12px; }
 button { font: inherit; color: inherit; background: none; border: none; padding: 0; cursor: pointer; }
 .summary-options button {
-  padding: 18px 8px 16px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px;
+  min-height: 56px;
   border-bottom: 3px solid transparent;
   color: var(--bo-secondary);
   font-size: 13px;
@@ -514,28 +490,26 @@ button { font: inherit; color: inherit; background: none; border: none; padding:
 .summary-options button:hover { background: var(--bo-surface-subtle); }
 .summary-options button:focus-visible { outline-offset: -4px; }
 .summary-options span { display: flex; align-items: center; justify-content: center; gap: 6px; }
-.summary-options strong { display: block; margin-top: 5px; font-size: 26px; line-height: 1.2; }
+.summary-options strong { font-size: 15px; }
 .summary-options button[aria-pressed="true"] { border-color: var(--q-primary); color: var(--q-primary); }
 .summary-options .has-delay strong { color: var(--q-negative); }
 body.body--dark .annual-page { --q-negative: #fda29b; }
 body.body--dark .summary-options button[aria-pressed="true"],
 body.body--dark .annual-page :deep(.text-primary) { color: var(--bo-accent-ink) !important; }
 .summary > .schedules:last-child {
-  display: grid;
-  gap: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  align-self: center;
   border-left: 1px solid var(--bo-border);
   border-radius: 0;
-  padding: 0 28px;
+  padding: 4px 28px;
   font-size: 13px;
-  color: var(--bo-secondary);
+  color: var(--bo-muted);
 }
-.schedule-title, .schedule-counts { display: flex; align-items: baseline; }
-.schedule-title { justify-content: space-between; font-weight: 600; }
-.schedule-title b { font-size: 16px; margin-left: 4px; }
-.schedule-title span + span b { color: var(--bo-accent-ink); }
-.schedule-counts { gap: 20px; color: var(--bo-muted); }
-.schedule-counts b { color: var(--bo-text); margin-left: 4px; }
-.summary > .schedules.hint { gap: 4px; line-height: 1.55; word-break: keep-all; }
+.schedules b { color: var(--bo-text); margin-left: 4px; }
+.summary > .schedules.hint { display: grid; gap: 2px; padding-block: 10px; line-height: 1.55; word-break: keep-all; }
 .hint strong { color: var(--bo-text); font-size: 14px; }
 .list-hint { color: var(--bo-muted); font-size: 13px; margin-left: 8px; word-break: keep-all; }
 .list-header { padding: 12px 16px 0 20px; }
@@ -579,9 +553,6 @@ body.body--dark .annual-page :deep(.text-primary) { color: var(--bo-accent-ink) 
 .work-name .muted, .rule-text { margin-top: 4px; }
 .rule-text { word-break: keep-all; }
 .works .category, .works .owner, .works .rule-text { white-space: normal; overflow-wrap: anywhere; max-width: 150px; }
-.goal-label { display: flex; gap: 12px; justify-content: space-between; }
-.goal-label > b { color: var(--bo-accent-ink); }
-.registered > span.muted { margin-left: 4px; }
 .rule-text .q-icon { font-size: 14px; }
 .status .q-badge { padding: 3px 8px; border-radius: 6px; }
 .detail-cell .view-detail { color: var(--bo-accent-ink); width: max-content; min-height: 36px; font-size: 13px; }
@@ -605,7 +576,7 @@ body.body--dark .annual-page :deep(.text-primary) { color: var(--bo-accent-ink) 
   .works :deep(tbody tr) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: 'name state' 'category owner' 'progress deadline' 'total detail';
+    grid-template-areas: 'name state' 'category owner' 'total detail';
     align-items: center;
     gap: 8px;
     height: auto;
@@ -614,16 +585,15 @@ body.body--dark .annual-page :deep(.text-primary) { color: var(--bo-accent-ink) 
   }
   .works :deep(tbody tr td) { height: auto; padding: 0; border: 0; width: auto; max-width: none; min-width: 0; text-align: left; }
   .works :deep(td::before) { display: none; }
-  .works.unlinked :deep(tbody tr) {
-    grid-template-areas: 'name state' 'category owner' 'progress detail';
+  .works :deep(tbody tr:has(.deadline .q-btn)) {
+    grid-template-areas: 'name state' 'category owner' 'total deadline' 'total detail';
   }
+  .works .deadline:has(.muted) { display: none; }
   .works :deep(tbody tr td.work-name:first-child) { grid-area: name; padding-left: 0; width: auto; }
   .work-name .muted:not(:has(.plan)), .work-description, .deadline .muted { display: none; }
   .works .category { grid-area: category; }
   .works .owner { grid-area: owner; text-align: right; max-width: 45cqi; }
   .works .status { grid-area: state; text-align: right; }
-  .works .goal { grid-area: progress; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
-  .goal .q-linear-progress { max-width: 110px; margin: 0; }
   .works .deadline { grid-area: deadline; text-align: right; }
   .works .registered { grid-area: total; white-space: normal; }
   .works .mobile-label { display: inline; margin-right: 4px; }
@@ -635,11 +605,9 @@ body.body--dark .annual-page :deep(.text-primary) { color: var(--bo-accent-ink) 
 @container (max-width: 690px) {
   .summary { grid-template-columns: 1fr; }
   .summary-options { padding: 0 4px; }
-  .summary-options button { padding: 12px 2px; }
-  .summary-options strong { font-size: 22px; }
+  .summary-options button { min-height: 48px; padding: 0 2px; gap: 4px; }
   .summary-options .q-icon, .bo-page-heading .q-space { display: none; }
   .summary > .schedules:last-child { border-left: 0; border-top: 1px solid var(--bo-border); padding: 12px 16px; gap: 6px; }
-  .schedule-counts { justify-content: space-between; }
   .annual-page .bo-page-heading { align-items: center; justify-content: space-between; }
   .bo-page-heading .bo-page-actions { width: 100%; justify-content: flex-end; }
   .filters { padding: 12px; gap: 8px; }
@@ -647,7 +615,7 @@ body.body--dark .annual-page :deep(.text-primary) { color: var(--bo-accent-ink) 
   .filters.expanded .q-select { flex-basis: 42%; }
   .list-header { padding: 10px 8px 0 12px; gap: 4px; }
   .filters .filter-toggle { padding-inline: 10px; }
-  .filters .filter-toggle :deep(.on-right), .goal .q-linear-progress { display: none; }
+  .filters .filter-toggle :deep(.on-right) { display: none; }
 }
 @container (max-width: 389px) {
   .period-picker { padding-left: 8px; gap: 2px; }

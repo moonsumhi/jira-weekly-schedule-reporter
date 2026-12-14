@@ -25,6 +25,13 @@ def collection():
     return DB.get_db()[DB.PM_ANNUAL_WORK]
 
 
+def planned_months(work: dict) -> list[int]:
+    """기존 단일 계획 월은 데이터를 일괄 변경하지 않고 읽을 때 변환한다."""
+    if work.get("planned_months") is not None:
+        return work["planned_months"]
+    return [work["planned_month"]] if work.get("planned_month") else []
+
+
 def require_pm(user):
     if not user.is_admin and "pm" not in user.permissions:
         raise HTTPException(403, "스케줄 관리 권한이 필요합니다.")
@@ -128,8 +135,8 @@ async def copy_previous_year(year: int, user=None):
         if not automatic and any(link["project_id"] not in allowed for link in links):
             continue
         now = datetime.now(timezone.utc)
-        fields = {k: work.get(k) for k in ("name", "category", "description", "owner_id", "active",
-                                          "manual_target", "planned_month")}
+        fields = {k: work.get(k) for k in ("name", "category", "description", "owner_id", "active")}
+        fields["planned_months"] = planned_months(work)
         # 기존 회차와 완료 내역은 복제하지 않는다. 등록자 권한도 자동 이월에 그대로 유지한다.
         fields.update(year=year, created_at=now, updated_at=now, templates=links,
                       created_by=work["created_by"] if links else oid(user.id))
@@ -151,6 +158,7 @@ def _date(value):
 
 def _rule_info(link, template, year, today, generated=()):
     base = {"id": str(link["id"]), "name": "삭제된 반복 규칙", "expected": None,
+            "all_generated": False,
             "rule": None, "monthly_expected": None, "next_date": None, "active": False, "auto_enabled": False, "missing": []}
     if not template:
         return base
@@ -161,14 +169,17 @@ def _rule_info(link, template, year, today, generated=()):
         dates = preview_year({**template, "rule": rule}, year)
     except (KeyError, ValidationError, ValueError, TypeError):
         return base
+    # 연간 미리보기에는 규칙을 만들기 전의 날짜도 포함된다. 이행 여부는 실제 적용되는 회차일로 확인한다.
+    created = _date(template.get("created_at"))
+    pending = [d for d in dates if (not created or d >= created) and d not in generated]
     # 과거 규칙의 이력이 없으므로 마지막 변경일 이후의 지난 자동 회차만 확인한다.
     since = _date(template.get("updated_at") or template.get("created_at"))
     if since and base["active"] and base["auto_enabled"]:
-        base["missing"] = [d for d in dates if since < d < today and d not in generated]
+        base["missing"] = [d for d in pending if since < d < today]
     months = Counter(int(d[5:7]) for d in dates)
-    return {**base, "rule": rule, "expected": len(dates),
+    return {**base, "rule": rule, "expected": len(dates), "all_generated": not pending,
             "monthly_expected": [months[m] for m in range(1, 13)],
-            "next_date": next((d for d in dates if d >= today and d not in generated), None)}
+            "next_date": next((d for d in pending if d >= today), None)}
 
 
 def _visible(work, allowed):
@@ -238,12 +249,13 @@ async def overview(year, user):
     today = _date(datetime.now(timezone.utc))
     for work in works:
         owner = people.get(work["owner_id"], {})
+        months = planned_months(work)
         result.append({
             "id": str(work["_id"]), "year": year, "name": work["name"], "category": work["category"],
             "description": work["description"], "owner_id": str(work["owner_id"]),
             "owner": owner.get("full_name") or owner.get("email") or "삭제된 회원",
             "active": work["active"], "manual_target": work.get("manual_target"),
-            "planned_month": work.get("planned_month"),
+            "planned_months": months, "planned_month": months[0] if months else None,
             "editable": can_edit(work, user), "restricted": not _visible(work, projects),
             "templates": [_rule_info(link, templates.get(link["id"]), year, today, generated[link["id"]])
                           for link in work.get("templates", []) if link["project_id"] in projects],

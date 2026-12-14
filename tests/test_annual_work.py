@@ -23,6 +23,33 @@ from app.services import recurring_issue_scheduler as scheduler
 
 
 class AnnualPreviewTests(unittest.TestCase):
+    def test_midyear_rule_requires_only_its_actual_dates_from_creation_in_korea(self):
+        link = {"id": ObjectId()}
+        tpl = {"name": "개인정보 접속기록 점검", "created_at": datetime(2026, 10, 15),
+               "rule": {"mode": "weekday", "weekdays": [{"week": 4, "weekday": 3}]}}
+        dates = {"2026-10-22", "2026-11-26", "2026-12-24"}
+        info = _rule_info(link, tpl, 2026, "2026-12-14", dates)
+        self.assertEqual(info["expected"], 12)
+        self.assertTrue(info["all_generated"])
+        self.assertEqual(info["missing"], [])
+        self.assertIsNone(info["next_date"])
+        # 생성 전 회차를 수동 등록해도 누락된 회차를 대신할 수 없다.
+        missing = (dates - {"2026-11-26"}) | {"2026-09-24"}
+        info = _rule_info(link, tpl, 2026, "2026-12-14", missing)
+        self.assertFalse(info["all_generated"])
+        self.assertEqual(info["missing"], ["2026-11-26"])
+        info = _rule_info(link, tpl, 2026, "2026-12-14", dates - {"2026-12-24"})
+        self.assertFalse(info["all_generated"])
+        self.assertEqual(info["next_date"], "2026-12-24")
+        self.assertFalse(_rule_info(link, tpl, 2027, "2026-12-14")["all_generated"])
+
+    def test_creation_day_counts_from_korean_midnight(self):
+        link = {"id": ObjectId()}
+        tpl = {"name": "점검", "created_at": datetime(2026, 12, 14, 15, tzinfo=timezone.utc),
+               "rule": {"days_of_month": [14, 15]}}
+        self.assertFalse(_rule_info(link, tpl, 2026, "2026-12-15")["all_generated"])
+        self.assertTrue(_rule_info(link, tpl, 2026, "2026-12-15", {"2026-12-15"})["all_generated"])
+
     def test_only_elapsed_automatic_occurrences_under_current_rule_can_be_missing(self):
         tpl = {"name": "점검", "rule": {"days_of_month": [1, 15]}, "auto_enabled": True,
                "active": True, "updated_at": datetime(2026, 2, 10)}
@@ -38,7 +65,9 @@ class AnnualPreviewTests(unittest.TestCase):
         self.assertEqual((info["expected"], info["next_date"]), (19, "2026-03-01"))
         self.assertEqual(info["monthly_expected"], [2, 1, 2, 1, 2, 1, 2, 2, 1, 2, 1, 2])
         tpl["rule"]["freq"] = "unknown"
-        self.assertIsNone(_rule_info(link, tpl, 2026, "2026-02-03")["expected"])
+        info = _rule_info(link, tpl, 2026, "2026-02-03")
+        self.assertIsNone(info["expected"])
+        self.assertFalse(info["all_generated"])
 
 
 @unittest.skipUnless(os.environ.get("ANNUAL_TEST_MONGO") == "1", "Disposable MongoDB only")
@@ -78,6 +107,43 @@ class AnnualIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def row(self, year=2026):
         return (await self.request("GET", f"{self.path}?year={year}"))[0]
 
+    async def test_legacy_target_is_preserved_only_on_original_work(self):
+        fields = {k: v for k, v in self.fields.items() if k != "manual_target"}
+        await self.request("PUT", self.work, dict(fields, planned_months=[1, 4]))
+        self.assertEqual((await self.row())["manual_target"], 3)
+        await self.request("POST", self.path + "/copy?year=2027")
+        self.assertIsNone((await self.row(2027))["manual_target"])
+        await self.request("POST", self.path, dict(fields, year=2028), 201)
+        self.assertIsNone((await self.row(2028))["manual_target"])
+
+    async def test_multiple_planned_months_survive_edit_copy_and_clear(self):
+        fields = dict(self.fields, year=2025, planned_months=[10, 4, 1, 7, 4])
+        created = await self.request("POST", self.path, fields, 201)
+        item = f"{self.path}/{created['id']}"
+        result = await self.row(2025)
+        self.assertEqual(result["planned_months"], [1, 4, 7, 10])
+        self.assertEqual(result["planned_month"], 1)
+        self.assertEqual((result["issues"], result["templates"]), ([], []))
+        for invalid in [[0], [13], [1.5], [True]]:
+            await self.request("PUT", item, dict(fields, planned_months=invalid), 422)
+        await self.request("PUT", self.work, dict(self.fields, planned_months=[12, 1]))
+        await self.request("POST", self.path + "/copy?year=2027")
+        self.assertEqual((await self.row(2027))["planned_months"], [1, 12])
+        await self.request("PUT", self.work, dict(self.fields, planned_months=[]))
+        self.assertEqual((await self.row())["planned_months"], [])
+        self.assertIsNone((await self.row())["planned_month"])
+        self.assertEqual((await self.row(2027))["planned_months"], [1, 12])
+
+    async def test_single_month_documents_and_legacy_updates(self):
+        collection = DB.get_db()[DB.PM_ANNUAL_WORK]
+        await collection.update_one({"_id": ObjectId(self.wid)}, {"$set": {"planned_month": 1}, "$unset": {"planned_months": ""}})
+        self.assertEqual((await self.row())["planned_months"], [1])
+        await self.request("PUT", self.work, dict(self.fields, planned_months=[1, 7]))
+        await self.request("PUT", self.work, dict(self.fields, planned_month=1))
+        self.assertEqual((await self.row())["planned_months"], [1, 7])
+        await self.request("PUT", self.work, dict(self.fields, planned_months=[]))
+        self.assertEqual((await self.row())["planned_months"], [])
+
     async def test_one_off_edit_calendar_completion_copy_and_unlink(self):
         self.assertEqual((await self.row())["issues"], [])
         payload = {"title": "인증서", "annual_work_id": self.wid, "assignee_id": str(self.uid),
@@ -108,6 +174,7 @@ class AnnualIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await DB.get_ddays_collection().count_documents({}), 0)
 
     async def test_rule_engine_initial_existing_future_and_concurrent_generation(self):
+        await self.request("PUT", self.work, dict(self.fields, planned_months=[1, 4, 7, 10]))
         t = await self.request("POST", self.rules, dict(self.template, annual_work_id=self.wid), 201)
         tid = t["id"]
         first = await self.row()
@@ -123,6 +190,7 @@ class AnnualIntegrationTests(unittest.IsolatedAsyncioTestCase):
         await self.request("POST", self.path + "/copy?year=2027")
         self.assertEqual((await self.request("POST", self.path + "/copy?year=2027"))["skipped"], 1)
         copied = await self.row(2027)
+        self.assertEqual(copied["planned_months"], [1, 4, 7, 10])
         self.assertEqual([t["id"] for t in copied["templates"]], [tid])
         self.assertEqual({i["occurrence_date"] for i in copied["issues"]}, {"2027-01-01", "2027-01-15"})
         await self.request("PUT", f"{self.path}/{copied['id']}/templates/{tid}", code=409)

@@ -12,8 +12,8 @@ export function workLabel(value: string) {
   return value === '미등록' ? '일정 미등록' : value
 }
 
-export function percent(value: number, goal: number | null) {
-  return goal ? Math.round(value / goal * 1000) / 10 + '%' : '—'
+function percent(value: number, total: number) {
+  return total ? Math.round(value / total * 1000) / 10 + '%' : '—'
 }
 
 export function counts(issues: AnnualIssue[], today: number) {
@@ -50,59 +50,38 @@ export function summarize(work: AnnualWork, today: number) {
       nextIssue: scheduled ? stats.next : undefined,
     }
   })
-  const expected = !work.restricted && rules.length && rules.every(t => t.expected !== null)
-    ? rules.reduce((n, t) => n + (t.expected ?? 0), 0) : null
-  const target = work.restricted ? null : expected ?? work.manualTarget
   const direct = work.issues.some(i => !i.templateId)
   const recurring = !!rules.length || work.issues.some(i => i.templateId)
   const linked = !!stats.total || recurring || work.restricted
   const type = [direct && '일회성', recurring && '반복업무'].filter(Boolean).join(' · ') || (work.restricted ? '비공개' : '미등록')
+  // 이전 API에만 연간 예상 횟수를 적용한다. 새 API는 규칙 생성일부터 회차별 생성 여부를 확인한다.
+  const rulesComplete = rules.every(t => !t.active || (t.allGenerated ?? (
+    t.expected !== null && t.stats.done >= t.expected && !t.nextDate && !t.missing.length
+  )))
   let state: WorkState
   if (!linked) state = '미등록'
   else if (stats.delayed) state = '지연'
   else if (work.restricted) state = '일부 비공개'
   else if (!stats.total) state = '반복 규칙 연결'
-  else if (!stats.open && (target ? stats.done >= target : !recurring)) state = '완료'
+  else if (!stats.open && rulesComplete) state = '완료'
   else if (stats.done) state = '일부 완료'
   else if (stats.working) state = '진행 중'
   else state = '예정'
   const missing = rules.reduce((sum, rule) => sum + rule.missing.length, 0)
-  return { ...work, ...stats, rules, expected, target, direct, linked, type, state, missing,
-    registered: percent(stats.total, target), progress: percent(stats.done, target) }
+  return { ...work, ...stats, rules, direct, linked, type, state, missing }
 }
 
 export type WorkRow = ReturnType<typeof summarize>
 
-// 반복은 생성 엔진의 회차 월, 일회성은 현재 마감일(없으면 시작일)을 따른다.
-// 0은 월 미정, null은 연간 전체이다.
-function issueMonth(row: WorkRow, issue: AnnualIssue) {
-  const date = issue.occurrenceDate || issue.due || issue.start
-  if (!date) return row.plannedMonth || 0
-  return Number(date.slice(0, 4)) === row.year ? Number(date.slice(5, 7)) : 0
+// 월 필터는 업무의 계획 월만 비교한다. null은 연간 전체, 0은 월 미정이다.
+export function matchesPlannedMonth({ plannedMonths }: Pick<AnnualWork, 'plannedMonths'>, month: number | null) {
+  if (month === null) return true
+  return month === 0 ? plannedMonths.length === 0 : plannedMonths.includes(month)
 }
 
-export function workMonths(row: WorkRow) {
-  const months = new Set(row.issues.map(issue => issueMonth(row, issue)))
-  for (const rule of row.templates) {
-    if (rule.active) rule.monthlyExpected?.forEach((count, i) => { if (count) months.add(i + 1) })
-  }
-  if (!months.size && !row.restricted) months.add(row.plannedMonth || 0)
-  return months
-}
-
-export function monthlyWork(row: WorkRow, month: number, today: number) {
-  const issues = row.issues.filter(issue => issueMonth(row, issue) === month)
-  // 회차 월을 확인할 수 없어 계획 월이나 월 미정에 표시하는 업무도 규칙 연결은 유지한다.
-  const hasDates = row.total > 0 || row.templates.some(rule => rule.active && rule.monthlyExpected?.some(Boolean))
-  const templates = row.templates.flatMap(rule => {
-    const expected = rule.active ? rule.monthlyExpected?.[month - 1] : null
-    const generated = issues.some(issue => issue.templateId === rule.id)
-    if (!expected && !generated && hasDates) return []
-    const missing = rule.missing.filter(date => Number(date.slice(5, 7)) === month)
-    return [{ ...rule, expected: expected || null, missing }]
-  })
-  // 연간 수동 목표를 임의로 월별로 나누지 않는다.
-  return summarize({ ...row, templates, issues, manualTarget: null }, today)
+export function formatPlannedMonths(months: number[]) {
+  if (!months.length) return '미정'
+  return months.length === 12 ? '매월' : months.join('·') + '월'
 }
 
 export const groups = ['분류별', '담당자별', '월별', '분기별'] as const

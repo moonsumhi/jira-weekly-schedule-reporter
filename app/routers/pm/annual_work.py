@@ -21,6 +21,7 @@ def pm_user(user: UserPublic = Depends(get_current_user)):
 
 User = Annotated[UserPublic, Depends(pm_user)]
 Year = Annotated[int, Query(ge=1901, le=9998)]
+Month = Annotated[int, Field(strict=True, ge=1, le=12)]
 
 
 class WorkInput(BaseModel):
@@ -32,11 +33,23 @@ class WorkInput(BaseModel):
     description: str = Field(default="", max_length=5000)
     active: bool = True
     planned_month: int | None = Field(default=None, ge=1, le=12)
+    planned_months: list[Month] = Field(default_factory=list, max_length=12)
     manual_target: int | None = Field(default=None, ge=1, le=100000)
 
 
 async def _fields(body, previous=None):
-    data = body.model_dump()
+    data = body.model_dump(exclude={"planned_month"})
+    # 구버전에서 등록한 목표는 새 화면에서 기준정보를 수정해도 그대로 둔다.
+    if "manual_target" not in body.model_fields_set:
+        data.pop("manual_target")
+    if "planned_months" in body.model_fields_set:
+        data["planned_months"] = sorted(set(body.planned_months))
+    else:
+        # 구버전 화면에서 첫 달을 그대로 보내거나 생략해도 나머지 선택은 유지한다.
+        months = service.planned_months(previous or {})
+        if "planned_month" in body.model_fields_set and body.planned_month != (months[0] if months else None):
+            months = [body.planned_month] if body.planned_month else []
+        data["planned_months"] = months
     data["owner_id"] = oid(body.owner_id)
     if not previous or previous["owner_id"] != data["owner_id"]:
         owner = await DB.get_users_collection().find_one(
@@ -53,7 +66,7 @@ async def _save(fields, user, previous=None):
             predicate = {"_id": previous["_id"]}
             if previous["year"] != fields["year"]:
                 predicate.update({"issues.0": {"$exists": False}, "templates.0": {"$exists": False}})
-            result = await service.collection().update_one(predicate, {"$set": fields})
+            result = await service.collection().update_one(predicate, {"$set": fields, "$unset": {"planned_month": ""}})
             if not result.matched_count:
                 raise HTTPException(409, "연결된 항목이 있는 업무는 연도를 변경할 수 없습니다.")
             return {"id": str(previous["_id"])}
