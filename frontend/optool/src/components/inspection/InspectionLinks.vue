@@ -11,7 +11,7 @@
       :aria-expanded="expanded"
     >
       <q-icon name="event_available" size="17px" />
-      <span>서버 점검</span>
+      <span><slot name="trigger-label">서버 점검</slot></span>
       <span class="inspection-link-count">
         <q-spinner v-if="loading && !hasLoaded" size="13px" />
         <q-icon
@@ -113,7 +113,7 @@
           <div v-else class="inspection-link-feedback">
             <q-icon name="event_note" size="27px" color="grey-5" />
             <strong>연결된 점검 작업이 없습니다.</strong>
-            <span>{{
+            <span v-if="allowAdd || workPlanId || workResultId">{{
               workResultId ? '월간 작업의 결과 작성에서 이 작업결과서를 연결할 수 있습니다.' : workPlanId
                 ? '월간 작업에서 이 작업계획서를 연결할 수 있습니다.'
                 : '‘작업 추가’에서 이슈를 점검 작업에 등록할 수 있습니다.'
@@ -258,6 +258,7 @@ async function startAdd() {
   await nextTick();
   open.value = true;
 }
+defineExpose({ load, tasks, loading, error });
 function navigate(task?: InspectionTask) {
   const query: LocationQueryRaw = {
     month: task?.month || previewTasks.value[0]?.month || thisMonth(),

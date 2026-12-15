@@ -31,6 +31,7 @@ def canonical_issue_status(value: str) -> str:
 
 
 class IssueCreate(AssetSelection):
+    annual_work_id: Optional[str] = None
     title: str = Field(..., min_length=1, max_length=255)
     description: Optional[str] = None
     type: IssueType = "TASK"

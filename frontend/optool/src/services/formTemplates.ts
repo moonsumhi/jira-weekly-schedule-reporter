@@ -26,8 +26,8 @@ export type FormSection = {
 export type FormTemplate = {
   id: string
   title: string
-  // axios 인터셉터가 응답 키를 camelCase로 변환하므로 jiraIssueKey (백엔드는 jira_issue_key)
-  jiraIssueKey: string
+  // axios 인터셉터가 응답 키를 camelCase로 변환하므로 templateKey (백엔드는 template_key)
+  templateKey: string
   sections: FormSection[]
   menu: string | null
   sort_order: number | null

@@ -1,88 +1,173 @@
 <template>
-  <section class="issue-asset-links" aria-label="연결 자산">
-    <div class="issue-assets-heading">
-      <h2 class="issue-assets-title">연결 자산 <span>{{ linked.length }}개</span></h2>
-      <q-btn outline no-caps class="issue-assets-action" :icon="linked.length ? 'edit' : 'add_link'"
-        :label="linked.length ? '자산 추가·변경' : '자산 연결'" @click="startEdit" />
+  <section ref="panel" class="issue-asset-links" :aria-label="canInspect ? '자산 연결 및 서버 점검' : '자산 연결'">
+    <IssueLinkFields :key="formVersion" v-model="selected" v-model:enabled="enabled"
+      v-model:month="month" :project-id="issue.projectId" :can-inspect="canInspect" :disable="saving"
+      :inspection-label="hasActive ? '서버 점검에 반영' : '서버 점검에 추가'">
+      <template #asset-notice>
+        <div v-if="assetsChanged && !selected.length" class="link-message" role="status">
+          저장하면 이슈의 자산 연결이 모두 해제됩니다.
+        </div>
+      </template>
+      <template #inspection-notice>
+        <div v-if="includeInspection && inspections?.error" class="link-message" role="alert">
+          점검 이력을 확인하지 못했습니다.
+          <q-btn flat dense color="primary" label="다시 불러오기" @click="inspections.load()" />
+        </div>
+        <div v-else-if="notice" class="link-message" role="status">{{ notice }}</div>
+      </template>
+    </IssueLinkFields>
+    <div v-if="error" class="text-negative text-caption q-mt-sm" role="alert">{{ error }}</div>
+    <div v-if="showActions" class="link-actions">
+      <q-btn flat dense label="취소" :disable="saving" @click="reset" />
+      <q-btn unelevated color="primary" :label="saveLabel" :loading="saving"
+        :disable="!canSave" @click="save" />
     </div>
-    <AssetLinks v-if="linked.length" :model-value="linked" :search-assets="searchAssets" hint="" expanded
-      @navigate="emit('navigate')" />
-    <p v-else class="issue-assets-empty">연결된 자산이 없습니다. 이슈 생성 후에도 자산을 추가할 수 있습니다.</p>
-    <q-dialog :model-value="open" :persistent="saving" @update:model-value="close">
-      <q-card class="issue-assets-editor">
-        <q-card-section class="row items-center q-pb-sm">
-          <strong>이슈에 자산 연결</strong><q-space /><q-btn flat round dense icon="close" aria-label="자산 연결 닫기" :disable="saving" @click="close" />
-        </q-card-section>
-        <q-card-section class="q-pt-none">
-          <AssetLinks v-model="selected" editing :search-assets="searchAssets" :disable="saving"
-            hint="연결한 자산의 운영 이력에 이슈가 표시됩니다. 선택을 모두 해제하면 연결이 해제됩니다." />
-          <div v-if="error" class="text-negative text-caption" role="alert">{{ error }}</div>
-        </q-card-section>
-        <q-card-actions align="right" class="q-pa-md">
-          <q-btn flat label="취소" :disable="saving" @click="close" />
-          <q-btn color="primary" label="연결 저장" :loading="saving" :disable="!changed" @click="save" />
-        </q-card-actions>
-      </q-card>
-    </q-dialog>
+    <div v-show="!showActions && (linked.length || tasks.length || inspections?.error)" class="link-summary">
+      <AssetLinks v-if="linked.length" :model-value="linked" :search-assets="searchAssets" hint=""
+        @navigate="emit('navigate')">
+        <template #trigger-label>자산 상세</template>
+      </AssetLinks>
+      <InspectionLinks v-if="canInspect" v-show="tasks.length || inspections?.error" ref="inspections"
+        :issue-id="issue.id" :allow-add="false" @navigate="emit('navigate')">
+        <template #trigger-label>점검 이력</template>
+      </InspectionLinks>
+    </div>
   </section>
 </template>
+
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { useQuasar } from 'quasar'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { Notify, Screen } from 'quasar'
 import AssetLinks from 'src/components/AssetLinks.vue'
+import InspectionLinks from 'src/components/inspection/InspectionLinks.vue'
+import IssueLinkFields from './IssueLinkFields.vue'
 import { searchIssueAssets, updateIssue, type Issue } from 'src/services/pm/issue'
-import type { AssetCategory, AssetLink } from 'src/services/assetLinks'
+import { inspectionTargets, sameAssetIds, saveIssueInspection } from 'src/services/pm/issueInspection'
+import { thisMonth } from 'src/services/inspection'
+import type { AssetLink } from 'src/services/assetLinks'
+import { useAuthStore } from 'src/stores/auth'
 import { getErrorMessage } from 'src/utils/http/error'
 
 const props = defineProps<{ issue: Issue }>()
 const emit = defineEmits<{ saved: [issue: Issue]; navigate: [] }>()
-const $q = useQuasar()
-const linked = computed(() => props.issue.linkedAssets || [])
-const selected = ref<AssetLink[]>([]), open = ref(false), saving = ref(false), error = ref('')
-const ids = (assets: AssetLink[]) => JSON.stringify(assets.map(asset => asset.id).sort())
-const initial = ref('[]'), changed = computed(() => ids(selected.value) !== initial.value)
-const searchAssets = (search: string, category?: AssetCategory) => searchIssueAssets(props.issue.projectId, search, category)
-let request = 0
-function startEdit() {
-  selected.value = [...linked.value]; initial.value = ids(selected.value); error.value = ''; open.value = true
+const auth = useAuthStore()
+const panel = ref<HTMLElement>()
+const canInspect = computed(() => !!(auth.me?.isAdmin || auth.me?.permissions?.includes('server_check')))
+const inspections = ref<InstanceType<typeof InspectionLinks>>()
+const linked = computed(() => props.issue.linkedAssets ?? [])
+const searchAssets = (search: string) => searchIssueAssets(props.issue.projectId, search)
+const draft = ref<AssetLink[] | null>(null)
+const selected = computed({
+  get: () => draft.value ?? linked.value,
+  set: (assets: AssetLink[]) => { draft.value = assets },
+})
+const formVersion = ref(0)
+const saving = ref(false)
+defineExpose({ saving })
+const error = ref('')
+const enabled = ref(false)
+const month = ref(thisMonth())
+const includeInspection = computed(() => canInspect.value && enabled.value)
+const assetsChanged = computed(() => !sameAssetIds(selected.value, linked.value))
+const showActions = computed(() => assetsChanged.value || includeInspection.value || saving.value)
+const tasks = computed(() => inspections.value?.tasks ?? [])
+const hasActive = computed(() => tasks.value.some(t => t.state === 'ACTIVE'))
+const occurrence = computed(() => tasks.value.find(t => t.month === month.value))
+const active = computed(() => occurrence.value?.state === 'ACTIVE' ? occurrence.value : undefined)
+const locked = computed(() => occurrence.value?.state === 'ROLLED'
+  || (month.value < thisMonth() && active.value?.issue.status === 'DONE'))
+const targetsChanged = computed(() => !active.value
+  || active.value.common !== (selected.value.length === 0)
+  || !sameAssetIds(active.value.assets, selected.value))
+const canSave = computed(() => {
+  if (!includeInspection.value) return assetsChanged.value
+  if (!inspections.value || inspections.value.loading || inspections.value.error || locked.value) return false
+  return assetsChanged.value || targetsChanged.value
+})
+const saveLabel = computed(() => {
+  if (!includeInspection.value) return '자산 저장'
+  if (!targetsChanged.value) return assetsChanged.value ? '자산 저장' : '점검 대상 변경'
+  if (assetsChanged.value) return '자산 및 점검 저장'
+  if (occurrence.value?.state === 'EXCLUDED') return '점검 다시 연결'
+  return active.value ? '점검 대상 변경' : '점검에 추가'
+})
+const notice = computed(() => {
+  if (!includeInspection.value) return hasActive.value && assetsChanged.value ? '자산만 저장하면 기존 점검 대상은 그대로 유지됩니다.' : ''
+  if (inspections.value?.loading) return '연결된 점검을 확인하고 있습니다.'
+  if (occurrence.value?.state === 'ROLLED') return '이미 이월된 작업입니다. 다른 점검 월을 선택해 주세요.'
+  if (locked.value) return '지난달까지 완료된 점검의 대상은 변경할 수 없습니다.'
+  const nextTarget = selected.value.length ? `연결한 자산 ${selected.value.length}개로` : '공통 작업으로'
+  if (occurrence.value?.state === 'EXCLUDED') return `제외했던 점검 작업을 ${nextTarget} 다시 연결합니다.`
+  if (active.value) {
+    if (!targetsChanged.value) return active.value.common
+      ? '선택한 월에 이미 공통 작업으로 등록되어 있습니다.'
+      : '선택한 월에 같은 대상으로 등록된 점검이 있습니다.'
+    const assets = active.value.assets
+    const first = assets[0]?.current?.name || assets[0]?.name
+    const target = active.value.common ? '공통 작업' : (first || '없음') + (assets.length > 1 ? ` 외 ${assets.length - 1}개` : '')
+    return `점검 대상을 ${target}에서 ${nextTarget} 변경합니다.`
+  }
+  return ''
+})
+
+function reset() {
+  const focusTarget = includeInspection.value ? '.inspection-toggle' : '.asset-toggle'
+  const restoreFocus = panel.value?.contains(document.activeElement)
+  draft.value = null
+  month.value = thisMonth()
+  enabled.value = false
+  error.value = ''
+  // 저장 전 스위치를 끌 때만 보관하는 자산 목록도 초기화한다.
+  formVersion.value++
+  if (restoreFocus) void nextTick(() => panel.value?.querySelector<HTMLElement>(focusTarget)?.focus())
 }
-function close() {
-  if (saving.value) return
-  if (!changed.value) { open.value = false; return }
-  $q.dialog({ title: '자산 연결 변경 중', message: '변경 내용을 저장하지 않고 닫으시겠습니까?',
-    cancel: { label: '계속 수정', flat: true }, ok: { label: '닫기', color: 'negative' } }).onOk(() => { open.value = false })
-}
+watch([selected, month, enabled], () => { error.value = '' })
+watch(includeInspection, on => { if (on) void inspections.value?.load() })
+
+let disposed = false
+onBeforeUnmount(() => { disposed = true })
 async function save() {
-  if (saving.value || !changed.value) return
-  const token = ++request
-  saving.value = true; error.value = ''
+  if (saving.value || !canSave.value) return
+  const { id, projectId } = props.issue
+  const assetIds = selected.value.map(a => a.id)
+  const updateAssets = assetsChanged.value
+  const updateInspection = includeInspection.value && targetsChanged.value
+  const existing = active.value
+  saving.value = true
+  error.value = ''
+  let assetsSaved = false
   try {
-    const updated = await updateIssue(props.issue.projectId, props.issue.id, { asset_ids: selected.value.map(asset => asset.id) })
-    if (token !== request) return
-    emit('saved', updated); open.value = false
-    $q.notify({ type: 'positive', message: '연결 자산을 저장했습니다.' })
+    const targets = updateInspection ? await inspectionTargets(assetIds) : null
+    if (updateAssets) {
+      const updated = await updateIssue(projectId, id, { asset_ids: assetIds })
+      assetsSaved = true
+      if (!disposed) emit('saved', updated)
+    }
+    if (targets) {
+      await saveIssueInspection({ issue_id: id, month: month.value, ...targets }, existing)
+      void inspections.value?.load(true)
+    }
+    reset()
+    Notify.create({
+      type: 'positive',
+      message: targets ? '서버 점검에 반영했습니다.' : '연결 자산을 저장했습니다.',
+      position: Screen.lt.sm ? 'top' : 'bottom',
+    })
   } catch (e) {
-    if (token === request) error.value = getErrorMessage(e, '자산 연결을 저장하지 못했습니다.')
-  } finally { if (token === request) saving.value = false }
+    const message = getErrorMessage(e, '저장하지 못했습니다. 다시 시도해 주세요.')
+    error.value = assetsSaved ? `자산은 저장되었습니다. ${message}` : message
+    if (disposed) Notify.create({ type: 'negative', message: error.value })
+    if (updateInspection) void inspections.value?.load(true)
+  } finally {
+    saving.value = false
+  }
 }
-watch(() => props.issue.id, () => { ++request; open.value = false; saving.value = false })
-onBeforeUnmount(() => { ++request })
 </script>
+
 <style scoped>
-.issue-asset-links {
-  margin: 12px 0 20px;
-  padding: 16px;
-  border: 1px solid var(--bo-border);
-  border-radius: var(--bo-radius, 12px);
-  background: var(--bo-surface);
-  color: var(--bo-text);
-}
-.issue-assets-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
-.issue-assets-action { color: var(--bo-accent-ink); }
-.issue-assets-title { margin: 0; font-size: 15px; line-height: 1.5; font-weight: 600; }
-.issue-assets-title span { margin-left: 4px; font-size: 13px; font-weight: 400; color: var(--bo-secondary); }
-.issue-assets-empty { margin: 12px 0 0; font-size: 13px; line-height: 1.6; color: var(--bo-secondary); }
-.issue-asset-links > .asset-links { margin: 0; max-width: 100%; }
-.issue-asset-links :deep(.linked-assets-inline .q-item:last-child) { padding-bottom: 0; }
-.issue-assets-editor { width: 560px; max-width: calc(100vw - 32px); max-height: 85vh; overflow: auto; }
+.link-summary, .link-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.link-actions { justify-content: flex-end; }
+.link-summary > .asset-links { margin: 0; min-width: 0; }
+.link-summary :deep(.linked-assets-trigger) { color: var(--bo-secondary); }
+.link-message { font-size: 13px; color: var(--bo-secondary); word-break: keep-all; overflow-wrap: anywhere; }
 </style>

@@ -1,6 +1,6 @@
 <template>
-  <q-dialog :model-value="modelValue" maximized @update:model-value="(v) => emit('update:modelValue', v)">
-    <q-card class="column no-wrap" style="height:100vh">
+  <DialogFrame :embedded="embedded" :model-value="modelValue" maximized @update:model-value="(v) => emit('update:modelValue', v)">
+    <q-card class="column no-wrap" :class="{ 'embedded-preview': embedded }" style="height:100vh">
       <q-card-section class="row items-center q-py-sm">
         <q-icon :name="fileIcon" color="blue-6" size="20px" class="q-mr-sm" />
         <span class="text-subtitle1 ellipsis">{{ attachment?.originalName }}</span>
@@ -8,7 +8,7 @@
         <q-btn flat dense round icon="download" color="primary" @click="onDownload">
           <q-tooltip>다운로드</q-tooltip>
         </q-btn>
-        <q-btn flat dense round icon="close" @click="emit('update:modelValue', false)" />
+        <q-btn flat dense round icon="close" aria-label="미리보기 닫기" @click="emit('update:modelValue', false)" />
       </q-card-section>
       <q-separator />
       <q-card-section class="col q-pa-none" style="overflow:auto">
@@ -36,13 +36,14 @@
         </div>
       </q-card-section>
     </q-card>
-  </q-dialog>
+  </DialogFrame>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, watch, onBeforeUnmount, onUnmounted } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { useQuasar } from 'quasar'
+import DialogFrame from './DialogFrame.vue'
 import * as XLSX from 'xlsx'
 import { api } from 'src/boot/axios'
 import { attachmentRelPath, downloadAttachment } from 'src/utils/attachment'
@@ -56,6 +57,7 @@ interface AttachmentLike {
 }
 
 const props = defineProps<{
+  embedded?: boolean
   modelValue: boolean
   attachment: AttachmentLike | null
 }>()
@@ -279,6 +281,9 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.embedded-preview { width: 1080px; max-width: calc(100vw - 32px); }
+.embedded-preview .preview-iframe { min-height: 0; }
+
 .preview-iframe {
   width: 100%;
   height: 100%;

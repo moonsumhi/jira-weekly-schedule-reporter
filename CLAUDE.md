@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Jira Schedule Reporter — a full-stack app for viewing/reporting Jira tasks, managing server assets with audit trails, and scheduling watch rotations. Korean-localized UI.
+ATOM — a full-stack app for scheduling and reporting team tasks, managing server assets with audit trails, and scheduling watch rotations. Korean-localized UI.
 
 ## Tech Stack
 
@@ -40,9 +40,8 @@ docker-compose up backend  # Backend only
 
 ### Backend (app/)
 - **Routers** (`app/routers/`) — FastAPI route handlers, one file per domain (auth, admin, issues, assets, watch, health)
-- **Services** (`app/services/`) — Business logic layer (JiraTaskService, WatchTimetableService)
+- **Services** (`app/services/`) — Business logic layer (PM scheduling, WatchTimetableService)
 - **Models** (`app/models/`) — Pydantic schemas for request/response validation, separate Create/Replace/Patch/Out variants per entity
-- **Jira** (`app/jira/`) — JiraClient (async httpx wrapper) and JqlBuilder (frozen dataclass, immutable fluent interface)
 - **DB** (`app/db/mongo.py`) — MongoClientManager singleton; collections accessed via `manager.db["collection_name"]`
 - **Utils** (`app/utils/`) — TimeUtil/TimeProvider (KST timezone handling), MongoDB helpers (oid, to_out)
 - **Security** (`app/core/security.py`) — JWT creation/verification, bcrypt hashing, OAuth2 password flow
@@ -50,7 +49,7 @@ docker-compose up backend  # Backend only
 All handlers and DB operations are async. The app uses a lifespan context manager in `app/main.py` for startup/shutdown.
 
 ### Frontend (frontend/optool/src/)
-- **Pages** — Lazy-loaded route components organized by domain (auth/, jira/, asset/, watch/)
+- **Pages** — Lazy-loaded route components organized by domain (auth/, pm/, job/, asset/, watch/)
 - **Services** — API client modules wrapping Axios calls
 - **Stores** — Pinia stores (auth store manages JWT token + user state)
 - **Boot** — Axios interceptor auto-injects JWT; i18n setup
@@ -63,7 +62,7 @@ User registers → admin approves (pending_users → users) → login returns JW
 
 ## Configuration
 
-Backend loads settings from `app/secret/.env` via Pydantic BaseSettings (`app/core/config.py`). Key vars: `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN`, `MONGO_URI`, `JWT_SECRET_KEY`, `APP_DB_NAME`.
+Backend loads settings from `app/secret/.env` via Pydantic BaseSettings (`app/core/config.py`). Key vars: `MONGO_URI`, `JWT_SECRET_KEY`, `APP_DB_NAME`.
 
 ## MongoDB Collections
 

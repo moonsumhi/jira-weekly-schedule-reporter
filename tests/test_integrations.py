@@ -6,9 +6,6 @@ from fastapi import HTTPException, Response
 
 
 _TEST_ENV = {
-    "JIRA_BASE_URL": "https://jira.example.com",
-    "JIRA_EMAIL": "test@example.com",
-    "JIRA_API_TOKEN": "test-token",
     "MONGO_URI": "mongodb://localhost:27017",
     "JWT_SECRET_KEY": "test-jwt-secret",
     "JWT_ALGORITHM": "HS256",

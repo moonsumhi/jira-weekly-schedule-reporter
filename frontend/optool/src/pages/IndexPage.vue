@@ -1,6 +1,17 @@
 <template>
   <q-page class="dashboard-page q-pa-md">
+    <header class="dashboard-heading">
+      <h1>업무 대시보드</h1>
+      <time :datetime="todayISO">{{ todayLabel }}</time>
+      <q-btn :outline="!layoutEditing" :unelevated="layoutEditing" :color="layoutEditing ? 'primary' : 'secondary'"
+        :icon="layoutEditing ? 'check' : 'tune'" :label="layoutEditing ? '편집 완료' : '배치 편집'"
+        :aria-pressed="layoutEditing" @click="layoutEditing = !layoutEditing" />
+    </header>
+    <div v-if="layoutEditing" class="layout-help" role="status">
+      <q-icon name="drag_indicator" size="18px" /> 핸들을 끌어 순서를 바꾸거나 각 영역의 크기를 조절하세요. 변경 사항은 자동 저장됩니다.
+    </div>
     <draggable
+      :disabled="!layoutEditing"
       :list="cardOrder"
       tag="div"
       :item-key="(id: string) => id"
@@ -13,10 +24,10 @@
 
       <FavoriteProjectBacklogs v-if="cardId === 'favorites'" class="dash-card favorites-card" :class="cardSizeClasses(cardId)">
         <template #drag-handle>
-          <q-icon name="drag_indicator" class="card-drag-handle cursor-grab" color="grey-4" size="16px" />
+          <q-icon v-if="layoutEditing" name="drag_indicator" class="card-drag-handle cursor-grab" size="20px" />
         </template>
         <template #actions>
-          <q-btn flat round dense size="sm" icon="open_in_full" color="grey-5" class="card-resize-btn" aria-label="즐겨찾는 프로젝트 크기 조절">
+          <q-btn v-if="layoutEditing" flat round dense size="sm" icon="open_in_full" color="primary" class="card-resize-btn" aria-label="즐겨찾는 프로젝트 크기 조절">
             <q-tooltip>카드 크기 조절</q-tooltip>
             <q-menu anchor="bottom right" self="top right">
               <CardSizePicker :w="sizeOf(cardId).w" :h="sizeOf(cardId).h" @select="(w, h) => setCardSize(cardId, w, h)" />
@@ -27,11 +38,11 @@
 
       <section v-else-if="cardId === 'weeklyReport'" class="dash-card shortcuts-card" :class="cardSizeClasses(cardId)" aria-labelledby="shortcuts-title">
         <div class="card-header">
-          <q-icon name="drag_indicator" class="card-drag-handle cursor-grab" color="grey-4" size="16px" />
-          <q-icon name="shortcut" size="18px" color="primary" aria-hidden="true" />
+          <q-icon v-if="layoutEditing" name="drag_indicator" class="card-drag-handle cursor-grab" size="20px" />
+          <q-icon name="shortcut" size="20px" aria-hidden="true" />
           <h2 id="shortcuts-title" class="card-title">업무 바로가기</h2>
           <q-space />
-          <q-btn flat round dense size="sm" icon="open_in_full" color="grey-5" class="card-resize-btn" aria-label="업무 바로가기 크기 조절">
+          <q-btn v-if="layoutEditing" flat round dense size="sm" icon="open_in_full" color="primary" class="card-resize-btn" aria-label="업무 바로가기 크기 조절">
             <q-tooltip>카드 크기 조절</q-tooltip>
             <q-menu anchor="bottom right" self="top right">
               <CardSizePicker :w="sizeOf(cardId).w" :h="sizeOf(cardId).h" @select="(w, h) => setCardSize(cardId, w, h)" />
@@ -71,12 +82,12 @@
 
       <div v-else-if="cardId === 'calendar'" class="dash-card calendar-card" :class="cardSizeClasses(cardId)">
         <div class="card-header">
-          <q-icon name="drag_indicator" class="card-drag-handle cursor-grab" color="grey-4" size="16px" />
-          <q-icon name="calendar_month" size="18px" color="primary" />
-          <span class="card-title">달력</span>
+          <q-icon v-if="layoutEditing" name="drag_indicator" class="card-drag-handle cursor-grab" size="20px" />
+          <q-icon name="calendar_month" size="19px" />
+          <h2 class="card-title">달력</h2>
           <q-space />
           <q-btn flat dense no-caps color="primary" icon="add" label="D-Day 추가" aria-label="D-Day 추가" @click="openDDayCreate()" />
-          <q-btn flat round dense size="sm" icon="open_in_full" color="grey-5" class="card-resize-btn" aria-label="달력 크기 조절">
+          <q-btn v-if="layoutEditing" flat round dense size="sm" icon="open_in_full" color="primary" class="card-resize-btn" aria-label="달력 크기 조절">
             <q-tooltip>카드 크기 조절</q-tooltip>
             <q-menu anchor="bottom right" self="top right">
               <CardSizePicker :w="sizeOf(cardId).w" :h="sizeOf(cardId).h" @select="(w, h) => setCardSize(cardId, w, h)" />
@@ -84,6 +95,8 @@
           </q-btn>
         </div>
         <div class="dash-card-body">
+          <q-select v-if="calendarWorkOptions.length" v-model="calendarWork" :options="calendarWorkOptions"
+            dense outlined clearable emit-value map-options label="연간 업무로 달력 필터" class="q-mb-sm" />
           <DDayCalendar :events="calendarDDays" :today="todayISO" :loading="ddaysLoading || pmLoading || calendarWatchLoading"
             :load-failed="ddaysLoadFailed || calendarWatchLoadFailed" :error-message="calendarLoadError" @retry="retryCalendar" @create="openDDayCreate"
             @range-change="onCalendarRangeChange">
@@ -105,13 +118,13 @@
 
       <div v-else-if="cardId === 'pm'" class="dash-card pm-card" :class="cardSizeClasses(cardId)">
         <div class="card-header">
-          <q-icon name="drag_indicator" class="card-drag-handle cursor-grab" color="grey-4" size="16px" />
-          <q-icon name="fa-solid fa-diagram-project" size="18px" color="indigo-7" />
-          <span class="card-title">내 일감 보기</span>
+          <q-icon v-if="layoutEditing" name="drag_indicator" class="card-drag-handle cursor-grab" size="20px" />
+          <q-icon name="checklist" size="20px" />
+          <h2 class="card-title">내 일감</h2>
           <q-space />
           <q-btn v-if="hasPmPerm || hasSrWorkPerm" flat dense round icon="open_in_new" size="sm" color="grey-6" aria-label="내 담당 일감 목록 열기"
             :to="hasPmPerm ? { path: '/pm/dashboard', query: { group: 'assigned' } } : { path: '/pm/sr/manage', query: { mine: '1', tab: MY_WORK_SR_STATUSES.join(',') } }" />
-          <q-btn flat round dense size="sm" icon="open_in_full" color="grey-5" class="card-resize-btn">
+          <q-btn v-if="layoutEditing" flat round dense size="sm" icon="open_in_full" color="primary" class="card-resize-btn" aria-label="내 일감 크기 조절">
             <q-tooltip>카드 크기 조절</q-tooltip>
             <q-menu anchor="bottom right" self="top right">
               <CardSizePicker
@@ -211,6 +224,7 @@ import draggable from 'vuedraggable'
 import { useAuthStore } from 'stores/auth'
 import { api } from 'boot/axios'
 import { fetchDDays, fetchDDayAudience, createDDay, patchDDay, deleteDDay, completeDDay as completeDDayRequest, type DDay, type DDayAudienceUser } from 'src/services/ddays'
+import { dateStringDayKey, dDayLabel } from 'src/utils/time/dday'
 import { type Issue } from 'src/services/pm/issue'
 import { listAllSRs, type SRListItem } from 'src/services/sr'
 import { getPrefs, savePrefs, type ColPreset, type CardSize } from 'src/services/prefs'
@@ -263,26 +277,17 @@ function openCurrentInspection() {
   void router.push({ path: '/inspection/tasks', query: { month: `${year}-${String(month).padStart(2, '0')}` } })
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000
 const clockNow = ref(Date.now())
 const todayDayKey = ref(calendarDayKey(new Date()))
+const layoutEditing = ref(false)
+const todayLabel = computed(() => new Intl.DateTimeFormat('ko-KR', {
+  month: 'long', day: 'numeric', weekday: 'long', timeZone: 'Asia/Seoul',
+}).format(todayDayKey.value))
 const todayISO = computed(() => new Date(todayDayKey.value).toISOString().slice(0, 10))
 let dayRefreshInterval: number | undefined
 
 function calendarDayKey(date: Date): number {
   return Date.parse(`${fmtDateKst(date.toISOString())}T00:00:00Z`)
-}
-
-function dateStringDayKey(dateStr: string): number | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr.trim())
-  if (!match) return null
-  const year = Number(match[1])
-  const month = Number(match[2])
-  const day = Number(match[3])
-  const key = Date.UTC(year, month - 1, day)
-  const parsed = new Date(key)
-  if (parsed.getUTCFullYear() !== year || parsed.getUTCMonth() !== month - 1 || parsed.getUTCDate() !== day) return null
-  return key
 }
 
 // ── 당직 일정 ──────────────────────────────────────────────────────────────
@@ -514,7 +519,7 @@ const visibleDDays = computed(() =>
   })
 )
 
-// 이슈 추가 시 'D-Day 표시'를 체크한 내 담당 이슈 — 기한 당일까지 개인별로만 노출
+// D-Day 표시를 선택한 내 담당 이슈
 // (/pm/dashboard/my-issues는 이미 미완료, assignee = 나로 필터링되어 옴)
 const issueDDayItems = computed(() =>
   pmMyIssues.value
@@ -522,10 +527,15 @@ const issueDDayItems = computed(() =>
     .map((i) => ({
       id: `issue-${i.id}`,
       title: `${i.projectKey ?? ''}-${i.number} ${i.title}`,
-      date: (i.dueDate as string).slice(0, 10),
+      date: fmtDateKst(i.dueDate),
       issue: i,
     }))
 )
+
+const calendarWork = ref<string | null>(null)
+const calendarWorkOptions = computed(() => Array.from(new Map(issueDDayItems.value
+  .filter(i => i.issue.annualWorkId)
+  .map(i => [i.issue.annualWorkId, i.issue.annualWorkName])), ([value, label]) => ({ value, label })))
 
 const calendarDDays = computed<CalendarDDay[]>(() => {
   const events: CalendarDDay[] = visibleDDays.value.map(day => ({
@@ -540,6 +550,11 @@ const calendarDDays = computed<CalendarDDay[]>(() => {
   events.push(...issueDDayItems.value.map(day => ({
     id: day.id, title: day.title, date: day.date, color: '#3949ab', daysLabel: calcDDay(day.date),
   })))
+  const selected = calendarWork.value
+  if (selected && calendarWorkOptions.value.some(o => o.value === selected)) {
+    const ids = new Set(issueDDayItems.value.filter(i => i.issue.annualWorkId === selected).map(i => i.id))
+    return events.filter(e => ids.has(e.id))
+  }
   return events.filter(event => dateStringDayKey(event.date) !== null)
 })
 
@@ -563,14 +578,7 @@ function openCalendarIssue(id: string) {
   if (item) openPmIssueDetail(item.issue)
 }
 
-function calcDDay(dateStr: string): string {
-  const targetDay = dateStringDayKey(dateStr)
-  if (targetDay === null) return ''
-  const diff = Math.trunc((targetDay - todayDayKey.value) / DAY_MS)
-  if (diff === 0) return 'D-Day'
-  if (diff > 0) return `D-${diff}`
-  return `D+${Math.abs(diff)}`
-}
+function calcDDay(dateStr: string) { return dDayLabel(dateStr, todayDayKey.value) }
 
 async function loadDDays() {
   ddaysLoading.value = true
@@ -724,7 +732,7 @@ async function loadPmDashboard() {
   pmLoading.value = true
   pmLoadFailed.value = false
   try {
-    const { data } = await api.get<Issue[]>('/pm/dashboard/my-issues')
+    const { data } = await api.get<Issue[]>('/pm/dashboard/my-issues', { params: { include_annual: true } })
     if (!disposed) pmMyIssues.value = data
   } catch {
     if (!disposed) pmLoadFailed.value = true
@@ -829,7 +837,11 @@ const DEFAULT_CARD_SIZE: Record<string, CardSize> = {
 const cardSizes = ref<Record<string, CardSize>>({})
 
 function sizeOf(id: string): CardSize {
-  return cardSizes.value[id] ?? DEFAULT_CARD_SIZE[id] ?? { w: 1, h: 2 }
+  const saved = cardSizes.value[id]
+  if (saved) return saved
+  // The two-column layout fits favorites beside the default shortcuts panel.
+  if (id === 'favorites' && $q.screen.width > 600 && $q.screen.width <= 1100) return { w: 1, h: 2 }
+  return DEFAULT_CARD_SIZE[id] ?? { w: 1, h: 2 }
 }
 
 function cardSizeClasses(id: string): string[] {
@@ -867,18 +879,42 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.dashboard-page {
-  background: var(--bo-canvas);
+.dashboard-page { background: var(--bo-canvas); color: var(--bo-text); }
+.dashboard-heading, .layout-help {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 auto 18px;
+  max-width: 1600px;
+}
+.dashboard-heading h1 { font-size: 24px; font-weight: 700; letter-spacing: -0.03em; margin: 0; line-height: 1.4; }
+.dashboard-heading time, .layout-help { font-size: 13px; color: var(--bo-muted); }
+.dashboard-heading time { padding-left: 12px; border-left: 1px solid var(--bo-border-strong); }
+.dashboard-heading .q-btn { margin-left: auto; }
+.dashboard-heading :deep(.q-icon) { font-size: 18px; }
+.dashboard-heading .q-btn--outline { color: var(--bo-secondary) !important; background: var(--bo-surface) !important; }
+.card-header > .q-icon, .card-drag-handle { color: var(--bo-secondary); }
+.card-header .card-title { font-size: 16px; margin: 0; }
+.dash-card .card-header { margin-bottom: 12px; min-height: 30px; }
+.dash-card-body { scrollbar-width: thin; }
+.pm-card, .shortcuts-card { container-type: inline-size; }
+@container (max-width: 260px) {
+  .shortcut-row .shortcut-dates { display: none; }
+}
+@media (max-width: 600px) {
+  .dashboard-heading { flex-wrap: wrap; gap: 4px 8px; }
+  .dashboard-heading h1 { font-size: 21px; }
+  .dashboard-heading time { order: 1; width: 100%; border: 0; padding: 0; }
 }
 .shortcuts-card .card-title { margin: 0; }
 .shortcuts-body { display: flex; flex-direction: column; }
-.shortcut-row { width: 100%; min-height: 64px; flex-shrink: 0; padding: 10px 8px; color: var(--bo-text); border-radius: 0; }
+.shortcut-row { width: 100%; min-height: 72px; flex-shrink: 0; padding: 10px 8px; color: var(--bo-text); border-radius: 0; }
 .shortcut-row + .shortcut-row { border-top: 1px solid var(--bo-border); }
 .shortcut-row :deep(.q-btn__content) { width: 100%; display: flex; flex-wrap: nowrap; gap: 12px; text-align: left; }
 .shortcut-copy { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 4px; }
 .shortcut-title { font-size: 14px; line-height: 1.5; font-weight: 600; }
 .shortcut-period { color: var(--bo-muted); font-size: 12px; line-height: 1.5; font-weight: 400; font-variant-numeric: tabular-nums; }
-.shortcut-icon { flex-shrink: 0; color: var(--bo-accent-ink); }
+.shortcut-icon { flex-shrink: 0; color: var(--bo-secondary); }
 .shortcut-arrow { flex-shrink: 0; color: var(--bo-muted); }
 .shortcut-row:focus-visible { outline: 2px solid var(--bo-accent-ink) !important; outline-offset: -2px; }
 /* The smallest saved size keeps all destinations visible as three compact links. */
@@ -937,17 +973,17 @@ onUnmounted(() => {
 }
 
 .dash-card {
-  background: #fff;
-  border-radius: 12px;
+  background: var(--bo-surface);
+  border-radius: var(--bo-radius);
   border: 1px solid var(--bo-border);
-  padding: 20px;
+  padding: 16px 20px;
   position: relative;
   isolation: isolate;
   min-width: 0;
 }
 
 .card-resize-btn {
-  opacity: 0.55;
+  opacity: 0.85;
   transition: opacity 0.15s;
 }
 
@@ -1029,6 +1065,8 @@ onUnmounted(() => {
 
 @media (max-width: 600px) {
   .dash-card { padding: 16px; }
+  .pm-card.card-h-2 { height: auto; min-height: 360px; grid-row: span 3; }
+  .pm-card.card-h-2 :deep(.project-filter) { width: 100%; }
   .dashboard-grid {
     grid-template-columns: 1fr;
   }

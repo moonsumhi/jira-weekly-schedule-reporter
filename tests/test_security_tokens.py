@@ -2,9 +2,6 @@ import os
 import unittest
 from unittest.mock import patch
 
-os.environ.setdefault("JIRA_BASE_URL", "https://jira.example.com")
-os.environ.setdefault("JIRA_EMAIL", "test@example.com")
-os.environ.setdefault("JIRA_API_TOKEN", "test-token")
 os.environ.setdefault("MONGO_URI", "mongodb://localhost:27017")
 os.environ.setdefault("JWT_SECRET_KEY", "test-jwt-secret-at-least-32-bytes")
 os.environ.setdefault("JWT_ALGORITHM", "HS256")

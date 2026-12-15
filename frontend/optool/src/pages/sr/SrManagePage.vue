@@ -7,29 +7,30 @@
         <h1 class="text-h5 text-weight-bold q-my-none bo-page-title">SR 관리</h1>
         <div class="text-caption text-grey-6 bo-page-description">접수된 SR을 검토 · 배정 · 처리합니다.</div>
       </div>
-      <HelpButton feature="sr-manage" guide-path="/pm/sr/guide" class="q-mr-xs" />
+      <HelpButton feature="sr-manage" guide-path="/pm/sr/guide" />
       <q-btn v-if="isAdminUser" outline color="indigo-7" icon="settings" label="SR 기본 프로젝트"
-        @click="srProjectDialog = true" class="q-mr-sm" />
-      <q-btn outline color="green-7" icon="download" label="Excel" @click="downloadExcel" :loading="exporting" :disable="loading">
+        @click="srProjectDialog = true" />
+      <q-btn outline icon="download" label="엑셀 다운로드" @click="downloadExcel" :loading="exporting" :disable="loading">
         <q-tooltip>현재 검색·필터 조건에 맞는 모든 SR을 내려받습니다.</q-tooltip>
       </q-btn>
     </div>
 
     <!-- ── 통계 카드 ─────────────────────────────────────────────────── -->
-    <div v-if="stats" class="sr-stats q-mb-lg" aria-label="SR 처리 현황">
+    <div v-if="stats" class="sr-stats q-mb-md" aria-label="SR 처리 현황">
         <component :is="c.tab ? 'button' : 'div'" v-for="c in statCards" :key="c.label"
           :type="c.tab ? 'button' : undefined" class="sr-stat"
           :class="{ 'sr-stat--clickable': c.tab }"
+          :aria-pressed="c.tab ? statSelected(c.tab) : undefined"
           @click="c.tab && switchStatTab(c.tab)">
           <span class="sr-stat-label">{{ c.label }}</span>
-          <strong class="sr-stat-value" :class="`text-${c.color}`">{{ c.value }}</strong>
+          <strong class="sr-stat-value" :class="{ attention: c.attention }">{{ c.value }}</strong>
           <q-tooltip v-if="c.tab">{{ c.label }} 탭으로 이동</q-tooltip>
         </component>
     </div>
 
     <!-- ── 검색 / 필터 바 ────────────────────────────────────────────── -->
     <q-card flat bordered class="q-mb-md">
-      <q-card-section class="q-pa-sm">
+      <q-card-section class="sr-filter-section">
         <SrFilterBar
           :filter="srSearch.filter.value"
           :search="srSearch.search.value"
@@ -63,7 +64,7 @@
         <q-btn-dropdown
           flat dense size="sm" no-icon-animation
           color="grey-7"
-          :label="currentSortLabel"
+          :label="currentSortLabel" :aria-label="'정렬 기준 ' + currentSortLabel"
           icon="sort"
         >
           <q-list dense>
@@ -76,6 +77,18 @@
             >
               <q-item-section>{{ opt.label }}</q-item-section>
             </q-item>
+            <template v-if="$q.screen.width <= 760">
+              <q-separator />
+              <q-item-label header>열별 정렬</q-item-label>
+              <q-item v-for="col in sortableColumns" :key="col.name" clickable v-close-popup
+                :active="col.name === pagination.sortBy"
+                @click="applySort({ sortBy: col.name, descending: col.name === pagination.sortBy && !pagination.descending })">
+                <q-item-section>{{ col.label }}</q-item-section>
+                <q-item-section v-if="col.name === pagination.sortBy" side>
+                  <q-icon :name="pagination.descending ? 'arrow_downward' : 'arrow_upward'" size="16px" />
+                </q-item-section>
+              </q-item>
+            </template>
           </q-list>
         </q-btn-dropdown>
       </div>
@@ -84,6 +97,7 @@
     <!-- ── 테이블 ─────────────────────────────────────────────────────── -->
     <q-card flat bordered>
       <q-table
+        class="sr-table" rows-per-page-label="페이지당 SR"
         :rows="rows"
         :columns="columns"
         row-key="id"
@@ -119,27 +133,30 @@
         </template>
 
         <template #body="{ row }">
-          <q-tr class="cursor-pointer" @click="navigateToDetail(row)">
-            <q-td @click.stop>
-              <q-checkbox :model-value="isSelected(row)" @update:model-value="toggleSelect(row)" dense />
+          <q-tr class="sr-row cursor-pointer" @click="navigateToDetail(row)">
+            <q-td class="sr-select" @click.stop>
+              <q-checkbox :aria-label="row.srNo + ' 선택'" :model-value="isSelected(row)" @update:model-value="toggleSelect(row)" dense />
             </q-td>
-            <q-td>
-              <span class="text-primary text-weight-medium">{{ row.srNo }}</span>
+            <q-td class="sr-number">
+              <span class="sr-id">{{ row.srNo }}</span>
             </q-td>
             <q-td class="sr-title-cell">
               <div class="row items-center no-wrap sr-title-content">
-                <span class="sr-title-text">{{ formatTitle(row) }}
+                <div class="sr-title-copy">
+                  <span class="sr-title-text ellipsis">{{ row.title }}</span>
+                  <span class="sr-title-meta ellipsis">{{ [requestTypeLabel(row.requestType), row.relatedSystem].filter(Boolean).join(' · ') }}</span>
                   <q-tooltip>{{ formatTitle(row) }}</q-tooltip>
-                </span>
+                </div>
                 <span v-if="row.commentCount > 0" class="text-primary text-weight-medium" style="font-size:0.85rem">
                   ({{ row.commentCount }})
                 </span>
-                <q-badge v-if="row.isUrgent"  color="red"      label="긴급" />
-                <q-badge v-if="row.isDelayed" color="negative" label="지연" />
+                <q-badge v-if="row.isUrgent"  color="red-6" label="긴급" />
+                <q-badge v-if="row.isDelayed" color="red-6" label="지연" />
               </div>
             </q-td>
-            <q-td>{{ row.requesterDepartment }}</q-td>
-            <q-td :class="isAdminUser ? 'editable-cell' : ''" @click.stop="isAdminUser && openRequesterPopup(row)">
+            <q-td class="sr-department"><span class="sr-field-label">부서</span>{{ row.requesterDepartment }}</q-td>
+            <q-td class="sr-requester" :class="isAdminUser ? 'editable-cell' : ''" @click.stop="isAdminUser && openRequesterPopup(row)">
+              <span class="sr-field-label">요청자</span>
               <div class="row items-center no-wrap">
                 <span>{{ row.requesterName }}</span>
                 <q-icon v-if="isAdminUser" name="edit" size="11px" color="grey-4" class="edit-hint q-ml-xs" />
@@ -179,7 +196,8 @@
                 </q-card>
               </q-popup-proxy>
             </q-td>
-            <q-td class="text-center editable-cell" @click.stop>
+            <q-td class="sr-priority text-center editable-cell" @click.stop>
+              <span class="sr-field-label">중요도</span>
               <div class="row items-center justify-center no-wrap">
                 <q-badge :color="priorityColor(row.priority)" :label="priorityLabel(row.priority)" outline />
                 <q-icon name="edit" size="11px" color="grey-4" class="edit-hint q-ml-xs" />
@@ -200,9 +218,9 @@
               </q-popup-proxy>
             </q-td>
             <!-- 인라인 상태 변경 -->
-            <q-td class="text-center editable-cell" @click.stop>
+            <q-td class="sr-status text-center editable-cell" @click.stop>
               <div class="inline-block relative-position">
-                <q-chip :color="statusColor(row.status)" text-color="white" dense size="sm"
+                <q-chip :color="statusColor(row.status)" text-color="white" dense size="12px"
                   :class="['sr-status-tone', `sr-status-tone--${row.status.toLowerCase()}`, { 'cursor-pointer': changingStatusId !== row.id }]">
                   <q-spinner v-if="changingStatusId === row.id" size="12px" class="q-mr-xs" />
                   {{ statusLabel(row.status) }}
@@ -224,7 +242,8 @@
                 </q-chip>
               </div>
             </q-td>
-            <q-td class="editable-cell" @click.stop="openAssigneePopup(row)">
+            <q-td class="sr-assignee editable-cell" @click.stop="openAssigneePopup(row)">
+              <span class="sr-field-label">담당자</span>
               <div class="row items-center no-wrap">
                 <span class="text-truncate" style="max-width:72px">{{ row.assigneeName || '-' }}</span>
                 <q-icon name="edit" size="11px" color="grey-4" class="edit-hint q-ml-xs" />
@@ -256,9 +275,10 @@
                 </q-card>
               </q-popup-proxy>
             </q-td>
-            <q-td class="text-center editable-cell" @click.stop="openDatePopup(row)">
+            <q-td class="sr-desired text-center editable-cell" @click.stop="openDatePopup(row)">
+              <span class="sr-field-label">희망완료일</span>
               <div class="row items-center justify-center no-wrap">
-                <span :class="row.isDelayed ? 'text-negative text-weight-medium' : 'text-grey-7'">
+                <span :class="row.isDelayed ? 'sr-late' : 'text-grey-7'">
                   {{ fmtDate(row.desiredDueDate) || '미지정' }}
                 </span>
                 <q-icon name="edit" size="11px" color="grey-4" class="edit-hint q-ml-xs" />
@@ -275,9 +295,10 @@
                 </q-card>
               </q-popup-proxy>
             </q-td>
-            <q-td class="text-center editable-cell" @click.stop="openPlannedDatePopup(row)">
+            <q-td class="sr-planned text-center editable-cell" @click.stop="openPlannedDatePopup(row)">
+              <span class="sr-field-label">완료목표일</span>
               <div class="row items-center justify-center no-wrap">
-                <span :class="row.isDelayed ? 'text-negative text-weight-medium' : 'text-grey-7'">
+                <span :class="row.isDelayed ? 'sr-late' : 'text-grey-7'">
                   {{ fmtDate(row.plannedDueDate) || '미지정' }}
                 </span>
                 <q-icon name="edit" size="11px" color="grey-4" class="edit-hint q-ml-xs" />
@@ -295,9 +316,9 @@
                 </q-card>
               </q-popup-proxy>
             </q-td>
-            <q-td class="text-center text-grey-6">{{ fmtDate(row.createdAt) }}</q-td>
-            <q-td class="text-center" @click.stop>
-              <q-btn flat dense round icon="open_in_new" size="sm" color="grey-7"
+            <q-td class="sr-created text-center text-grey-6"><span class="sr-field-label">접수일</span>{{ fmtDate(row.createdAt) }}</q-td>
+            <q-td class="sr-open text-center" @click.stop>
+              <q-btn flat dense round icon="open_in_new" size="sm" color="grey-7" :aria-label="row.srNo + ' 상세 보기'"
                 @click="navigateToDetail(row)" />
             </q-td>
           </q-tr>
@@ -461,10 +482,12 @@ const currentSortLabel = computed(() => {
   const opt = SORT_OPTIONS.find(o =>
     o.sortBy === pagination.value.sortBy && o.descending === pagination.value.descending,
   )
-  return opt?.label ?? '최신 접수순'
+  if (opt) return opt.label
+  const column = sortableColumns.find(col => col.name === pagination.value.sortBy)
+  return column ? column.label + (pagination.value.descending ? ' 내림차순' : ' 오름차순') : '최신 접수순'
 })
 
-function applySort(opt: typeof SORT_OPTIONS[0]) {
+function applySort(opt: { sortBy: string; descending: boolean }) {
   pagination.value.sortBy     = opt.sortBy
   pagination.value.descending = opt.descending
   pagination.value.page       = 1
@@ -558,21 +581,28 @@ const columns: NonNullable<QTableProps['columns']> = [
   { name: 'actions',              label: '',           field: 'id',                   align: 'center', style: 'width:50px'  },
 ]
 
+const sortableColumns = columns.filter(col => col.sortable)
+
 // ── 통계 카드 ─────────────────────────────────────────────────────────────
 
 const statCards = computed(() => {
   if (!stats.value) return []
   return [
-    { label: '전체',         value: stats.value.total,                    color: 'primary',  tab: [] },
-    { label: '진행 중',      value: stats.value.inProgress,               color: 'blue-8',   tab: ['IN_PROGRESS', 'COMPLETED', 'CONFIRMING'] },
-    { label: '완료',         value: stats.value.completed,                color: 'positive', tab: ['CLOSED'] },
-    { label: '지연',         value: stats.value.delayed,                  color: 'negative', tab: null          },
-    { label: '보류',         value: stats.value.onHold,                   color: 'brown',    tab: ['ON_HOLD'] },
-    { label: '반려',         value: stats.value.rejected,                 color: 'red-8',    tab: ['REJECTED'] },
-    { label: '긴급',         value: stats.value.urgentCount,              color: 'red',      tab: null          },
-    { label: '평균처리(일)', value: stats.value.avgProcessingDays ?? '-', color: 'grey-7',   tab: null          },
+    { label: '전체',         value: stats.value.total,                    tab: [] },
+    { label: '진행 중',      value: stats.value.inProgress,               tab: ['IN_PROGRESS', 'COMPLETED', 'CONFIRMING'] },
+    { label: '완료',         value: stats.value.completed,                tab: ['CLOSED'] },
+    { label: '지연',         value: stats.value.delayed, attention: stats.value.delayed > 0, tab: null },
+    { label: '보류',         value: stats.value.onHold,                   tab: ['ON_HOLD'] },
+    { label: '반려',         value: stats.value.rejected,                 tab: ['REJECTED'] },
+    { label: '긴급',         value: stats.value.urgentCount, attention: stats.value.urgentCount > 0, tab: null },
+    { label: '평균처리(일)', value: stats.value.avgProcessingDays ?? '-', tab: null          },
   ]
 })
+
+function statSelected(tab: string[]) {
+  const active = srSearch.activeTab.value
+  return active.length === tab.length && tab.every(status => active.includes(status))
+}
 
 // ── 헬퍼 ─────────────────────────────────────────────────────────────────
 
@@ -1029,22 +1059,29 @@ watch(srProjectDialog, (open) => { if (open) void loadProjects() })
 .sr-page-heading > .col { min-width: 200px; }
 .sr-page-heading .text-caption { margin-top: 6px; font-size: 13px; }
 .sr-stats { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); border: 1px solid var(--bo-border); background: var(--bo-surface); border-radius: var(--bo-radius); }
-.sr-stat { display: flex; flex-direction: column; gap: 10px; padding: 18px 20px; border: 0; border-radius: 12px; color: var(--bo-text); background: transparent; text-align: left; font: inherit; min-width: 0; }
+.sr-stat { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border: 0; border-radius: var(--bo-radius); color: var(--bo-text); background: transparent; text-align: left; font: inherit; min-width: 0; }
 .sr-stat-label { font-size: 12px; color: var(--bo-muted); white-space: nowrap; }
-.sr-stat-value { font-size: 25px; line-height: 1.2; font-weight: 650; font-variant-numeric: tabular-nums; }
+.sr-stat-value { font-size: 23px; line-height: 1.2; font-weight: 650; font-variant-numeric: tabular-nums; }
 .sr-stat--clickable { cursor: pointer; }
 .sr-stat--clickable:hover { background: var(--bo-surface-subtle); }
+.sr-stat[aria-pressed="true"] { background: var(--bo-accent-soft); color: var(--bo-accent-ink); }
+.sr-stat[aria-pressed="true"] .sr-stat-label { color: inherit; font-weight: 650; }
+.sr-stat-value.attention { color: var(--bo-danger); }
+.sr-filter-section { padding: 14px 16px 6px; }
 @media (max-width: 1200px) {
   .sr-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @media (max-width: 599px) {
-  .sr-page-heading > .col { flex-basis: 100%; margin-bottom: 6px; }
-  .sr-stat { padding: 14px 12px; gap: 8px; }
-  .sr-stat-value { font-size: 22px; }
+  .sr-page-heading > .col { flex: 1 1 90px; min-width: 90px; }
+  .sr-page-heading .bo-page-description { display: none; }
+  .sr-stat { padding: 10px 6px; gap: 4px; }
+  .sr-stat-value { font-size: 19px; }
+  .sr-stat-label { font-size: 11px; }
+  .sr-filter-section { padding: 12px 10px 4px; }
 }
 
 .bulk-bar {
-  background: #e8f0fe;
+  background: var(--bo-accent-soft);
   border-radius: 4px;
   min-height: 36px;
 }
@@ -1055,24 +1092,54 @@ watch(srProjectDialog, (open) => { if (open) void loadProjects() })
   min-height: 0;
 }
 
-:deep(.q-table thead th) {
-  font-size: 13px;
+.sr-table :deep(.q-table :is(td, th)) { padding-inline: 7px; }
+@media (min-width: 761px) { .sr-table :deep(.q-table tbody td) { height: 62px; } }
+.sr-id { color: var(--bo-accent-ink); font-weight: 550; }
+.sr-late { color: var(--bo-danger); font-weight: 600; }
+.sr-status .sr-status-tone { min-height: 24px; border-radius: 6px; padding-inline: 8px; font-weight: 550; }
+.sr-status .sr-status-tone:is(.sr-status-tone--submitted, .sr-status-tone--assigned, .sr-status-tone--in_progress) {
+  background: var(--bo-accent-soft) !important;
+  color: var(--bo-accent-ink) !important;
 }
+.sr-status .sr-status-tone:is(.sr-status-tone--closed, .sr-status-tone--completed) {
+  background: color-mix(in srgb, var(--bo-success) 10%, var(--bo-surface)) !important;
+  color: var(--bo-success) !important;
+}
+.sr-title-cell { width: clamp(200px, 20vw, 320px); max-width: clamp(200px, 20vw, 320px); }
+.sr-title-content { max-width: 100%; gap: 6px; }
+.sr-title-copy { display: grid; gap: 3px; min-width: 0; }
+.sr-title-text { font-size: 14px; font-weight: 600; color: var(--bo-text); }
+.sr-title-meta { font-size: 12px; color: var(--bo-muted); }
+.sr-field-label { display: none; }
 
-.sr-title-cell {
-  width: 320px;
-  max-width: 320px;
-}
-.sr-title-content {
-  max-width: 100%;
-  gap: 4px;
-}
-.sr-title-text {
-  display: block;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+@media screen and (max-width: 760px) {
+  .sr-table :deep(.q-table), .sr-table :deep(tbody) { display: block; }
+  .sr-table :deep(thead) { display: none; }
+  .sr-table .sr-row {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px 6px;
+    padding: 12px;
+    height: auto;
+  }
+  .sr-row + .sr-row { border-top: 1px solid var(--bo-border); }
+  .sr-table .sr-row:hover { background: var(--bo-surface-subtle); }
+  .sr-table .sr-row:hover > td::before { background: transparent; }
+  .sr-table .sr-row td {
+    display: flex; flex-direction: column; align-items: flex-start; justify-content: center;
+    padding: 0; min-width: 0; height: auto; border: 0; font-size: 12px;
+    white-space: normal; overflow-wrap: anywhere; text-align: left;
+  }
+  .sr-table .sr-row .sr-select { grid-area: 1 / 1; width: 28px; z-index: 1; }
+  .sr-table .sr-row .sr-number { grid-area: 1 / 1 / 2 / 3; padding-left: 30px; }
+  .sr-table .sr-row .sr-status { grid-area: 1 / 3; align-items: flex-end; }
+  .sr-table .sr-row .sr-title-cell { grid-area: 2 / 1 / 3 / 4; width: 100%; max-width: none; }
+  .sr-table .sr-row .sr-title-text { white-space: normal; }
+  .sr-table .sr-row .sr-assignee { grid-area: 3 / 3; }
+  .sr-table .sr-row .sr-priority { grid-area: 5 / 1; flex-direction: row; align-items: center; justify-content: flex-start; gap: 6px; }
+  .sr-table .sr-row .sr-open { grid-area: 5 / 3; align-items: flex-end; }
+  .sr-table .sr-row .edit-hint { display: none; }
+  .sr-field-label { display: block; font-size: 11px; color: var(--bo-muted); }
 }
 
 .editable-cell {

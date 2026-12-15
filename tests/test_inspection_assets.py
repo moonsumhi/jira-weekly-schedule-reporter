@@ -91,7 +91,7 @@ class InspectionAssetTests(unittest.IsolatedAsyncioTestCase):
         identifier = await self.asset('DBMS')
         template_id, entry_id = ObjectId(), ObjectId()
         await M.get_form_templates_collection().insert_one({
-            '_id': template_id, 'menu': 'Job', 'jira_issue_key': 'JOB-PLAN-SERVICE', 'title': '작업계획서'})
+            '_id': template_id, 'menu': 'Job', 'template_key': 'JOB-PLAN-SERVICE', 'title': '작업계획서'})
         await M.get_form_entries_collection().insert_one({
             '_id': entry_id, 'template_id': str(template_id), 'data': {'기본 정보': {'작업명': 'DBMS 패치'}}, 'asset_ids': [], 'linked_assets': []})
         self.user.permissions.append('job')

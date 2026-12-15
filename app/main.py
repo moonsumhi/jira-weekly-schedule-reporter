@@ -20,7 +20,7 @@ from starlette.requests import Request
 # 서버 시작 시각을 Build ID로 사용 (rebuild 감지용)
 BUILD_ID = str(int(time.time()))
 
-from app.routers import health, auth, admin, assets, watch, pilot, job, job_result, job_non_service, test, form_templates, form_entries, menus, boards, notices, health_reports, health_actions, links, ddays, calendar as calendar_router, env_categories, attachments, racks, integrations
+from app.routers import health, auth, admin, assets, watch, job, job_result, job_non_service, test, form_templates, form_entries, menus, boards, notices, health_reports, health_actions, links, ddays, calendar as calendar_router, env_categories, attachments, racks, integrations
 from app.routers import asset_work_history
 from app.routers import inspection_resources
 from app.routers import settings as settings_router
@@ -36,7 +36,6 @@ from app.core.config import settings
 from app.db.mongo import MongoClientManager
 from app.db.startup import run_startup
 from app.routers import spaces
-from app.services.jira_poller import JiraPollerService
 from app.services.delayed_digest_service import DelayedDigestService
 from app.services.recurring_issue_scheduler import RecurringIssueScheduler
 from app.routers import inspection_tasks, monthly_inspection_reports
@@ -50,12 +49,6 @@ async def lifespan(app: FastAPI):
     # ---- startup ----
     MongoClientManager.init_client()
     await run_startup()
-
-    poller = None
-    if settings.PILOT_ENABLED:
-        poller = JiraPollerService()
-        poller.start()
-        logging.getLogger(__name__).info("JiraPollerService started")
 
     digest_service = None
     if settings.DELAYED_DIGEST_ENABLED:
@@ -73,8 +66,6 @@ async def lifespan(app: FastAPI):
     yield
 
     # ---- shutdown ----
-    if poller:
-        poller.stop()
     if digest_service:
         digest_service.stop()
     recurring_scheduler.stop()
@@ -92,7 +83,7 @@ class BuildIdMiddleware(BaseHTTPMiddleware):
 
 _WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 # 외부 접속이어도 허용할 경로 프리픽스 (로그인/회원가입/비밀번호변경/설정저장)
-_INTERNAL_EXEMPT = ("/auth/login", "/auth/register", "/auth/change-password", "/auth/prefs", "/auth/refresh", "/health/", "/pilot/", "/notifications/")
+_INTERNAL_EXEMPT = ("/auth/login", "/auth/register", "/auth/change-password", "/auth/prefs", "/auth/refresh", "/health/", "/notifications/")
 
 
 class ExternalReadOnlyMiddleware(BaseHTTPMiddleware):
@@ -113,7 +104,7 @@ class ExternalReadOnlyMiddleware(BaseHTTPMiddleware):
 # 기본 /docs·/redoc은 CDN(jsdelivr)에서 JS를 불러오므로 내부망(오프라인)에서 깨진다.
 # → 아래에서 정적 파일을 직접 서빙하는 커스텀 라우트로 대체한다.
 app = FastAPI(
-    title="Jira Task Viewer API",
+    title="ATOM Backoffice API",
     version="1.3.0",
     lifespan=lifespan,
     docs_url=None,
@@ -170,7 +161,6 @@ app.include_router(asset_work_history.router, prefix="/assets", tags=["assets"])
 app.include_router(racks.router, prefix="/racks", tags=["racks"])
 app.include_router(spaces.router, prefix="/spaces", tags=["spaces"])
 app.include_router(watch.router, prefix="/watch", tags=["watch"])
-app.include_router(pilot.router, prefix="/pilot", tags=["pilot"])
 app.include_router(job.router, prefix="/job", tags=["job"])
 app.include_router(job_result.router, prefix="/job-result", tags=["job-result"])
 app.include_router(job_non_service.router, prefix="/job-non-service", tags=["job-non-service"])

@@ -127,16 +127,13 @@
               </div>
             </div>
 
-            <!-- 0-5: 라벨 관리 -->
+            <!-- 0-5: 태그별 이슈 보기 -->
             <div v-if="si === 0 && idx === 5" class="mock-screen">
-              <div class="mock-section-label q-mb-sm">프로젝트 라벨 관리</div>
-              <div class="row q-gutter-xs q-mb-xs">
-                <q-chip dense color="blue" text-color="white" size="sm">프론트엔드</q-chip>
-                <q-chip dense color="green" text-color="white" size="sm">백엔드</q-chip>
-                <q-chip dense color="orange" text-color="white" size="sm">DB</q-chip>
-                <q-chip dense color="purple" text-color="white" size="sm">인프라</q-chip>
-              </div>
-              <div class="text-caption text-grey-6">라벨은 이슈에 지정해 분류·필터링에 활용합니다</div>
+              <div class="mock-section-label q-mb-sm">백로그 · 태그별 이슈 보기</div>
+              <q-input model-value="#인증서" outlined dense readonly class="q-mb-sm">
+                <template #prepend><q-icon name="search" /></template>
+              </q-input>
+              <div class="text-caption text-grey-6">백로그에서 태그를 선택하면 같은 태그가 있는 이슈를 모아 봅니다.</div>
             </div>
 
             <!-- ═══ 시나리오 1: 이슈 생성·배정 ═══ -->
@@ -189,33 +186,24 @@
                   <template #prepend><q-icon name="person_outline" color="grey-6" size="16px" /></template>
                 </q-input>
               </div>
-              <div class="row q-gutter-sm q-mb-sm">
-                <q-input model-value="DATA-1 사용자 관리 Epic" outlined dense label="상위 Epic" class="col" readonly>
-                  <template #prepend><q-icon name="bolt" color="purple" size="16px" /></template>
-                </q-input>
-                <q-input model-value="3" outlined dense label="스토리 포인트" class="col" readonly>
-                  <template #prepend><q-icon name="speed" color="grey-6" size="16px" /></template>
-                </q-input>
-              </div>
+              <q-input model-value="DATA-1 사용자 관리 Epic" outlined dense label="상위 Epic" readonly>
+                <template #prepend><q-icon name="bolt" color="purple" size="16px" /></template>
+              </q-input>
               <div class="mock-section-label q-mb-sm q-mt-sm">일정</div>
-              <div class="row q-gutter-sm">
-                <q-input model-value="스프린트 1" outlined dense label="스프린트" class="col" readonly>
-                  <template #prepend><q-icon name="loop" color="grey-6" size="16px" /></template>
-                </q-input>
+              <div class="row q-gutter-sm q-mb-sm">
                 <q-input model-value="2026-07-14" outlined dense label="시작일" stack-label class="col" readonly />
                 <q-input model-value="2026-07-25" outlined dense label="마감일" stack-label class="col" readonly />
               </div>
+              <div class="row items-center q-gutter-sm">
+                <q-input model-value="1.5" outlined dense label="공수 (일)" class="col" readonly />
+                <q-checkbox :model-value="true" label="대시보드 D-Day 표시" dense disable />
+              </div>
             </div>
 
-            <!-- 1-5: 라벨·설명·첨부 -->
+            <!-- 1-5: 설명과 태그, 첨부 -->
             <div v-if="si === 1 && idx === 5" class="mock-screen" style="max-width:440px">
-              <div class="mock-section-label q-mb-sm">기타</div>
-              <div class="row q-gutter-xs q-mb-sm">
-                <q-chip dense color="blue" text-color="white" size="sm" removable>백엔드</q-chip>
-                <q-chip dense color="green" text-color="white" size="sm" removable>DB</q-chip>
-                <q-btn flat dense icon="add" size="xs" color="grey-5" label="라벨" no-caps />
-              </div>
-              <q-input model-value="사용자 CRUD API 및 권한 체계 설계. Swagger 문서 포함." outlined dense label="설명" type="textarea" :rows="2" class="q-mb-sm" />
+              <q-input model-value="만료일을 확인하고 인증서를 갱신합니다. #인증서 #SSL" outlined dense readonly label="설명" type="textarea" :rows="2" />
+              <div class="text-primary text-caption q-my-sm">#인증서 #SSL</div>
               <div style="border:1.5px dashed #ccc;border-radius:6px;padding:10px;text-align:center">
                 <q-icon name="cloud_upload" size="20px" color="grey-5" />
                 <div class="text-caption text-grey-5 q-mt-xs">파일 드래그 앤 드롭 또는 클릭하여 첨부 (최대 20MB)</div>
@@ -278,20 +266,16 @@
                   <span class="text-caption">홍길동</span>
                 </div>
                 <div class="row items-center justify-between">
-                  <span class="text-caption text-grey-5" style="min-width:80px">스프린트</span>
-                  <span class="text-caption">스프린트 1</span>
+                  <span class="text-caption text-grey-5" style="min-width:80px">시작일</span>
+                  <span class="text-caption">2026-07-14</span>
                 </div>
                 <div class="row items-center justify-between">
                   <span class="text-caption text-grey-5" style="min-width:80px">마감일</span>
                   <span class="text-caption text-warning text-weight-bold">2026-07-25 D-11</span>
                 </div>
                 <div class="row items-center justify-between">
-                  <span class="text-caption text-grey-5" style="min-width:80px">스토리 포인트</span>
-                  <span class="text-caption">3</span>
-                </div>
-                <div class="row items-center justify-between">
-                  <span class="text-caption text-grey-5" style="min-width:80px">라벨</span>
-                  <q-chip dense color="blue" text-color="white" size="xs">백엔드</q-chip>
+                  <span class="text-caption text-grey-5" style="min-width:80px">공수 (일)</span>
+                  <span class="text-caption">1.5</span>
                 </div>
               </div>
             </div>
@@ -878,8 +862,8 @@ const scenarios: Scenario[] = [
         desc: '프로젝트 상세의 [멤버] 탭에서 팀원을 추가하고 역할을 지정합니다. 역할은 ADMIN(전체 권한), PROJECT_MANAGER(스프린트·이슈 관리), DEVELOPER(이슈 생성·편집), VIEWER(읽기 전용) 4종입니다. 역할은 이후 변경 가능합니다.',
       },
       {
-        label: '[설정] 탭 → 라벨 관리 · 프로젝트 삭제',
-        desc: '프로젝트 상세의 [설정] 탭에서 이슈 분류용 라벨(이름+색상)을 추가합니다. 생성한 라벨은 이슈 생성·편집 시 선택할 수 있습니다. 하단 위험 영역에서 프로젝트 삭제도 가능합니다 (ADMIN만 가능).',
+        label: '백로그에서 태그별 이슈 모아보기',
+        desc: '이슈 설명에 적은 태그가 프로젝트별로 모입니다. 백로그에서 [태그]를 누르면 태그별 이슈 수를 확인할 수 있습니다. 목록에서 하나를 선택하거나 검색창에 #인증서 등을 입력하세요.',
       },
     ],
     tip: '프로젝트 키는 한 번 설정하면 바꿀 수 없습니다. 영문 대문자로 짧고 직관적으로 설정하세요 (예: OPS, DATA, FE).',
@@ -909,16 +893,16 @@ const scenarios: Scenario[] = [
         desc: '제목은 필수입니다. 우선순위는 최고(HIGHEST) / 높음(HIGH) / 보통(MEDIUM) / 낮음(LOW) / 최저(LOWEST) 5단계입니다. 초기 상태는 기본값으로 백로그(BACKLOG)가 설정됩니다.',
       },
       {
-        label: '담당·일정 입력 — 담당자, 스프린트, 시작일·마감일',
-        desc: '담당자를 지정하면 해당 팀원의 내 이슈 화면과 업무 현황 캘린더에 표시됩니다. 보고자는 현재 로그인한 사용자로 자동 설정됩니다. Story·Task에는 상위 Epic과 스토리 포인트를 추가로 설정할 수 있습니다.',
+        label: '담당자, 일정, 공수 입력',
+        desc: 'Task는 담당자, 상위 Epic, 시작일, 마감일을 지정합니다. 공수는 일 단위로 입력합니다. 보고자는 현재 로그인한 사용자로 자동 설정됩니다.',
       },
       {
-        label: '라벨·설명·첨부파일 추가 (선택)',
-        desc: '설정 탭에서 만들어둔 라벨을 선택해 이슈를 분류합니다. 설명란은 마크다운 에디터로 서식 있는 텍스트와 Ctrl+V 이미지 붙여넣기를 지원합니다. 참고 자료는 드래그 앤 드롭 또는 버튼으로 첨부합니다.',
+        label: '설명에 태그 입력 및 파일 첨부',
+        desc: '설명에 #인증서 #SSL 등을 입력하면 태그가 아래에 표시됩니다. 태그를 바꾸거나 지우려면 설명을 수정하세요. 참고 자료는 드래그하거나 버튼으로 첨부합니다.',
       },
       {
         label: '[이슈 추가] 클릭 → 백로그에서 확인',
-        desc: '저장하면 이슈가 선택한 스프린트 또는 백로그에 추가됩니다. 백로그 탭에서 해당 이슈가 Epic 계층 아래에 나타나는지 확인하세요.',
+        desc: '백로그 탭에서 새 이슈를 확인하세요. 상위 Epic을 지정했다면 해당 Epic 아래에 표시됩니다.',
       },
     ],
     tip: 'Epic → Story → Task 계층을 활용하면 업무 범위와 진행 상태를 한눈에 파악할 수 있습니다. 단순 업무는 Task 하나로 시작해도 충분합니다.',
@@ -941,7 +925,7 @@ const scenarios: Scenario[] = [
       },
       {
         label: '우측 사이드바에서 속성 수정',
-        desc: '우측 사이드바에서 상태, 타입, 우선순위, 담당자, 보고자, 스프린트, 상위 Epic, 스토리 포인트, 시작일, 마감일, 라벨을 수정합니다. 각 항목을 클릭하면 드롭다운 또는 날짜 선택기가 열립니다.',
+        desc: '오른쪽 패널에서 상태, 타입, 우선순위, 담당자, 상위 Epic, 일정과 공수를 수정합니다. 좁은 화면에서는 [속성] 탭을 여세요.',
       },
       {
         label: '하위 작업 추가·상태 확인·정렬',

@@ -1,8 +1,4 @@
-"""매일 09:00 KST에 지연된 SR/PM 이슈를 담당자별로 묶어 메일로 알려준다.
-
-app/services/jira_poller.py의 백그라운드 루프 구조(asyncio.create_task + start/stop)를
-그대로 따른다.
-"""
+"""매일 09:00 KST에 지연된 SR/PM 이슈를 담당자별로 묶어 메일로 알려준다."""
 from __future__ import annotations
 
 import asyncio

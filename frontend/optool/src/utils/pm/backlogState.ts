@@ -86,9 +86,13 @@ export function backlogDueDay(value: string | null): string | null {
 
 type FilterableIssue = Pick<Issue, 'title' | 'number' | 'projectKey' | 'linkedSrNo' | 'status' | 'priority' | 'type' | 'assigneeId' | 'dueDate'>
 
-export function matchesBacklogIssue(issue: FilterableIssue, filters: BacklogFilters, projectKey = ''): boolean {
-  const query = filters.search.trim().toLowerCase()
-  if (query && ![issue.title, issue.linkedSrNo, `${issue.projectKey || projectKey}-${issue.number}`]
+export function matchesBacklogIssue(issue: FilterableIssue, filters: BacklogFilters, projectKey = '', tags: string[] = []): boolean {
+  const query = filters.search.trim().normalize('NFC').toLowerCase()
+  if (query === '#') {
+    if (!tags.length) return false
+  } else if (query.startsWith('#') && /\p{L}/u.test(query) && !/\s/.test(query)) {
+    if (!tags.some(name => name.toLowerCase() === query.slice(1))) return false
+  } else if (query && ![issue.title, issue.linkedSrNo, `${issue.projectKey || projectKey}-${issue.number}`]
     .some(value => (value ?? '').toLowerCase().includes(query))) return false
   const included = filters.statusTabs.filter(status => !status.startsWith('!'))
   const status = canonicalIssueStatus(issue.status)

@@ -56,6 +56,7 @@ export type GenerateResult = {
 
 // ── 요청 페이로드 (백엔드는 snake_case) ────────────────────────────
 export type TemplatePayload = {
+  annual_work_id?: string
   name: string
   project_id: string
   blueprint: {
@@ -83,9 +84,9 @@ export type TemplatePayload = {
   active: boolean
 }
 
-export async function listRecurringTemplates(projectId?: string) {
+export async function listRecurringTemplates(projectId?: string, accessibleOnly = false) {
   const { data } = await api.get<RecurringIssueTemplate[]>('/pm/recurring-issue-templates', {
-    params: projectId ? { project_id: projectId } : {},
+    params: projectId ? { project_id: projectId } : { accessible_only: accessibleOnly || undefined },
   })
   return data
 }

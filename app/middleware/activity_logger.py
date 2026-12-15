@@ -139,7 +139,6 @@ def _match_page(path: str, query_params: dict) -> Optional[str]:
         (re.compile(r"^/(?:job|job-result|job-non-service)$"), "작업 관리"),
         (re.compile(r"^/(?:inspection|inspection-tasks|inspection-resources|monthly-inspection-reports|health-reports)$"), "서버실 점검"),
         (re.compile(r"^/inspection$"),             "서버실 점검"),
-        (re.compile(r"^/issues/today-tasks"),      "Jira 검색"),
         (re.compile(r"^/boards$"),                 "게시판"),
         (re.compile(r"^/boards/[^/]+/posts$"),     "게시판"),
         (re.compile(r"^/menus$"),                  "메뉴 관리"),

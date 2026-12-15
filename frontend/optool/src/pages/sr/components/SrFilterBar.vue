@@ -7,7 +7,7 @@
         v-model="localSearch"
         class="col"
         outlined dense clearable
-        placeholder="SR 번호, 제목, 요청자 검색"
+        placeholder="SR 번호, 제목, 요청자 검색" aria-label="SR 번호, 제목, 요청자 검색"
         bg-color="white"
         @keyup.enter="onApply"
       >
@@ -18,7 +18,7 @@
 
       <q-btn
         unelevated color="primary"
-        icon="search" label="검색"
+        icon="search" aria-label="검색" :label="$q.screen.lt.sm ? undefined : '검색'"
         size="sm" class="q-px-md"
         :loading="loading"
         @click="onApply"
@@ -26,7 +26,7 @@
       <q-btn
         flat dense size="sm"
         icon="refresh" color="grey-6"
-        label="초기화"
+        :label="$q.screen.lt.sm ? undefined : '초기화'" aria-label="초기화"
         no-caps
         @click="onReset"
       />
@@ -34,7 +34,7 @@
 
     <!-- ── 행 2: 상태 탭 칩 + 빠른 토글 ────────────────────────────────── -->
     <div class="sr-status-row row items-start justify-between q-mb-xs" style="gap:8px">
-      <!-- 상태 칩 (가로 스크롤) -->
+      <!-- 상태 선택 -->
       <div class="status-chips-wrap">
         <q-chip
           v-for="s in statusOptions"
@@ -44,7 +44,7 @@
           :color="tabChipColor(s)"
           :text-color="tabChipTextColor(s)"
           :outline="tabChipState(s) === 'exclude'"
-          style="margin: 2px 4px 2px 0"
+          :aria-pressed="tabChipState(s) !== 'none'"
           @click="onTabChange(s.value)"
         >
           <q-icon v-if="tabChipState(s) === 'exclude'" name="block" size="11px" class="q-mr-xs" />
@@ -56,14 +56,13 @@
       </div>
 
       <!-- 빠른 토글: 긴급 / 지연 / 내 담당 -->
-      <div class="sr-quick-filters row no-wrap" style="gap:4px; flex-shrink:0; padding-top:2px">
+      <div class="sr-quick-filters row no-wrap" style="gap:4px; flex-shrink:0;">
         <q-chip
           clickable dense
           :class="['sr-quick-filter-chip', { 'sr-quick-filter-chip--active': localFilter.isUrgent }]"
           :color="localFilter.isUrgent ? 'negative' : 'grey-2'"
           :text-color="localFilter.isUrgent ? 'white' : 'grey-7'"
           icon="priority_high"
-          style="margin:2px"
           @click="onToggle('isUrgent')"
         >긴급</q-chip>
         <q-chip
@@ -72,7 +71,6 @@
           :color="localFilter.isDelayed ? 'deep-orange-7' : 'grey-2'"
           :text-color="localFilter.isDelayed ? 'white' : 'grey-7'"
           icon="schedule"
-          style="margin:2px"
           @click="onToggle('isDelayed')"
         >지연</q-chip>
         <q-chip
@@ -81,7 +79,6 @@
           :color="localFilter.myAssigned ? 'primary' : 'grey-2'"
           :text-color="localFilter.myAssigned ? 'white' : 'grey-7'"
           icon="person_pin"
-          style="margin:2px"
           @click="onToggle('myAssigned')"
         >내 담당</q-chip>
       </div>
@@ -591,18 +588,33 @@ function onToggle(key: 'isUrgent' | 'isDelayed' | 'myAssigned') {
 .status-chips-wrap {
   display: flex;
   flex-wrap: wrap;
-  flex: 1;
+  gap: 4px;
+  flex: 1 1 610px;
   min-width: 0;
 }
 
+.sr-status-row .q-chip { margin: 0; min-height: 28px; border-radius: 6px; padding: 0 8px; font-size: 12px; }
+.sr-status-row .sr-filter-status-chip--none,
+.sr-status-row .sr-quick-filter-chip:not(.sr-quick-filter-chip--active) {
+  background: var(--bo-surface-subtle) !important;
+  color: var(--bo-secondary) !important;
+}
+.sr-status-row .sr-filter-status-chip--include {
+  background: var(--bo-accent-soft) !important;
+  color: var(--bo-accent-ink) !important;
+  font-weight: 650;
+  box-shadow: inset 0 0 0 1px currentColor;
+}
 .advanced-panel {
   padding-bottom: 4px;
 }
 @media (max-width: 599px) {
-  .sr-search-row > .q-field { flex: 1 1 calc(100% - 8px); }
+  .sr-search-row > .q-field { min-width: 0; }
+  .sr-search-row > .q-btn { min-height: 38px; min-width: 36px; padding: 0; }
+  .sr-search-row > .q-btn :deep(.q-icon) { margin: 0; font-size: 18px; }
   .sr-status-row { flex-direction: column; align-items: stretch; }
   .status-chips-wrap { flex: none; width: 100%; }
   .sr-quick-filters { width: 100%; }
-  .sr-filter-bar :deep(.q-chip--dense) { min-height: 28px; }
+  .sr-status-row .q-chip { min-height: 32px; padding-inline: 5px; }
 }
 </style>

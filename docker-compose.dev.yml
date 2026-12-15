@@ -19,7 +19,6 @@ services:
       - PYTHONUNBUFFERED=1
       - MONGO_URI=mongodb://${APP_DB_USER}:${APP_DB_PASS}@mongo:27017/?authSource=${APP_DB_NAME}
       - APP_DB_NAME=${APP_DB_NAME}
-      - PILOT_ENABLED=${PILOT_ENABLED}
     volumes:
       - ./app/secret:/app/app/secret:ro
       - ./data/uploads-dev:/app/uploads
