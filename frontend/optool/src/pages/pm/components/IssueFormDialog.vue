@@ -3,19 +3,20 @@
     <PmConfirmPanel v-if="discarding" title="저장하지 않은 변경사항이 있습니다"
       message="변경사항을 저장하지 않고 돌아가시겠습니까?" action="저장 안 함"
       @cancel="cancel" @confirm="emit('update:modelValue', false)" />
-    <q-card v-show="!discarding && !(embedded && previewOpen)" class="issue-create-dialog" style="width: 1080px; max-width: 96vw">
+    <q-card v-show="!discarding && !(embedded && previewOpen)" class="issue-create-dialog">
 
       <!-- 헤더 -->
-      <q-card-section class="row items-center no-wrap q-pb-none q-pt-md q-px-lg">
+      <q-card-section class="issue-header row items-center no-wrap q-py-md q-px-lg">
         <q-btn v-if="embedded" flat dense round icon="arrow_back" class="q-mr-sm" aria-label="상세로 돌아가기" :disable="loading" @click="cancel" />
-        <div class="col">
+        <div class="col issue-heading">
           <div class="text-h6 text-weight-bold">{{ createdIssue ? '점검 작업 연결' : embedded ? '스케줄 추가' : '이슈 추가' }}</div>
-          <div class="text-caption text-grey-6 ellipsis">{{ createdIssue ? '생성된 이슈에 점검 정보를 연결합니다' : embedded ? annualWork?.name : '새 이슈를 생성합니다' }}</div>
+          <div v-if="embedded && annualWork" class="text-caption text-grey-6 ellipsis">{{ annualWork.name }}</div>
         </div>
-        <q-btn v-if="!embedded" flat round dense icon="close" :disable="loading" @click="onDialogModelUpdate(false)" />
+        <div v-if="reporterName" class="reporter ellipsis" :title="reporterName">보고자 <strong>{{ reporterName }}</strong></div>
+        <q-btn v-if="!embedded" flat round dense icon="close" class="q-ml-sm" aria-label="닫기" :disable="loading" @click="onDialogModelUpdate(false)" />
       </q-card-section>
 
-      <q-separator class="q-mt-md" />
+      <q-separator />
       <q-banner v-if="creationError" rounded class="creation-error q-mx-lg q-mt-md" role="alert">
         <template #avatar><q-icon name="error_outline" color="negative" /></template>
         <div v-if="createdIssue" class="text-weight-medium">
@@ -25,26 +26,20 @@
         <div>{{ creationError }}</div>
       </q-banner>
 
-      <!-- 폼 본문 -->
-      <q-card-section class="issue-create-body q-px-lg q-pt-sm q-pb-none">
-
-        <fieldset class="issue-fields" :disabled="loading || !!createdIssue" :inert="loading || !!createdIssue">
-        <!-- ── 기본 정보 ── -->
-        <div class="section-label q-mt-sm q-mb-sm">기본 정보</div>
-        <div style="display: flex; flex-direction: column; gap: 12px">
+      <div class="issue-create-layout">
+        <fieldset class="issue-fields issue-primary" :disabled="fieldsLocked" :inert="fieldsLocked">
           <q-input
             ref="titleInputRef"
             v-model="form.title"
             label="제목 *"
-            outlined dense hide-bottom-space
+            class="issue-title" outlined hide-bottom-space
           />
-          <div style="display: flex; gap: 12px">
+          <div class="issue-row issue-basics">
             <q-select :behavior="selectBehavior"
               v-model="form.type"
               :options="typeOptions"
               label="타입"
               outlined dense emit-value map-options
-              style="flex: 1"
             >
               <template #prepend>
                 <q-icon :name="typeIcon(form.type)" :color="typeColor(form.type)" size="18px" />
@@ -55,7 +50,6 @@
               :options="priorityOptions"
               label="우선순위"
               outlined dense emit-value map-options
-              style="flex: 1"
             >
               <template #prepend>
                 <q-icon name="flag" :color="priorityColor(form.priority)" size="18px" />
@@ -74,19 +68,15 @@
               :options="statusOptions"
               label="상태"
               outlined dense emit-value map-options
-              style="flex: 1"
             >
               <template #append><IssueStatusInfo /></template>
             </q-select>
           </div>
-        </div>
+        </fieldset>
 
-        <q-separator class="q-my-md" />
-
-        <!-- ── 담당 ── -->
-        <div class="section-label q-mb-sm">담당</div>
-        <div style="display: flex; flex-direction: column; gap: 12px">
-          <div style="display: flex; gap: 12px">
+        <aside class="issue-settings" aria-label="이슈 설정">
+          <fieldset class="issue-fields" :disabled="fieldsLocked" :inert="fieldsLocked">
+            <legend>담당 및 일정</legend>
             <q-select :behavior="selectBehavior"
               ref="assigneeSelectRef"
               v-model="form.assigneeId"
@@ -95,26 +85,13 @@
               outlined dense emit-value map-options clearable use-input input-debounce="0"
               @filter="filterMembers"
               @keydown.enter.capture="selectMemberOnEnter"
-              style="flex: 1"
             >
               <template #prepend>
                 <q-icon name="person" color="grey-6" size="18px" />
               </template>
               <template #no-option><q-item><q-item-section>일치하는 담당자가 없습니다.</q-item-section></q-item></template>
             </q-select>
-            <q-input
-              :model-value="reporterName"
-              label="보고자"
-              outlined dense readonly
-              style="flex: 1"
-            >
-              <template #prepend>
-                <q-icon name="person_outline" color="grey-6" size="18px" />
-              </template>
-            </q-input>
-          </div>
-          <div v-if="form.type !== 'EPIC'" style="display: flex; gap: 12px">
-            <q-select :behavior="selectBehavior"
+            <q-select v-if="form.type !== 'EPIC'" :behavior="selectBehavior"
               ref="epicSelectRef"
               v-model="form.epicId"
               :options="filteredEpicOptions"
@@ -122,218 +99,88 @@
               outlined dense emit-value map-options clearable use-input input-debounce="0"
               @filter="filterEpics"
               @keydown.enter.capture="selectEpicOnEnter"
-              style="flex: 1"
             >
               <template #prepend>
                 <q-icon name="bolt" color="purple" size="18px" />
               </template>
               <template #no-option><q-item><q-item-section>일치하는 Epic이 없습니다.</q-item-section></q-item></template>
             </q-select>
-            <q-input
-              v-model.number="form.storyPoints"
-              label="스토리 포인트"
-              outlined dense
-              type="number"
-              :min="0"
-              :max="999"
-              style="flex: 1"
-            >
-              <template #prepend>
-                <q-icon name="speed" color="grey-6" size="18px" />
-              </template>
-            </q-input>
-          </div>
-        </div>
-
-        <q-separator class="q-my-md" />
-
-        <!-- ── 일정 ── -->
-        <div class="section-label q-mb-sm">일정</div>
-        <div style="display: flex; gap: 12px">
-          <q-select :behavior="selectBehavior"
-            v-model="form.sprintId"
-            :options="sprintOptions"
-            label="스프린트"
-            outlined dense emit-value map-options clearable
-            style="flex: 1"
-          >
-            <template #prepend>
-              <q-icon name="loop" color="grey-6" size="18px" />
-            </template>
-          </q-select>
-          <q-input
-            v-model="form.startDate"
-            :label="form.type === 'TASK' ? '시작일 *' : '시작일'"
-            outlined dense
-            type="date"
-            stack-label
-            style="flex: 1"
-          />
-          <q-input
-            v-model="form.dueDate"
-            :label="form.type === 'TASK' ? '마감일 *' : '마감일'"
-            outlined dense
-            type="date"
-            stack-label
-            style="flex: 1"
-          />
-          <div style="flex: 0 0 auto; display: flex; align-items: center">
-            <q-checkbox v-model="form.showOnDashboard" label="대시보드 D-Day 표시" dense>
-              <q-tooltip>완료 처리 전까지 담당자 대시보드의 D-Day 카드에 마감일이 표시됩니다.</q-tooltip>
-            </q-checkbox>
-          </div>
-        </div>
-        <div style="display: flex; gap: 12px; margin-top: 12px">
-          <q-input
-            v-model.number="form.effortValue"
-            label="공수 (일)"
-            outlined dense
-            type="number"
-            :min="0"
-            step="0.001"
-            stack-label
-            style="flex: 0 0 160px"
-          />
-        </div>
-        </fieldset>
-
-        <AssetLinks :key="`${projectId}:${modelValue}`" v-model="workAssets" class="issue-work-assets" editing :disable="loading"
-          :search-assets="searchAssets"
-          hint="자산을 선택하면 해당 자산의 운영 이력에도 이슈가 표시됩니다." />
-
-        <section v-if="canInspect" class="issue-inspection" :class="{
-          'issue-inspection--enabled': inspectionEnabled,
-          'issue-inspection--dark': theme.appearanceMode === 'dark',
-        }" aria-label="서버 점검 연결">
-          <q-checkbox
-            v-model="inspectionEnabled"
-            label="서버 점검에 추가"
-            color="primary"
-            :disable="loading"
-            aria-controls="issue-inspection-options"
-            :aria-expanded="inspectionEnabled"
-          />
-          <p class="inspection-hint">이 이슈를 선택한 월의 서버 점검 작업에 추가합니다.</p>
-          <div v-if="inspectionEnabled" id="issue-inspection-options" class="issue-inspection-options">
-            <div class="inspection-month-info">
-              <InspectionMonthPicker v-model="inspectionMonth" :disable="loading" />
-              <div class="inspection-schedule">
-                <q-icon name="event_available" size="18px" />
-                <span v-if="inspectionDateLoading">점검일 확인 중…</span>
-                <span v-else-if="inspectionDate">점검 예정일 {{ inspectionDate }}</span>
-                <span v-else>선택한 월의 작업 목록에 등록됩니다.</span>
-              </div>
-              <p>{{ workAssets.length ? `선택한 자산 ${workAssets.length}개를 점검 작업에 연결합니다.` : '자산을 지정하지 않는 작업은 공통 작업으로 등록해 주세요.' }}</p>
-            </div>
-            <div v-if="workAssets.length" class="inspection-selected-servers"><q-icon name="inventory_2" size="18px" /><span>{{ workAssets.map(asset => asset.name).join(', ') }}</span></div>
-            <q-checkbox v-else v-model="inspectionCommon" label="특정 자산 없이 공통 작업으로 등록" :disable="loading" />
-          </div>
-        </section>
-
-        <fieldset class="issue-fields" :disabled="loading || !!createdIssue" :inert="loading || !!createdIssue">
-        <q-separator class="q-my-md" />
-
-        <!-- ── 기타 ── -->
-        <div class="section-label q-mb-sm">기타</div>
-        <div style="display: flex; flex-direction: column; gap: 12px; padding-bottom: 16px">
-          <q-select :behavior="selectBehavior"
-            v-model="form.labelIds"
-            :options="labelOptions"
-            label="라벨"
-            outlined dense emit-value map-options
-            multiple use-chips
-          >
-            <template #selected-item="{ opt, removeAtIndex, index }">
-              <q-chip
-                dense removable
-                :style="{ backgroundColor: labelColorMap[opt.value] ?? '#6b7280', color: '#fff' }"
-                @remove="removeAtIndex(index)"
-              >
-                {{ opt.label }}
-              </q-chip>
-            </template>
-            <template #option="{ opt, itemProps }">
-              <q-item v-bind="itemProps">
-                <q-item-section avatar>
-                  <q-badge :style="{ backgroundColor: opt.color }" :label="' '" class="q-px-sm" />
-                </q-item-section>
-                <q-item-section>{{ opt.label }}</q-item-section>
-              </q-item>
-            </template>
-          </q-select>
-          <MarkdownEditor
-            v-model="form.description"
-            label="설명"
-            :rows="5"
-          />
-
-          <!-- 첨부파일 -->
-          <div>
-            <div class="row items-center q-mb-xs">
-              <span class="section-label">첨부파일</span>
-              <q-space />
-              <q-btn
-                flat dense size="sm" icon="attach_file" label="파일 추가"
-                color="primary" @click="triggerFileInput"
-                :loading="uploadingCount > 0"
+            <div class="issue-row">
+              <q-input
+                v-model="form.startDate"
+                :label="form.type === 'TASK' ? '시작일 *' : '시작일'"
+                outlined dense
+                type="date"
+                stack-label
               />
-              <input
-                ref="fileInputRef"
-                type="file"
-                multiple
-                :accept="ATTACHMENT_ACCEPT"
-                style="display: none"
-                @change="onFilesSelected"
+              <q-input
+                v-model="form.dueDate"
+                :label="form.type === 'TASK' ? '마감일 *' : '마감일'"
+                outlined dense
+                type="date"
+                stack-label
               />
             </div>
-            <div class="text-caption text-grey-5 q-mb-xs">{{ ATTACHMENT_HINT }}</div>
-            <!-- 드롭존 (파일 없을 때) -->
+            <div class="issue-row items-center">
+              <q-input
+                v-model.number="form.effortValue"
+                label="공수 (일)"
+                outlined dense
+                type="number"
+                :min="0"
+                step="0.001"
+              />
+              <q-checkbox v-model="form.showOnDashboard" label="대시보드 D-Day 표시" dense>
+                <q-tooltip>완료 처리 전까지 담당자 대시보드의 D-Day 카드에 마감일이 표시됩니다.</q-tooltip>
+              </q-checkbox>
+            </div>
+          </fieldset>
+
+          <div ref="linksPanel" class="issue-link-settings">
+            <IssueLinkFields v-if="modelValue" :key="projectId" v-model="workAssets" v-model:enabled="inspectionEnabled"
+              v-model:month="inspectionMonth"
+              :project-id="projectId" :can-inspect="canInspect" :disable="loading" />
+          </div>
+        </aside>
+
+        <fieldset class="issue-fields issue-writing" :disabled="fieldsLocked" :inert="fieldsLocked">
+          <MarkdownEditor v-model="form.description" label="설명" :rows="5" />
+          <IssueTags :description="form.description" preview />
+          <div class="attachment-heading">
+            <span>첨부파일</span>
+            <span tabindex="0" class="file-help" :aria-label="ATTACHMENT_HINT">
+              파일당 최대 100MB <q-icon name="info_outline" size="15px" />
+              <q-tooltip>{{ ATTACHMENT_HINT }}</q-tooltip>
+            </span>
+          </div>
+          <input ref="fileInputRef" type="file" multiple :accept="ATTACHMENT_ACCEPT" hidden @change="onFilesSelected" />
+          <div v-if="attachments.length" class="attachment-list">
             <div
-              v-if="attachments.length === 0"
-              class="drop-zone"
-              :class="{ 'drop-zone--active': isDragging }"
-              @dragover.prevent="isDragging = true"
-              @dragleave.prevent="isDragging = false"
-              @drop.prevent="onDrop"
+              v-for="(att, i) in attachments"
+              :key="att.fileId"
+              class="attachment-item row items-center q-gutter-xs"
             >
-              <q-icon name="cloud_upload" size="24px" color="grey-5" />
-              <span class="text-caption text-grey-5 q-ml-xs">파일을 끌어다 놓거나 위 버튼을 클릭하세요</span>
-            </div>
-            <!-- 첨부 목록 -->
-            <div v-else class="attachment-list">
-              <div
-                v-for="(att, i) in attachments"
-                :key="att.fileId"
-                class="attachment-item row items-center q-gutter-xs"
-              >
-                <q-icon :name="fileIcon(att.contentType)" color="grey-7" size="18px" />
-                <a v-if="att.contentType.startsWith('image/')"
-                  :href="att.url" target="_blank" class="attachment-name text-caption">{{ att.originalName }}</a>
-                <span v-else class="attachment-name text-caption text-primary cursor-pointer" @click="openPreview(att)">
-                  {{ att.originalName }}
-                </span>
-                <span class="text-caption text-grey-5">({{ fmtSize(att.size) }})</span>
-                <q-space />
-                <q-btn flat dense round icon="close" size="xs" color="grey" @click="removeAttachment(i)" />
-              </div>
-              <!-- 드롭존 (파일 있을 때도 추가 가능) -->
-              <div
-                class="drop-zone drop-zone--small"
-                :class="{ 'drop-zone--active': isDragging }"
-                @dragover.prevent="isDragging = true"
-                @dragleave.prevent="isDragging = false"
-                @drop.prevent="onDrop"
-              >
-                <q-icon name="add" size="16px" color="grey-5" />
-                <span class="text-caption text-grey-5 q-ml-xs">파일 추가</span>
-              </div>
+              <q-icon :name="fileIcon(att.contentType)" color="grey-7" size="18px" />
+              <a v-if="att.contentType.startsWith('image/')"
+                :href="att.url" target="_blank" class="attachment-name text-caption">{{ att.originalName }}</a>
+              <span v-else class="attachment-name text-caption text-primary cursor-pointer" @click="openPreview(att)">
+                {{ att.originalName }}
+              </span>
+              <span class="text-caption text-grey-5">({{ fmtSize(att.size) }})</span>
+              <q-space />
+              <q-btn flat dense round icon="close" size="sm" :aria-label="att.originalName + ' 삭제'" @click="removeAttachment(i)" />
             </div>
           </div>
-
-        </div>
+          <button type="button" class="drop-zone" :class="{ 'drop-zone--active': isDragging }"
+            :disabled="uploadingCount > 0" @click="triggerFileInput" @dragover.prevent="isDragging = true"
+            @dragleave.prevent="isDragging = false" @drop.prevent="onDrop">
+            <q-spinner v-if="uploadingCount" size="18px" />
+            <q-icon v-else name="attach_file" size="18px" />
+            <span>{{ uploadingCount ? '업로드 중…' : '파일 추가' }}</span>
+            <span class="drop-hint">또는 여기에 끌어다 놓기</span>
+          </button>
         </fieldset>
-
-      </q-card-section>
+      </div>
 
       <q-separator />
 
@@ -353,33 +200,29 @@ import { ref, computed, watch, onMounted, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import DialogFrame from 'src/components/DialogFrame.vue'
 import PmConfirmPanel from './PmConfirmPanel.vue'
+import IssueTags from './IssueTags.vue'
 import MarkdownEditor from 'src/components/MarkdownEditor.vue'
 import { Dialog, Notify, type QInput, type QSelect } from 'quasar'
 import {
-  createIssue, updateIssue, searchIssueAssets, listIssues, listLabels, uploadAttachment,
+  createIssue, updateIssue, listIssues, uploadAttachment,
   ISSUE_STATUSES, STATUS_LABEL,
-  type IssueType, type IssueStatus, type IssuePriority, type Issue, type Label, type Attachment,
+  type IssueType, type IssueStatus, type IssuePriority, type Issue, type Attachment,
 } from 'src/services/pm/issue'
-import { listSprints, type Sprint } from 'src/services/pm/sprint'
 import { listProjectMembers, type ProjectMember } from 'src/services/pm/project'
 import { useAuthStore } from 'src/stores/auth'
-import { useThemeStore } from 'src/stores/theme'
 import { getErrorMessage } from 'src/utils/http/error'
 import AttachmentPreviewDialog from 'src/components/AttachmentPreviewDialog.vue'
 import IssueStatusInfo from './IssueStatusInfo.vue'
-import InspectionMonthPicker from 'src/components/inspection/InspectionMonthPicker.vue'
-import AssetLinks from 'src/components/AssetLinks.vue'
-import type { AssetCategory, AssetLink } from 'src/services/assetLinks'
-import {
-  getInspectionDate, getInspectionTasks, registerInspection, searchInspectionAssets, thisMonth,
-} from 'src/services/inspection'
+import IssueLinkFields from './IssueLinkFields.vue'
+import type { AssetLink } from 'src/services/assetLinks'
+import { thisMonth } from 'src/services/inspection'
+import { inspectionTargets, saveIssueInspection, sameAssetIds } from 'src/services/pm/issueInspection'
 
 const props = defineProps<{
   embedded?: boolean
   annualWork?: { id: string; name: string } | undefined
   modelValue: boolean
   projectId: string
-  sprintId?: string
   initialEpicId?: string | null
 }>()
 
@@ -394,40 +237,24 @@ const ATTACHMENT_ACCEPT = '.jpg,.jpeg,.png,.gif,.webp,.pdf,.doc,.docx,.xls,.xlsx
 const ATTACHMENT_HINT = '지원 형식: 이미지, PDF, 워드/엑셀/파워포인트, 한글(HWP), TXT, CSV, ZIP, MP4, HTML, LOG, JSON, XML, YAML (최대 100MB)'
 
 const auth = useAuthStore()
-const theme = useThemeStore()
 const router = useRouter()
 const loading = ref(false)
+let dismissSuccess: (() => void) | undefined
 const createdIssue = ref<Issue | null>(null)
 const creationError = ref('')
 const canInspect = computed(() => !!(auth.me?.isAdmin || auth.me?.permissions?.includes('server_check')))
 const inspectionEnabled = ref(false)
 const inspectionMonth = ref(thisMonth())
-const inspectionCommon = ref(false)
 const workAssets = ref<AssetLink[]>([])
-const searchAssets = (search: string, category?: AssetCategory) => searchIssueAssets(props.projectId, search, category)
-watch(() => workAssets.value.length, length => { if (length) inspectionCommon.value = false })
-const workAssetsChanged = computed(() => !!createdIssue.value && JSON.stringify((createdIssue.value.linkedAssets || []).map(asset => asset.id).sort()) !== JSON.stringify(workAssets.value.map(asset => asset.id).sort()))
-const inspectionDate = ref('')
-const inspectionDateLoading = ref(false)
+const fieldsLocked = computed(() => loading.value || !!createdIssue.value)
+const linksPanel = ref<HTMLElement>()
+function showLinkSettings() {
+  void nextTick(() => linksPanel.value?.scrollIntoView({ block: 'nearest' }))
+}
+const workAssetsChanged = computed(() => !!createdIssue.value && !sameAssetIds(createdIssue.value.linkedAssets ?? [], workAssets.value))
 const submitLabel = computed(() => {
   if (createdIssue.value) return inspectionEnabled.value ? '점검 연결 재시도' : workAssetsChanged.value ? '자산 연결 저장' : '닫기'
   return inspectionEnabled.value ? '이슈 및 점검 작업 추가' : props.embedded ? '스케줄 추가' : '이슈 추가'
-})
-let inspectionDateRequest = 0
-watch([inspectionEnabled, inspectionMonth, () => props.modelValue], async () => {
-  const token = ++inspectionDateRequest
-  inspectionDate.value = ''
-  inspectionDateLoading.value = false
-  if (!props.modelValue || !inspectionEnabled.value || !canInspect.value) return
-  inspectionDateLoading.value = true
-  try {
-    const date = await getInspectionDate(inspectionMonth.value)
-    if (token === inspectionDateRequest) inspectionDate.value = date
-  } catch {
-    // 점검일은 참고 정보이며, 월과 대상 자산으로 등록할 수 있다.
-  } finally {
-    if (token === inspectionDateRequest) inspectionDateLoading.value = false
-  }
 })
 const titleInputRef = ref<QInput | null>(null)
 
@@ -437,8 +264,6 @@ const titleInputRef = ref<QInput | null>(null)
 function onDialogShow() {
   void nextTick(() => titleInputRef.value?.focus())
 }
-const sprints = ref<Sprint[]>([])
-const labelsData = ref<Label[]>([])
 const members = ref<ProjectMember[]>([])
 const epics = ref<Issue[]>([])
 const attachments = ref<Attachment[]>([])
@@ -453,12 +278,9 @@ const form = ref<{
   type: IssueType
   priority: IssuePriority
   status: IssueStatus
-  sprintId: string | null
   assigneeId: string | null
   epicId: string | null
-  storyPoints: number | null
   effortValue: number | null
-  labelIds: string[]
   description: string
   startDate: string
   dueDate: string
@@ -468,12 +290,9 @@ const form = ref<{
   type: 'TASK',
   priority: 'MEDIUM',
   status: 'BACKLOG',
-  sprintId: props.sprintId ?? null,
   assigneeId: null,
   epicId: null,
-  storyPoints: null,
   effortValue: null,
-  labelIds: [],
   description: '',
   startDate: '',
   dueDate: '',
@@ -495,7 +314,6 @@ const priorityOptions = [
 ]
 
 const statusOptions = ISSUE_STATUSES.map(s => ({ label: STATUS_LABEL[s], value: s }))
-const sprintOptions = ref<{ label: string; value: string }[]>([])
 
 const memberOptions = computed(() =>
   members.value.map(m => ({
@@ -563,13 +381,6 @@ function selectEpicOnEnter(event: KeyboardEvent) {
   epicSelectRef.value?.updateInputValue('', true)
   epicSelectRef.value?.hidePopup()
 }
-const labelOptions = computed(() =>
-  labelsData.value.map(l => ({ label: l.name, value: l.id, color: l.color }))
-)
-const labelColorMap = computed(() =>
-  Object.fromEntries(labelsData.value.map(l => [l.id, l.color]))
-)
-
 function typeIcon(t: IssueType) {
   return { EPIC: 'bolt', STORY: 'menu_book', TASK: 'check_box_outline_blank', BUG: 'bug_report', SUB_TASK: 'radio_button_checked' }[t] ?? 'check_box_outline_blank'
 }
@@ -581,34 +392,27 @@ function priorityColor(p: IssuePriority) {
 }
 
 onMounted(() => {
-  void listSprints(props.projectId).then(sp => {
-    sprints.value = sp
-    sprintOptions.value = sp.map(s => ({ label: s.name, value: s.id }))
-  }).catch(() => undefined)
-  void listLabels(props.projectId).then(lbls => { labelsData.value = lbls }).catch(() => undefined)
   void listProjectMembers(props.projectId).then(mems => { members.value = mems }).catch(() => undefined)
   void listIssues(props.projectId, { type: 'EPIC' }).then(eps => { epics.value = eps }).catch(() => undefined)
 })
 
 watch(() => props.modelValue, async (open) => {
   if (open) {
+    dismissSuccess?.()
+    dismissSuccess = undefined
     createdIssue.value = null
     creationError.value = ''
     inspectionEnabled.value = false
     inspectionMonth.value = thisMonth()
-    inspectionCommon.value = false
     workAssets.value = []
     form.value = {
       title: props.annualWork?.name ?? '',
       type: 'TASK',
       priority: 'MEDIUM',
-      status: props.sprintId ? 'TODO' : 'BACKLOG',
-      sprintId: props.sprintId ?? null,
+      status: 'BACKLOG',
       assigneeId: null,
       epicId: props.initialEpicId ?? null,
-      storyPoints: null,
       effortValue: null,
-      labelIds: [],
       description: '',
       startDate: '',
       dueDate: '',
@@ -737,18 +541,16 @@ async function submit() {
     return
   }
   const addInspection = canInspect.value && inspectionEnabled.value
-  if (addInspection && (!/^20\d{2}-(0[1-9]|1[0-2])$/.test(inspectionMonth.value) || (!inspectionCommon.value && !workAssets.value.length))) {
-    Notify.create({ type: 'warning', message: '점검 월과 자산을 선택하거나 공통 작업으로 지정해 주세요.' })
+  if (addInspection && !/^20\d{2}-(0[1-9]|1[0-2])$/.test(inspectionMonth.value)) {
+    showLinkSettings()
+    Notify.create({ type: 'warning', message: '점검 월을 선택해 주세요.' })
     return
   }
   loading.value = true
   creationError.value = ''
   try {
     const assetIds = workAssets.value.map(a => a.id)
-    if (addInspection && assetIds.length) {
-      const available = new Set((await searchInspectionAssets('', assetIds)).map(a => a.id))
-      if (assetIds.some(id => !available.has(id))) throw new Error('선택한 자산 중 삭제된 항목이 있습니다. 자산을 다시 선택해 주세요.')
-    }
+    const targets = addInspection ? await inspectionTargets(assetIds) : null
     if (!createdIssue.value) {
       const created = await createIssue(props.projectId, {
         ...(props.annualWork ? { annual_work_id: props.annualWork.id } : {}),
@@ -756,12 +558,9 @@ async function submit() {
         type: form.value.type,
         priority: form.value.priority,
         status: form.value.status,
-        ...(form.value.sprintId ? { sprint_id: form.value.sprintId } : {}),
         ...(form.value.assigneeId ? { assignee_id: form.value.assigneeId } : {}),
         ...(form.value.epicId ? { epic_id: form.value.epicId } : {}),
-        ...(form.value.storyPoints != null ? { story_points: form.value.storyPoints } : {}),
-        ...(form.value.effortValue != null ? { effort_md: `${form.value.effortValue} 일` } : {}),
-        ...(form.value.labelIds.length ? { label_ids: form.value.labelIds } : {}),
+        ...(typeof form.value.effortValue === 'number' ? { effort_md: `${form.value.effortValue} 일` } : {}),
         ...(form.value.description ? { description: form.value.description } : {}),
         ...(form.value.startDate ? { start_date: new Date(form.value.startDate).toISOString() } : {}),
         ...(form.value.dueDate ? { due_date: new Date(form.value.dueDate).toISOString() } : {}),
@@ -781,31 +580,17 @@ async function submit() {
       createdIssue.value = await updateIssue(props.projectId, createdIssue.value.id, { asset_ids: assetIds })
       emit('updated', createdIssue.value)
     }
-    if (addInspection) {
-      const payload = {
+    if (targets) {
+      await saveIssueInspection({
         month: inspectionMonth.value,
         issue_id: createdIssue.value.id,
-        asset_ids: assetIds,
-        common: inspectionCommon.value,
-      }
-      try {
-        await registerInspection(payload)
-      } catch (error) {
-        // 응답만 유실된 경우에는 같은 이슈·월·대상이 이미 저장되었는지 확인한다.
-        const existing = await getInspectionTasks(payload.month, {
-          include_overdue: false,
-          issue_id: payload.issue_id,
-        }).catch(() => null)
-        const linked = existing?.items.some(t => t.issueId === payload.issue_id && t.month === payload.month
-          && t.state === 'ACTIVE' && t.common === payload.common
-          && t.assets.length === assetIds.length && t.assets.every(a => assetIds.includes(a.id)))
-        if (!linked) throw error
-      }
+        ...targets,
+      })
     }
     emit('update:modelValue', false)
     const savedMonth = inspectionMonth.value
     const savedIssueId = createdIssue.value.id
-    Notify.create({
+    dismissSuccess = Notify.create({
       type: 'positive',
       message: addInspection ? `${Number(savedMonth.slice(5))}월 서버 점검에 이슈를 추가했습니다.` : '이슈가 추가되었습니다.',
       ...(addInspection ? {
@@ -816,6 +601,7 @@ async function submit() {
       } : {}),
     })
   } catch (e) {
+    if (addInspection || workAssetsChanged.value) showLinkSettings()
     creationError.value = getErrorMessage(e, '저장하지 못했습니다. 다시 시도해 주세요.')
   } finally {
     loading.value = false
@@ -824,81 +610,117 @@ async function submit() {
 </script>
 
 <style scoped>
-.issue-create-dialog { display: flex; flex-direction: column; }
-.issue-create-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
-.issue-create-dialog > .q-card-actions { flex-shrink: 0; }
-.issue-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
+.issue-create-dialog {
+  display: flex;
+  flex-direction: column;
+  width: 1080px;
+  max-width: calc(100vw - 48px);
+  color: var(--bo-text);
+  font-size: 14px;
+}
+.issue-header, .issue-create-dialog > .q-card__actions { flex-shrink: 0; }
+.issue-heading { min-width: 0; }
+.issue-heading .text-h6 { line-height: 1.4; }
+.reporter { max-width: 40%; margin-left: 12px; color: var(--bo-muted); font-size: 13px; }
+.reporter strong { margin-left: 6px; color: var(--bo-secondary); font-weight: 550; }
+.creation-error { background: var(--bo-surface-subtle); color: var(--bo-danger); flex-shrink: 0; }
+
+.issue-create-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 404px;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 608px;
+  min-height: 0;
+}
+.issue-fields {
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.issue-fields > * { flex-shrink: 0; min-width: 0; }
 .issue-fields:disabled { opacity: 0.65; }
-.creation-error { background: #fff2ef; color: #9c4336; font-size: 12px; flex-shrink: 0; }
-.issue-inspection { margin-top: 18px; padding: 10px 14px; border: 1px solid #e1e7ef; border-radius: 9px; background: #f8fafc; }
-.issue-inspection--enabled { border-color: #a8c6e5; }
-.issue-inspection > .q-checkbox { font-size: 13px; font-weight: 600; color: #365778; }
-.inspection-hint { margin: 0 0 4px 40px; font-size: 12px; color: #718399; }
-.issue-inspection-options { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 24px; border-top: 1px solid #e1e7ef; padding: 18px 8px 6px; margin-top: 12px; }
-.inspection-schedule { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #526a84; margin-top: 15px; }
-.inspection-month-info p { margin: 10px 0 0; font-size: 12px; color: #718399; line-height: 1.7; }
-.inspection-selected-servers { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; line-height: 1.8; color: #526a84; overflow-wrap: anywhere; }
-.issue-inspection--dark { background: #1d2837; border-color: #3c4b5f; color: #dbe5f1; }
-.issue-inspection--dark.issue-inspection--enabled { background: #202f40; border-color: #527ba6; }
-.issue-inspection--dark > .q-checkbox,
-.issue-inspection--dark .q-checkbox__label { color: #dbe5f1; }
-.issue-inspection--dark .q-checkbox__bg { border-color: #a8b9cc; }
-.issue-inspection--dark .inspection-hint,
-.issue-inspection--dark .inspection-schedule,
-.issue-inspection--dark .inspection-month-info p,
-.issue-inspection--dark .inspection-selected-servers { color: #b8c7d8; }
-.issue-inspection--dark .issue-inspection-options { border-top-color: #3c4b5f; }
-.issue-work-assets { max-width: none; }
-@media (max-width: 700px) {
-  .issue-inspection-options { grid-template-columns: minmax(0, 1fr); gap: 18px; }
-  .inspection-hint { margin-left: 0; }
+.issue-primary { padding: 20px 24px 0; }
+.issue-title :deep(.q-field__native) { font-size: 17px; font-weight: 600; }
+.issue-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.issue-row > * { min-width: 0; }
+.issue-basics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.issue-writing { padding: 16px 24px 20px; overflow-y: auto; gap: 16px; }
+.issue-settings {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  min-width: 0;
+  padding: 20px;
+  background: var(--bo-surface-subtle);
+  border-left: 1px solid var(--bo-border);
+  overflow-y: auto;
 }
-.section-label {
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: #9e9e9e;
+.issue-settings, .issue-writing { scrollbar-width: thin; scrollbar-color: var(--bo-border-strong) transparent; }
+.issue-settings legend, .issue-writing :deep(.tui-label), .attachment-heading {
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.5;
+  color: var(--bo-text);
+  padding: 0;
+  margin: 0;
 }
+.issue-settings legend { padding-bottom: 12px; }
+.issue-writing :deep(.tui-label) { margin-bottom: 8px; }
+.issue-link-settings { padding-top: 8px; margin-top: 16px; border-top: 1px solid var(--bo-border); }
+
+.attachment-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: -8px; }
+.file-help { font-size: 12px; font-weight: 400; color: var(--bo-muted); }
 .drop-zone {
   display: flex;
+  gap: 6px;
   align-items: center;
   justify-content: center;
-  border: 1.5px dashed #ccc;
-  border-radius: 6px;
+  border: 1px dashed var(--bo-border-strong);
+  border-radius: var(--bo-control-radius);
+  background: var(--bo-surface);
   padding: 14px;
   cursor: pointer;
-  transition: border-color 0.15s, background 0.15s;
+  color: var(--bo-accent-ink);
+  font: inherit;
+  font-weight: 600;
 }
-.drop-zone--small {
-  padding: 8px;
-  margin-top: 6px;
-}
-.drop-zone--active {
-  border-color: #1976d2;
-  background: #e3f2fd;
-}
-.attachment-list {
-  border: 1px solid #e0e0e0;
-  border-radius: 6px;
-  overflow: hidden;
-}
-.attachment-item {
-  padding: 6px 10px;
-  border-bottom: 1px solid #f0f0f0;
-}
-.attachment-item:last-of-type {
-  border-bottom: none;
-}
+.drop-zone:hover, .drop-zone--active { border-color: var(--bo-accent-ink); background: var(--bo-accent-soft); }
+.drop-hint { font-size: 13px; color: var(--bo-muted); font-weight: 400; }
+.attachment-list { border: 1px solid var(--bo-border); border-radius: var(--bo-control-radius); }
+.attachment-item { padding: 6px 10px; }
+.attachment-item + .attachment-item { border-top: 1px solid var(--bo-border); }
 .attachment-name {
-  color: #1976d2;
+  color: var(--bo-accent-ink);
   text-decoration: none;
-  max-width: 260px;
+  max-width: 65%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.attachment-name:hover {
-  text-decoration: underline;
+.attachment-name:hover { text-decoration: underline; }
+@media (min-width: 980px) and (max-height: 800px) {
+  .issue-header, .issue-create-dialog > .q-card__actions { padding-block: 12px; }
+  .issue-primary { padding-top: 16px; }
+  .issue-writing { padding-block: 12px 16px; gap: 12px; }
+  .issue-settings { padding-block: 16px; }
+}
+@media (max-width: 979px) {
+  .issue-create-dialog { width: 720px; max-width: calc(100vw - 32px); }
+  .issue-create-layout { height: 78dvh; overflow-y: auto; display: block; }
+  .issue-settings, .issue-writing { padding: 16px 20px; overflow: visible; }
+  .issue-settings { background: var(--bo-surface); border: 0; padding-bottom: 0; }
+  .issue-primary { padding: 16px 20px 0; }
+}
+@media (max-width: 599px) {
+  .issue-header, .issue-primary, .issue-writing, .issue-settings { padding-inline: 16px; }
+  .issue-basics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .issue-basics > :last-child { grid-column: 1 / -1; }
+}
+@media (max-width: 379px) {
+  .issue-row { grid-template-columns: minmax(0, 1fr); }
+  .drop-hint { display: none; }
 }
 </style>

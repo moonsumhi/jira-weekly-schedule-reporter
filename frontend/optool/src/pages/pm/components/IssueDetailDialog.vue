@@ -1,6 +1,6 @@
 <template>
   <q-dialog :model-value="modelValue" :maximized="isMaximized" :full-height="!isMaximized"
-    class="issue-detail-dialog"
+    class="issue-detail-dialog" :persistent="!!assetEditor?.saving"
     :position="isMaximized ? 'standard' : 'right'"
     :transition-show="isMaximized ? 'slide-up' : 'slide-left'" :transition-hide="isMaximized ? 'slide-down' : 'slide-right'"
     @update:model-value="$emit('update:modelValue', $event)" @hide="dialogHistory.restoreScroll">
@@ -24,15 +24,15 @@
           @click="toggleDisplayMode">
           <q-tooltip>{{ isMaximized ? '오른쪽 패널로 보기' : '전체 화면으로 보기' }}</q-tooltip>
         </q-btn>
-        <q-btn flat round dense icon="close" @click="$emit('update:modelValue', false)" />
+        <q-btn flat round dense icon="close" aria-label="이슈 닫기" :disable="!!assetEditor?.saving" @click="$emit('update:modelValue', false)" />
       </q-toolbar>
 
-      <q-tabs v-if="!isMaximized" v-model="compactSection" dense align="left" class="issue-detail-compact-tabs">
+      <q-tabs v-if="usePropertyTab" v-model="compactSection" dense align="left" class="issue-detail-compact-tabs">
         <q-tab name="content" label="내용" />
         <q-tab name="properties" label="속성" />
       </q-tabs>
 
-      <div class="col issue-detail-body" :class="{ 'issue-detail-body--compact': !isMaximized, 'issue-detail-body--properties': !isMaximized && compactSection === 'properties' }">
+      <div class="col issue-detail-body" :class="{ 'issue-detail-body--compact': usePropertyTab, 'issue-detail-body--properties': usePropertyTab && compactSection === 'properties' }">
         <!-- 메인 콘텐츠 -->
         <div class="q-pa-md issue-detail-content">
           <div class="issue-detail-navigation q-mb-md">
@@ -40,12 +40,9 @@
               <q-tab name="detail" label="상세" />
               <q-tab name="history" label="변경 이력" />
             </q-tabs>
-            <InspectionLinks v-if="modelValue && localIssue && (authStore.me?.isAdmin || authStore.me?.permissions?.includes('server_check'))"
-              :key="localIssue.id" :issue-id="localIssue.id" :issue-title="localIssue.title"
-              @navigate="emit('update:modelValue', false)" />
           </div>
 
-          <q-tab-panels v-model="tab" animated>
+          <q-tab-panels v-model="tab" animated keep-alive>
             <!-- ── 상세 탭 ── -->
             <q-tab-panel name="detail" class="q-pa-none">
               <q-btn
@@ -66,9 +63,6 @@
                 @keydown.enter.prevent="saveField('title', editTitle)"
               />
 
-              <IssueAssetLinks v-if="localIssue" :key="localIssue.id" :issue="localIssue"
-                @saved="assetsSaved" @navigate="emit('update:modelValue', false)" />
-
               <!-- 연결된 SR 바로가기 -->
               <q-btn v-if="localIssue?.linkedSrId"
                 flat dense no-caps
@@ -87,10 +81,12 @@
                     <MarkdownContent v-if="editDescription?.trim()" :content="editDescription" />
                     <span v-else class="text-grey-5 text-body2">설명을 입력하세요...</span>
                   </div>
+                  <IssueTags :description="editDescription" class="q-ml-sm" @select="openTag" />
                 </template>
                 <!-- 편집 모드 -->
                 <template v-else>
                   <MarkdownEditor v-model="editDescription" :rows="5" />
+                  <IssueTags :description="editDescription" class="q-mt-sm" preview />
                   <div class="row q-gutter-xs q-mt-xs">
                     <q-btn unelevated size="sm" color="primary" label="저장" :loading="saving"
                       @click="saveField('description', editDescription).then(() => { descriptionEditing = false })" />
@@ -433,25 +429,23 @@
           </q-tab-panels>
         </div>
 
-        <!-- 사이드바 -->
-        <div class="q-pa-md bg-grey-1 sidebar-panel">
-          <div class="column q-gutter-md">
-
+        <aside class="sidebar-panel q-pa-md bg-grey-1" aria-label="이슈 속성">
+          <div class="sidebar-fields">
             <div>
               <div class="sidebar-label">상태<IssueStatusInfo /></div>
-              <q-select v-model="localStatus" :options="statusOptions" dense outlined emit-value map-options
+              <q-select v-model="localStatus" aria-label="상태" :options="statusOptions" dense outlined emit-value map-options
                 @update:model-value="patchField('status', $event)" />
             </div>
 
             <div>
               <div class="sidebar-label">타입</div>
-              <q-select v-model="localType" :options="typeOptions" dense outlined emit-value map-options
+              <q-select v-model="localType" aria-label="타입" :options="typeOptions" dense outlined emit-value map-options
                 @update:model-value="onTypeChange" />
             </div>
 
             <div>
               <div class="sidebar-label">우선순위</div>
-              <q-select v-model="localPriority" :options="priorityOptions" dense outlined emit-value map-options
+              <q-select v-model="localPriority" aria-label="우선순위" :options="priorityOptions" dense outlined emit-value map-options
                 @update:model-value="patchField('priority', $event)" />
             </div>
 
@@ -459,7 +453,7 @@
 
             <div>
               <div class="sidebar-label">담당자<span v-if="localType === 'TASK'" class="text-negative"> *</span></div>
-              <q-select v-model="localAssigneeId" :options="memberOptions" dense outlined emit-value map-options clearable
+              <q-select v-model="localAssigneeId" aria-label="담당자" :options="memberOptions" dense outlined emit-value map-options clearable
                 @update:model-value="patchField('assignee_id', $event)">
                 <template #prepend>
                   <q-icon name="person" color="grey-6" size="18px" />
@@ -474,15 +468,9 @@
 
             <q-separator />
 
-            <div>
-              <div class="sidebar-label">스프린트</div>
-              <q-select v-model="localSprintId" :options="sprintOptions" dense outlined emit-value map-options clearable
-                @update:model-value="patchField('sprint_id', $event)" />
-            </div>
-
             <div v-if="localType !== 'EPIC'">
               <div class="sidebar-label">상위 Epic<span v-if="localType === 'TASK'" class="text-negative"> *</span></div>
-              <q-select v-model="localEpicId" :options="epicOptions" dense outlined emit-value map-options clearable
+              <q-select v-model="localEpicId" aria-label="상위 Epic" :options="epicOptions" dense outlined emit-value map-options clearable
                 @update:model-value="patchField('epic_id', $event)">
                 <template #prepend>
                   <q-icon name="bolt" color="purple" size="18px" />
@@ -490,21 +478,9 @@
               </q-select>
             </div>
 
-            <div v-if="localType !== 'EPIC'">
-              <div class="sidebar-label">스토리 포인트</div>
-              <q-input v-model.number="localStoryPoints" dense outlined type="number" :min="0" :max="999"
-                @blur="patchField('story_points', localStoryPoints)" />
-            </div>
-
             <div>
-              <div class="sidebar-label">예상 공수</div>
-              <q-input v-model.number="localEstimatedEffortValue" dense outlined type="number" :min="0" step="0.001"
-                @blur="saveEstimatedEffort" />
-            </div>
-
-            <div>
-              <div class="sidebar-label">실 공수</div>
-              <q-input v-model.number="localEffortValue" dense outlined type="number" :min="0" step="0.001"
+              <div class="sidebar-label">공수 (일)</div>
+              <q-input v-model.number="localEffortValue" aria-label="공수 (일)" dense outlined type="number" :min="0" step="0.001"
                 @blur="saveEffort" />
             </div>
 
@@ -512,13 +488,13 @@
 
             <div>
               <div class="sidebar-label">시작일<span v-if="localType === 'TASK'" class="text-negative"> *</span></div>
-              <q-input v-model="localStartDate" dense outlined type="date" stack-label
+              <q-input v-model="localStartDate" aria-label="시작일" dense outlined type="date" stack-label
                 @blur="patchField('start_date', localStartDate ? new Date(localStartDate).toISOString() : null)" />
             </div>
 
             <div>
               <div class="sidebar-label">마감일<span v-if="localType === 'TASK'" class="text-negative"> *</span></div>
-              <q-input v-model="localDueDate" dense outlined type="date" stack-label
+              <q-input v-model="localDueDate" aria-label="마감일" dense outlined type="date" stack-label
                 @blur="patchField('due_date', localDueDate ? new Date(localDueDate).toISOString() : null)" />
             </div>
 
@@ -530,36 +506,15 @@
                 <q-tooltip>완료 처리 전까지 담당자 대시보드의 D-Day 카드에 마감일이 표시됩니다.</q-tooltip>
               </q-checkbox>
             </div>
-
-            <q-separator />
-
-            <div>
-              <div class="sidebar-label">라벨</div>
-              <q-select v-model="localLabelIds" :options="labelOptions" dense outlined emit-value map-options
-                multiple use-chips @update:model-value="patchField('label_ids', $event)">
-                <template #selected-item="{ opt, removeAtIndex, index }">
-                  <q-chip dense removable
-                    :style="{ backgroundColor: labelColorMap[opt.value] ?? '#6b7280', color: '#fff' }"
-                    @remove="removeAtIndex(index)">
-                    {{ opt.label }}
-                  </q-chip>
-                </template>
-                <template #option="{ opt, itemProps }">
-                  <q-item v-bind="itemProps">
-                    <q-item-section avatar>
-                      <q-badge :style="{ backgroundColor: opt.color }" :label="' '" class="q-px-sm" />
-                    </q-item-section>
-                    <q-item-section>{{ opt.label }}</q-item-section>
-                  </q-item>
-                </template>
-              </q-select>
-            </div>
-
-            <q-separator />
-
-            <q-btn flat dense color="negative" icon="delete" label="이슈 삭제" @click="confirmDelete" />
           </div>
-        </div>
+
+          <IssueAssetLinks v-if="modelValue && localIssue" ref="assetEditor" :key="localIssue.id" :issue="localIssue"
+            @saved="assetsSaved" @navigate="emit('update:modelValue', false)" />
+
+          <div class="sidebar-delete">
+            <q-btn flat dense color="negative" icon="delete" label="이슈 삭제" :disable="!!assetEditor?.saving" @click="confirmDelete" />
+          </div>
+        </aside>
       </div>
     </q-card>
     <AttachmentPreviewDialog v-model="previewOpen" :attachment="previewAttachment" />
@@ -568,6 +523,8 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, defineComponent, h, onBeforeUnmount, type PropType } from 'vue'
+import IssueTags from './IssueTags.vue'
+import { tagLocation } from 'src/utils/pm/issueTags'
 import MarkdownEditor from 'src/components/MarkdownEditor.vue'
 import MarkdownContent from 'src/components/MarkdownContent.vue'
 import { useRouter, onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
@@ -599,28 +556,26 @@ const CommentAttachments = defineComponent({
     )
   },
 })
-import { Notify, Dialog } from 'quasar'
+import { Notify, Dialog, useQuasar } from 'quasar'
 import {
   updateIssue, deleteIssue, listIssues, createIssue, getIssue,
   listComments, createComment, deleteComment, toggleCommentReaction,
   uploadAttachment,
-  getIssueHistory, listLabels,
+  getIssueHistory,
   ISSUE_STATUSES, STATUS_LABEL, STATUS_COLOR,
   TYPE_ICON,
   type Issue, type IssueStatus, type IssueType, type IssuePriority,
-  type IssueComment, type IssueHistory, type Label, type Attachment,
+  type IssueComment, type IssueHistory, type Attachment,
   type CommentReaction,
 } from 'src/services/pm/issue'
 import MentionInput from 'components/MentionInput.vue'
 import MentionContent from 'components/MentionContent.vue'
 import type { MentionUser } from 'src/services/mention'
-import { listSprints, type Sprint } from 'src/services/pm/sprint'
 import { listProjectMembers, type ProjectMember } from 'src/services/pm/project'
 import { getErrorMessage } from 'src/utils/http/error'
 import { fmtDatetimeKst } from 'src/utils/time/kst'
 import { useAuthStore } from 'src/stores/auth'
 import { downloadAttachment } from 'src/utils/attachment'
-import InspectionLinks from 'src/components/inspection/InspectionLinks.vue'
 import AttachmentPreviewDialog from 'src/components/AttachmentPreviewDialog.vue'
 import IssueStatusInfo from './IssueStatusInfo.vue'
 import IssueAssetLinks from './IssueAssetLinks.vue'
@@ -651,8 +606,18 @@ onBeforeRouteLeave(closeBeforeNavigation)
 onBeforeRouteUpdate(closeBeforeNavigation)
 onBeforeUnmount(() => dialogHistory.dispose())
 const tab = ref('detail')
+const assetEditor = ref<InstanceType<typeof IssueAssetLinks>>()
 const isMaximized = ref(true)
+const $q = useQuasar()
+const usePropertyTab = computed(() => !isMaximized.value || $q.screen.width < 768)
 const compactSection = ref<'content' | 'properties'>('content')
+
+async function openTag(tag: string) {
+  if (assetEditor.value?.saving) return
+  const target = tagLocation(props.projectId, tag)
+  await closeBeforeNavigation()
+  await router.push(target)
+}
 
 async function openLinkedSr() {
   const srId = localIssue.value?.linkedSrId
@@ -824,21 +789,15 @@ async function toggleReaction(commentId: string, emoji: string) {
     Notify.create({ type: 'negative', message: getErrorMessage(e, '반응 처리 실패') })
   }
 }
-const sprints = ref<Sprint[]>([])
 const members = ref<ProjectMember[]>([])
-const labelsData = ref<Label[]>([])
 const epics = ref<Issue[]>([])
 
 const localIssue = ref<Issue | null>(null)
 const localStatus = ref<IssueStatus>('BACKLOG')
 const localType = ref<IssueType>('TASK')
 const localPriority = ref<IssuePriority>('MEDIUM')
-const localSprintId = ref<string | null>(null)
-const localLabelIds = ref<string[]>([])
 const localAssigneeId = ref<string | null>(null)
 const localEpicId = ref<string | null>(null)
-const localStoryPoints = ref<number | null>(null)
-const localEstimatedEffortValue = ref<number | null>(null)
 const localEffortValue = ref<number | null>(null)
 const localStartDate = ref('')
 const localDueDate = ref('')
@@ -886,7 +845,7 @@ const FIELD_LABEL: Record<string, string> = {
   due_date: '마감일',
   story_points: '스토리 포인트',
   estimated_effort_md: '예상 공수',
-  effort_md: '실 공수',
+  effort_md: '공수',
   comment: '댓글',
 }
 
@@ -905,7 +864,6 @@ const priorityOptions = [
   { label: '낮음', value: 'LOW' },
   { label: '최저', value: 'LOWEST' },
 ]
-const sprintOptions = computed(() => sprints.value.map(s => ({ label: s.name, value: s.id })))
 const memberOptions = computed(() => {
   const opts = members.value.map(m => ({ label: m.userName || m.userEmail, value: m.userId }))
   // 멤버 목록 로드 실패 시에도 현재 담당자는 이름으로 표시
@@ -922,8 +880,6 @@ const epicOptions = computed(() =>
     .sort((a, b) => (a.number ?? 0) - (b.number ?? 0))
     .map(e => ({ label: `#${e.number} ${e.title}`, value: e.id }))
 )
-const labelOptions = computed(() => labelsData.value.map(l => ({ label: l.name, value: l.id, color: l.color })))
-const labelColorMap = computed(() => Object.fromEntries(labelsData.value.map(l => [l.id, l.color])))
 
 function parseEffortToDays(effortMd: string | null | undefined): number | null {
   if (!effortMd) return null
@@ -945,16 +901,12 @@ async function loadIssueContent(issue: Issue) {
   localStatus.value = issue.status
   localType.value = issue.type
   localPriority.value = issue.priority
-  localSprintId.value = issue.sprintId
-  localLabelIds.value = [...(issue.labelIds ?? [])]
   localAssigneeId.value = issue.assigneeId
   localEpicId.value = issue.epicId
-  localStoryPoints.value = issue.storyPoints
-  localEstimatedEffortValue.value = parseEffortToDays(issue.estimatedEffortMd)
   localEffortValue.value = parseEffortToDays(issue.effortMd)
   localStartDate.value = issue.startDate?.slice(0, 10) ?? ''
   localDueDate.value = issue.dueDate?.slice(0, 10) ?? ''
-  localShowOnDashboard.value = issue.showOnDashboard
+  localShowOnDashboard.value = !!issue.showOnDashboard
   editTitle.value = issue.title
   editDescription.value = issue.description ?? ''
   descriptionEditing.value = false
@@ -962,12 +914,10 @@ async function loadIssueContent(issue: Issue) {
   replyingTo.value = null
 
   epicTasks.value = []
-  const [cmtsR, histR, subsR, spR, lblsR, memsR, epsR, epicTasksR] = await Promise.allSettled([
+  const [cmtsR, histR, subsR, memsR, epsR, epicTasksR] = await Promise.allSettled([
     listComments(props.projectId, issue.id),
     getIssueHistory(props.projectId, issue.id),
     listIssues(props.projectId, { parent_issue_id: issue.id, type: 'SUB_TASK' }),
-    listSprints(props.projectId),
-    listLabels(props.projectId),
     listProjectMembers(props.projectId),
     listIssues(props.projectId, { type: 'EPIC' }),
     issue.type === 'EPIC' ? listIssues(props.projectId, { epic_id: issue.id, type: 'TASK' }) : Promise.resolve([]),
@@ -985,8 +935,6 @@ async function loadIssueContent(issue: Issue) {
         return a.startDate.localeCompare(b.startDate)
       })
   }
-  if (spR.status === 'fulfilled') sprints.value = spR.value
-  if (lblsR.status === 'fulfilled') labelsData.value = lblsR.value
   if (memsR.status === 'fulfilled') members.value = memsR.value
   if (epsR.status === 'fulfilled') epics.value = epsR.value
   if (epicTasksR.status === 'fulfilled') epicTasks.value = epicTasksR.value
@@ -1059,6 +1007,7 @@ async function submitSubTask() {
 watch(() => props.modelValue, (open) => {
   if (open && props.issue) {
     issueStack.value = []
+    compactSection.value = 'content'
     tab.value = 'detail'
     void loadIssueContent(props.issue).then(async () => {
       if (props.initialCommentId) {
@@ -1160,15 +1109,8 @@ function historyAction(h: IssueHistory): string {
 }
 
 function saveEffort() {
-  const val = localEffortValue.value != null ? `${localEffortValue.value} 일` : null
+  const val = typeof localEffortValue.value === 'number' ? `${localEffortValue.value} 일` : null
   void patchField('effort_md', val)
-}
-
-function saveEstimatedEffort() {
-  const val = localEstimatedEffortValue.value != null
-    ? String(localEstimatedEffortValue.value) + ' 일'
-    : null
-  void patchField('estimated_effort_md', val)
 }
 
 function taskRequiredFields(): string[] {
@@ -1224,7 +1166,6 @@ async function patchField(field: string, value: unknown) {
       localStatus.value = localIssue.value.status
       localType.value = localIssue.value.type
       localPriority.value = localIssue.value.priority
-      localSprintId.value = localIssue.value.sprintId
       localAssigneeId.value = localIssue.value.assigneeId
       localEpicId.value = localIssue.value.epicId
       localStartDate.value = localIssue.value.startDate?.slice(0, 10) ?? ''
@@ -1323,7 +1264,7 @@ function confirmDelete() {
 </script>
 
 <style scoped>
-.issue-detail-body { position: relative; overflow: hidden; min-height: 0; }
+.issue-detail-body { --sidebar-width: 320px; position: relative; overflow: hidden; min-height: 0; }
 .issue-detail-header { min-height: 76px; padding: 10px 18px; gap: 4px; flex-shrink: 0; background: var(--bo-surface); color: var(--bo-text); border-bottom: 1px solid var(--bo-border); }
 .issue-detail-heading { min-width: 0; }
 .issue-detail-heading-meta { display: flex; align-items: center; gap: 6px; min-height: 22px; color: var(--bo-muted); font-size: 12px; font-weight: 600; }
@@ -1339,14 +1280,34 @@ function confirmDelete() {
 .issue-detail-body--compact .sidebar-panel { display: none; }
 .issue-detail-body--compact.issue-detail-body--properties .issue-detail-content { display: none; }
 .issue-detail-body--compact.issue-detail-body--properties .sidebar-panel { display: block; }
-.issue-detail-content { position: absolute; inset: 0 320px 0 0; overflow-y: auto; overflow-x: hidden; }
-.sidebar-panel { position: absolute; inset: 0 0 0 auto; width: 320px; overflow-y: auto; overflow-x: hidden; border-left: 1px solid #e0e0e0; }
+.issue-detail-content { position: absolute; inset: 0 var(--sidebar-width) 0 0; overflow-y: auto; overflow-x: hidden; }
+.sidebar-panel {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: var(--sidebar-width);
+  overflow-y: auto;
+  overflow-x: hidden;
+  border-left: 1px solid var(--bo-border);
+}
+.sidebar-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.sidebar-label {
+  margin-bottom: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--bo-muted);
+}
+.sidebar-fields :deep(.q-select .q-field__native > span) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sidebar-panel > .issue-asset-links, .sidebar-delete {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--bo-border);
+}
+.sidebar-delete { text-align: center; }
 .issue-detail-navigation { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .issue-detail-navigation > .q-tabs { min-width: 0; }
 @media (max-width: 767px) {
-  .issue-detail-body { overflow-y: auto; }
-  .issue-detail-content { position: static; overflow: visible; }
-  .sidebar-panel { position: static; width: auto; overflow: visible; border-left: 0; border-top: 1px solid #e0e0e0; }
   .issue-detail-navigation { flex-wrap: wrap; gap: 8px; }
 }
 .emoji-pick-btn { font-size: 18px; min-width: 32px; }
@@ -1365,31 +1326,6 @@ function confirmDelete() {
 .inline-field :deep(.q-field__control:hover),
 .inline-field :deep(.q-field__control:focus-within) {
   background: rgba(0, 0, 0, 0.04);
-}
-/* 긴 셀렉트 라벨(에픽 제목 등)이 사이드바 폭을 밀어내지 못하도록 고정 */
-.sidebar-panel .column > div,
-.sidebar-panel .column > * {
-  min-width: 0;
-  max-width: 100%;
-}
-.sidebar-panel :deep(.q-field) {
-  max-width: 100%;
-}
-.sidebar-panel :deep(.q-field__native) {
-  overflow: hidden;
-}
-.sidebar-panel :deep(.q-field__native > span) {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.sidebar-label {
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: #9e9e9e;
-  margin-bottom: 4px;
 }
 .reply-item {
   border-left: 2px solid #e0e0e0;

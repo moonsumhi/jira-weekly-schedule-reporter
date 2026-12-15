@@ -1,5 +1,5 @@
 import { api } from 'src/boot/axios'
-import type { AssetCategory, AssetLink } from '../assetLinks'
+import type { AssetLink } from '../assetLinks'
 
 export type IssueType = 'EPIC' | 'STORY' | 'TASK' | 'BUG' | 'SUB_TASK'
 export type IssueStatus = 'BACKLOG' | 'TODO' | 'IN_PROGRESS' | 'IMPLEMENTED' | 'DONE'
@@ -151,8 +151,8 @@ export type IssueCreate = {
 
 export type IssuePatch = Partial<IssueCreate & { order: number }>
 
-export async function searchIssueAssets(projectId: string, search = '', category?: AssetCategory) {
-  return (await api.get<AssetLink[]>(`/pm/projects/${projectId}/asset-options`, { params: { search, category } })).data
+export async function searchIssueAssets(projectId: string, search = '') {
+  return (await api.get<AssetLink[]>(`/pm/projects/${projectId}/asset-options`, { params: { search } })).data
 }
 
 export type MentionedUser = {
@@ -193,13 +193,6 @@ export type IssueHistory = {
   oldValue: string | null
   newValue: string | null
   createdAt: string
-}
-
-export type Label = {
-  id: string
-  project_id: string
-  name: string
-  color: string
 }
 
 export type IssueFilter = {
@@ -314,25 +307,6 @@ export async function toggleCommentReaction(
 export async function getIssueHistory(projectId: string, issueId: string) {
   const { data } = await api.get<IssueHistory[]>(`/pm/projects/${projectId}/issues/${issueId}/history`)
   return data
-}
-
-export async function listLabels(projectId: string) {
-  const { data } = await api.get<Label[]>(`/pm/projects/${projectId}/labels`)
-  return data
-}
-
-export async function createLabel(projectId: string, payload: { name: string; color: string }) {
-  const { data } = await api.post<Label>(`/pm/projects/${projectId}/labels`, payload)
-  return data
-}
-
-export async function updateLabel(projectId: string, labelId: string, payload: { name: string; color: string }) {
-  const { data } = await api.patch<Label>(`/pm/projects/${projectId}/labels/${labelId}`, payload)
-  return data
-}
-
-export async function deleteLabel(projectId: string, labelId: string) {
-  await api.delete(`/pm/projects/${projectId}/labels/${labelId}`)
 }
 
 export async function getBoard(projectId: string, sprintId?: string) {

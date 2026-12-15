@@ -20,7 +20,7 @@
           v-model="filterSearch"
           dense
           outlined
-          placeholder="이슈 제목, 이슈 번호 또는 SR 번호로 검색..."
+          placeholder="이슈 제목, 이슈 번호, SR 번호, #태그 검색"
           class="filter-search-input"
         >
           <template #prepend>
@@ -192,6 +192,24 @@
           </q-menu>
         </q-chip>
 
+        <q-chip v-if="tagIndex.groups.length" clickable size="sm" class="filter-chip tag-picker"
+          :outline="!activeTag" :color="activeTag ? 'primary' : undefined" :text-color="activeTag ? 'white' : 'grey-8'"
+          aria-label="태그별 이슈 보기">
+          <q-icon name="tag" size="12px" class="q-mr-xs" />
+          <span>태그</span>
+          <q-icon name="expand_more" size="14px" class="q-ml-xs" />
+          <q-menu :offset="[0, 4]" max-height="320px" class="issue-tag-options">
+            <q-list dense>
+              <q-item v-for="group in tagIndex.groups" :key="group.name" clickable v-close-popup
+                :active="group === activeTag"
+                @click="selectTag(group.name)">
+                <q-item-section class="tag-name">#{{ group.name }}</q-item-section>
+                <q-item-section side>{{ group.count }}건</q-item-section>
+              </q-item>
+            </q-list>
+          </q-menu>
+        </q-chip>
+
         <!-- 필터 초기화 -->
         <q-btn
           v-if="hasFilter"
@@ -292,6 +310,7 @@
                   <q-item-label caption class="q-mt-xs">
                     <q-badge :color="_statusClr(epic.status)" :label="_statusLbl(epic.status)" class="q-mr-xs pm-issue-status-badge" />
                     <q-icon :name="_prioIcon(epic.priority)" :color="_prioClr(epic.priority)" size="xs" />
+                    <IssueTags :indexed="tagIndex.byIssue.get(String(epic.id))" class="q-ml-sm" compact @select="selectTag" />
                   </q-item-label>
                 </q-item-section>
                 <q-item-section side>
@@ -350,6 +369,7 @@
                           <q-item-label caption class="q-mt-xs">
                             <q-badge :color="_statusClr(main.status)" :label="_statusLbl(main.status)" class="q-mr-xs pm-issue-status-badge" />
                             <q-icon :name="_prioIcon(main.priority)" :color="_prioClr(main.priority)" size="xs" />
+                            <IssueTags :indexed="tagIndex.byIssue.get(String(main.id))" class="q-ml-sm" compact @select="selectTag" />
                             <span v-if="main.epicTitle" class="text-grey-5 q-ml-sm text-caption">{{ main.epicTitle }}</span>
                           </q-item-label>
                         </q-item-section>
@@ -403,6 +423,7 @@
                                   <q-item-label caption class="q-mt-xs">
                                     <q-badge :color="_statusClr(sub.status)" :label="_statusLbl(sub.status)" class="q-mr-xs pm-issue-status-badge" />
                                     <q-icon :name="_prioIcon(sub.priority)" :color="_prioClr(sub.priority)" size="xs" />
+                                    <IssueTags :indexed="tagIndex.byIssue.get(String(sub.id))" class="q-ml-sm" compact @select="selectTag" />
                                   </q-item-label>
                                 </q-item-section>
                                 <q-item-section side>
@@ -479,6 +500,7 @@
                     <q-item-label caption class="q-mt-xs">
                       <q-badge :color="_statusClr(main.status)" :label="_statusLbl(main.status)" class="q-mr-xs pm-issue-status-badge" />
                       <q-icon :name="_prioIcon(main.priority)" :color="_prioClr(main.priority)" size="xs" />
+                      <IssueTags :indexed="tagIndex.byIssue.get(String(main.id))" class="q-ml-sm" compact @select="selectTag" />
                     </q-item-label>
                   </q-item-section>
                   <q-item-section side>
@@ -531,6 +553,7 @@
                             <q-item-label caption class="q-mt-xs">
                             <q-badge :color="_statusClr(sub.status)" :label="_statusLbl(sub.status)" class="q-mr-xs pm-issue-status-badge" />
                               <q-icon :name="_prioIcon(sub.priority)" :color="_prioClr(sub.priority)" size="xs" />
+                              <IssueTags :indexed="tagIndex.byIssue.get(String(sub.id))" class="q-ml-sm" compact @select="selectTag" />
                             </q-item-label>
                           </q-item-section>
                           <q-item-section side>
@@ -567,6 +590,7 @@
                 <q-item-label caption class="q-mt-xs">
                   <q-badge :color="_statusClr(sub.status)" :label="_statusLbl(sub.status)" class="q-mr-xs pm-issue-status-badge" />
                   <q-icon :name="_prioIcon(sub.priority)" :color="_prioClr(sub.priority)" size="xs" />
+                  <IssueTags :indexed="tagIndex.byIssue.get(String(sub.id))" class="q-ml-sm" compact @select="selectTag" />
                 </q-item-label>
               </q-item-section>
               <q-item-section side>
@@ -610,7 +634,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, reactive, onBeforeUnmount, nextTick } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import draggable from 'vuedraggable'
 import {
   listIssues,
@@ -620,12 +644,16 @@ import {
 } from 'src/services/pm/issue'
 import { getProject, listProjectMembers, type Project, type ProjectMember } from 'src/services/pm/project'
 import IssueFormDialog from './components/IssueFormDialog.vue'
+import IssueTags from './components/IssueTags.vue'
+import { indexIssueTags } from 'src/utils/pm/issueTags'
 import IssueDetailDialog from './components/IssueDetailDialog.vue'
 import { getErrorMessage } from 'src/utils/http/error'
 import { useAuthStore } from 'src/stores/auth'
 import { backlogFilterKey, defaultBacklogFilters, hasBacklogFilters, matchesBacklogIssue, readBacklogFilters, writeBacklogFilters, type BacklogFilters } from 'src/utils/pm/backlogState'
 
 const route = useRoute()
+const router = useRouter()
+const linkedTag = computed(() => typeof route.query.tag === 'string' ? route.query.tag.trim() : '')
 const auth = useAuthStore()
 const projectId = computed(() => String(route.params.projectId ?? ''))
 const userId = computed(() => String(auth.me?.id ?? ''))
@@ -633,6 +661,7 @@ const filterScopeKey = computed(() => backlogFilterKey(userId.value, projectId.v
 
 const project  = ref<Project | null>(null)
 const allIssues = ref<Issue[]>([])
+const tagIndex = computed(() => indexIssueTags(allIssues.value))
 const members  = ref<ProjectMember[]>([])
 const loading  = ref(false)
 const loadError = ref('')
@@ -647,6 +676,10 @@ const detailDialog = ref({ open: false, issue: null as Issue | null })
 
 // ── 필터 ──────────────────────────────────────────────────────────────
 const filterSearch    = ref('')
+const activeTag = computed(() => {
+  const query = filterSearch.value.trim().normalize('NFC').toLowerCase()
+  return query.startsWith('#') ? tagIndex.value.groups.find(group => group.name.toLowerCase() === query.slice(1)) : undefined
+})
 // 상태 탭: 'DONE' = 포함, '!DONE' = 제외 (SR 관리 상태 칩과 동일한 표현)
 const filterStatusTabs = ref<string[]>([])
 const filterPriority  = ref<IssuePriority | null>(null)
@@ -669,7 +702,33 @@ function setFilters(value: BacklogFilters) {
   filterDateFrom.value = value.dateFrom; filterDateTo.value = value.dateTo
 }
 
+function selectTag(name: string) {
+  filterSearch.value = '#' + name
+}
+
+// 보드·상세에서 연 링크는 기존 필터에 가려지지 않게 하고 저장된 검색 조건도 보존한다.
+function applyTagLink(tag: string) {
+  setFilters({ ...defaultBacklogFilters(), search: '#' + tag })
+  restoredFilters.value = false
+  legacyFiltersReset.value = false
+}
+
+watch(linkedTag, (tag, previous) => {
+  if (tag) applyTagLink(tag)
+  else if (filterSearch.value === '#' + previous) {
+    setFilters(readBacklogFilters(userId.value, projectId.value, localStorage).filters)
+    restoredFilters.value = hasFilter.value
+  } else saveFilters()
+})
+watch(filterSearch, search => {
+  if (!linkedTag.value || search === '#' + linkedTag.value) return
+  const query = { ...route.query }
+  delete query.tag
+  void router.replace({ query })
+})
+
 function saveFilters() {
+  if (linkedTag.value) return
   if (readyFilterScope !== filterScopeKey.value || !userId.value || !projectId.value) return
   writeBacklogFilters(userId.value, projectId.value, filters.value, localStorage)
 }
@@ -790,7 +849,7 @@ watch(allIssues, (issues) => applyOrder(issues))
 
 // ── 필터 적용 ─────────────────────────────────────────────────────────
 function matches(issue: Issue): boolean {
-  return matchesBacklogIssue(issue, filters.value, project.value?.key)
+  return matchesBacklogIssue(issue, filters.value, project.value?.key, tagIndex.value.byIssue.get(issue.id))
 }
 const matchedCount = computed(() => allIssues.value.filter(matches).length)
 
@@ -931,9 +990,12 @@ watch([projectId, userId], () => {
   createDialog.value = { open: false, epicId: null }
   detailDialog.value = { open: false, issue: null }
   const saved = readBacklogFilters(userId.value, projectId.value, localStorage)
-  setFilters(saved.filters)
-  restoredFilters.value = hasFilter.value
-  legacyFiltersReset.value = saved.resetLegacy
+  if (linkedTag.value) applyTagLink(linkedTag.value)
+  else {
+    setFilters(saved.filters)
+    restoredFilters.value = hasFilter.value
+    legacyFiltersReset.value = saved.resetLegacy
+  }
   readyFilterScope = filterScopeKey.value
   saveFilters()
   void loadIssues()
@@ -971,6 +1033,8 @@ function onIssueDeleted(issueId: string) {
 .filter-chip { cursor: pointer; font-size: 12px; transition: opacity 0.15s; }
 .filter-chip:hover { opacity: 0.82; }
 .filter-clear-btn { font-size: 12px; border-radius: 14px; }
+
+.tag-name { min-width: 112px; max-width: min(240px, 55vw); overflow-wrap: anywhere; }
 
 /* ── 트리 행 ── */
 .backlog-tree { overflow: hidden; }

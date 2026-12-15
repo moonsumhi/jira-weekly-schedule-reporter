@@ -3,36 +3,39 @@
     <template v-if="editing">
       <div class="asset-select-fields">
         <div class="asset-select-input" :class="{ 'form-field': formStyle }">
-        <div v-if="formStyle" class="field-label">{{ label || '자산 선택' }}</div>
-        <q-select v-model="assets" :options="options" multiple use-chips use-input :outlined="!formStyle" :borderless="formStyle" dense
-          option-value="id" option-label="name" option-disable="isDeleted" input-debounce="250"
-          :class="{ 'field-input': formStyle }" :label="formStyle ? undefined : label || '자산 선택'" :aria-label="label || '자산 선택'" placeholder="자산명, 관리번호 또는 IP 검색" :disable="disable"
-          :loading="loading" :stack-label="!formStyle && expanded"
-          :max-values="100" @filter="search">
-          <template v-if="!expanded && !formStyle" #prepend><q-icon name="inventory_2" size="19px" /></template>
-          <template #option="scope">
-            <q-item v-bind="scope.itemProps">
-              <q-item-section>
-                <q-item-label>{{ scope.opt.name }}</q-item-label>
-                <q-item-label caption>{{ description(scope.opt) }}</q-item-label>
-              </q-item-section>
-            </q-item>
-          </template>
-          <template #selected-item="scope">
-            <q-chip dense removable :disable="disable" :color="scope.opt.isDeleted ? 'grey-3' : 'blue-1'"
-              :text-color="scope.opt.isDeleted ? 'grey-9' : 'blue-9'"
-              @remove="scope.removeAtIndex(scope.index)">
-              {{ scope.opt.name }}{{ scope.opt.isDeleted ? ' (삭제됨)' : '' }}
-              <q-tooltip>{{ description(scope.opt) }}</q-tooltip>
-            </q-chip>
-          </template>
-          <template #no-option><q-item><q-item-section class="text-grey-7">{{ error || '검색된 자산이 없습니다.' }}</q-item-section></q-item></template>
-        </q-select>
+          <div v-if="formStyle" class="field-label">{{ label || '자산 선택' }}</div>
+          <q-select v-model="assets" :options="options" multiple use-chips use-input :outlined="!formStyle" :borderless="formStyle" dense
+            option-value="id" option-label="name" option-disable="isDeleted" input-debounce="250"
+            :class="{ 'field-input': formStyle }" :label="formStyle ? undefined : label || '자산 선택'" :aria-label="label || '자산 선택'" placeholder="자산명, 관리번호 또는 IP 검색" :disable="disable"
+            :loading="loading" :stack-label="!formStyle && expanded"
+            :popup-content-class="hideCategory ? 'issue-asset-menu' : ''"
+            :max-values="100" @filter="search">
+            <template v-if="!expanded && !formStyle" #prepend><q-icon name="inventory_2" size="19px" /></template>
+            <template #option="scope">
+              <q-item v-bind="scope.itemProps">
+                <q-item-section>
+                  <q-item-label>{{ scope.opt.name }}</q-item-label>
+                  <q-item-label caption>{{ description(scope.opt) }}</q-item-label>
+                </q-item-section>
+              </q-item>
+            </template>
+            <template #selected-item="scope">
+              <q-chip dense removable :disable="disable" :color="scope.opt.isDeleted ? 'grey-3' : 'blue-1'"
+                :text-color="scope.opt.isDeleted ? 'grey-9' : 'blue-9'"
+                @remove="scope.removeAtIndex(scope.index)">
+                {{ scope.opt.name }}{{ scope.opt.isDeleted ? ' (삭제됨)' : '' }}
+                <q-tooltip>{{ description(scope.opt) }}</q-tooltip>
+              </q-chip>
+            </template>
+            <template #no-option><q-item><q-item-section class="text-grey-7">{{ error || '검색된 자산이 없습니다.' }}</q-item-section></q-item></template>
+          </q-select>
         </div>
-        <div v-if="!fixedCategory" class="asset-category-select" :class="{ 'form-field': formStyle }">
+        <div v-if="!hideCategory && !fixedCategory" class="asset-category-select" :class="{ 'form-field': formStyle }">
           <div v-if="formStyle" class="field-label">검색 유형</div>
           <q-select v-model="category" :options="categoryOptions" :outlined="!formStyle" :borderless="formStyle" dense emit-value map-options
-            :stack-label="!formStyle && expanded" :class="{ 'field-input': formStyle }" :label="formStyle ? undefined : expanded ? '검색 유형' : '자산 유형'" aria-label="검색 유형" :disable="disable" @update:model-value="reloadCategory" />
+            :stack-label="!formStyle && expanded" :class="{ 'field-input': formStyle }"
+            :label="formStyle ? undefined : categoryLabel" :aria-label="categoryLabel"
+            :disable="disable" @update:model-value="reloadCategory" />
         </div>
       </div>
       <div class="asset-link-hint" :class="{ 'text-negative': error }" role="status">
@@ -49,7 +52,7 @@
       <q-btn v-if="assets.length > 4" flat dense no-caps color="primary" :label="showAll ? '접기' : `나머지 ${assets.length - 4}개 보기`" :aria-expanded="showAll" @click="showAll = !showAll" />
     </div>
     <q-btn v-else-if="assets.length" flat dense no-caps icon="inventory_2" icon-right="expand_more" class="linked-assets-trigger">
-      <span class="ellipsis">연결 {{ assetNoun }} · {{ assets[0]?.name }}{{ assets.length > 1 ? ` 외 ${assets.length - 1}개` : '' }}</span>
+      <span class="ellipsis"><slot name="trigger-label">연결 {{ assetNoun }} · {{ assets[0]?.name }}{{ assets.length > 1 ? ` 외 ${assets.length - 1}개` : '' }}</slot></span>
       <q-menu :anchor="$q.screen.lt.sm ? 'bottom middle' : 'bottom left'" :self="$q.screen.lt.sm ? 'top middle' : 'top left'">
         <q-list class="linked-assets-list">
           <q-item-label header>연결된 {{ assetNoun }} {{ assets.length }}개</q-item-label>
@@ -71,6 +74,7 @@ import { useAuthStore } from 'src/stores/auth'
 import { assetCategories, type AssetCategory, type AssetLink } from 'src/services/assetLinks'
 import { getErrorMessage } from 'src/utils/http/error'
 const props = withDefaults(defineProps<{
+  hideCategory?: boolean
   editing?: boolean; disable?: boolean; label?: string; hint: string;
   expanded?: boolean; formStyle?: boolean; fixedCategory?: AssetCategory | ''; assetNoun?: string; emptyText?: string;
   searchAssets: (search: string, category?: AssetCategory) => Promise<AssetLink[]>
@@ -81,6 +85,8 @@ const router = useRouter(), auth = useAuthStore()
 const canOpenAsset = computed(() => auth.me?.isAdmin || auth.me?.permissions?.includes('asset'))
 const options = ref<AssetLink[]>([]), error = ref(''), loading = ref(false), searchValue = ref('')
 const category = ref<AssetCategory | ''>('')
+const categoryLabel = computed(() => props.expanded || props.formStyle ? '검색 유형' : '자산 유형')
+
 const showAll = ref(false)
 const categoryOptions = [{ label: '전체 자산', value: '' }, ...assetCategories.map(value => ({ label: value, value }))]
 const description = (asset: AssetLink) => [asset.category || '서버', asset.assetName !== asset.name ? asset.assetName : '', asset.ip].filter(Boolean).join(' · ')
@@ -118,6 +124,11 @@ onBeforeUnmount(() => { ++request })
 
 .asset-links { margin: 16px 0 24px; max-width: 640px; }
 .asset-select-fields { display: flex; align-items: flex-start; gap: 8px; }
+:global(.q-menu.issue-asset-menu) {
+  width: min(320px, calc(100vw - 64px));
+  overflow-wrap: anywhere;
+  position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+}
 .asset-select-input { flex: 1; min-width: 0; }
 .asset-category-select { flex: 0 0 150px; }
 @media (max-width: 599px) {

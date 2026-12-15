@@ -304,50 +304,6 @@
               </q-card-actions>
             </q-card>
 
-            <!-- 라벨 관리 -->
-            <q-card flat bordered>
-              <q-card-section class="q-pb-sm">
-                <div class="row items-center">
-                  <div class="text-subtitle1 text-weight-medium">라벨 관리</div>
-                  <q-space />
-                  <q-btn flat dense no-caps icon="add" label="새 라벨" color="primary" @click="openLabelCreate" />
-                </div>
-              </q-card-section>
-              <q-separator />
-              <q-card-section v-if="labels.length === 0" class="q-py-xl text-center text-grey-5">
-                <q-icon name="sell" size="40px" class="q-mb-sm" /><br />
-                <span class="text-body2">등록된 라벨이 없습니다.</span>
-              </q-card-section>
-              <div v-else>
-                <div
-                  v-for="(label, idx) in labels"
-                  :key="label.id"
-                >
-                  <q-separator v-if="idx > 0" />
-                  <div class="row items-center q-px-md q-py-sm label-row">
-                    <div
-                      class="label-dot q-mr-md"
-                      :style="{ backgroundColor: label.color }"
-                    />
-                    <span class="text-body2 col">{{ label.name }}</span>
-                    <q-chip
-                      dense
-                      :style="{ backgroundColor: label.color, color: '#fff' }"
-                      class="q-mr-md"
-                    >
-                      {{ label.name }}
-                    </q-chip>
-                    <q-btn flat dense round icon="edit" size="sm" color="grey-6" @click="openLabelEdit(label)">
-                      <q-tooltip>수정</q-tooltip>
-                    </q-btn>
-                    <q-btn flat dense round icon="delete_outline" size="sm" color="negative" @click="confirmDeleteLabel(label)">
-                      <q-tooltip>삭제</q-tooltip>
-                    </q-btn>
-                  </div>
-                </div>
-              </div>
-            </q-card>
-
             <!-- 위험 영역 -->
             <q-card flat class="danger-card">
               <q-card-section>
@@ -375,48 +331,6 @@
         </q-tab-panel>
       </q-tab-panels>
     </template>
-
-    <!-- ── 라벨 다이얼로그 ── -->
-    <q-dialog v-model="labelDialog.open" no-backdrop-dismiss no-route-dismiss @show="onLabelDialogShow">
-      <q-card style="min-width: 380px">
-        <q-card-section class="q-pb-sm">
-          <div class="text-h6">{{ labelDialog.id ? '라벨 수정' : '새 라벨 만들기' }}</div>
-        </q-card-section>
-        <q-separator />
-        <q-card-section class="q-gutter-md">
-          <q-input ref="labelNameInputRef" v-model="labelDialog.name" label="라벨 이름 *" outlined />
-          <div>
-            <div class="text-caption text-grey-6 q-mb-sm">색상 선택</div>
-            <div class="row q-gutter-sm">
-              <div
-                v-for="c in LABEL_COLORS"
-                :key="c"
-                class="label-color-swatch cursor-pointer"
-                :style="{ backgroundColor: c, outline: labelDialog.color === c ? '3px solid #1976d2' : '2px solid transparent' }"
-                @click="labelDialog.color = c"
-              />
-            </div>
-          </div>
-          <div class="row items-center q-gutter-sm">
-            <span class="text-caption text-grey-6">미리보기:</span>
-            <q-chip dense :style="{ backgroundColor: labelDialog.color, color: '#fff' }">
-              {{ labelDialog.name || '라벨' }}
-            </q-chip>
-          </div>
-        </q-card-section>
-        <q-separator />
-        <q-card-actions align="right" class="q-pa-md">
-          <q-btn flat label="취소" no-caps @click="labelDialog.open = false" />
-          <q-btn
-            color="primary" :label="labelDialog.id ? '저장' : '생성'"
-            :loading="labelDialog.loading"
-            :disable="!labelDialog.name"
-            no-caps
-            @click="submitLabel"
-          />
-        </q-card-actions>
-      </q-card>
-    </q-dialog>
 
     <!-- ── 멤버 추가 다이얼로그 ── -->
     <q-dialog v-model="inviteDialog.open" no-backdrop-dismiss no-route-dismiss>
@@ -466,9 +380,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, nextTick } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Notify, Dialog, type QInput } from 'quasar'
+import { Notify, Dialog } from 'quasar'
 import { useAuthStore } from 'src/stores/auth'
 import {
   getProject, listProjectMembers, addProjectMember, listProjectAccessRequests, reviewProjectAccessRequest,
@@ -479,17 +393,12 @@ import {
 } from 'src/services/pm/project'
 import { listSprints, type Sprint } from 'src/services/pm/sprint'
 import {
-  listIssues, listLabels, createLabel, updateLabel, deleteLabel,
+  listIssues,
   ISSUE_STATUSES, STATUS_LABEL, STATUS_COLOR,
-  type IssueStatus, type Label,
+  type IssueStatus,
 } from 'src/services/pm/issue'
 import { listPmUsers, type PmUser } from 'src/services/pm/organization'
 import { getErrorMessage } from 'src/utils/http/error'
-
-const LABEL_COLORS = [
-  '#ef4444', '#f97316', '#eab308', '#22c55e',
-  '#14b8a6', '#3b82f6', '#8b5cf6', '#ec4899', '#6b7280',
-]
 
 // 아바타 색상 (이름 첫 글자 기반)
 const AVATAR_COLORS = ['#7c3aed', '#0891b2', '#059669', '#d97706', '#dc2626', '#db2777']
@@ -520,7 +429,6 @@ const accessRequests = ref<ProjectAccessRequest[]>([])
 const reviewingRequestId = ref('')
 const allUsers = ref<PmUser[]>([])
 const sprints = ref<Sprint[]>([])
-const labels = ref<Label[]>([])
 const issueCounts = ref<Record<IssueStatus, number>>({ BACKLOG: 0, TODO: 0, IN_PROGRESS: 0, IMPLEMENTED: 0, DONE: 0 })
 const loading = ref(false)
 const tab = ref('overview')
@@ -582,20 +490,18 @@ const allUserOptions = computed(() => {
 onMounted(async () => {
   loading.value = true
   try {
-    const [proj, mems, users, sp, issues, lbls] = await Promise.all([
+    const [proj, mems, users, sp, issues] = await Promise.all([
       getProject(projectId),
       listProjectMembers(projectId),
       listPmUsers(),
       listSprints(projectId),
       listIssues(projectId),
-      listLabels(projectId),
     ])
     project.value = proj
     members.value = mems
     if (isAdmin.value) accessRequests.value = await listProjectAccessRequests(projectId)
     allUsers.value = users
     sprints.value = sp
-    labels.value = lbls
     editForm.value = { name: proj.name, description: proj.description ?? '' }
 
     const counts: Record<IssueStatus, number> = { BACKLOG: 0, TODO: 0, IN_PROGRESS: 0, IMPLEMENTED: 0, DONE: 0 }
@@ -631,65 +537,6 @@ async function submitEdit() {
   } finally {
     editLoading.value = false
   }
-}
-
-// ── 라벨 ──
-const labelDialog = ref({ open: false, id: '', name: '', color: '#3b82f6', loading: false })
-const labelNameInputRef = ref<QInput | null>(null)
-
-// autofocus 대신 다이얼로그 진입 트랜지션이 끝난 뒤 한 번만 포커스한다
-// (동시에 걸리면 한글 IME 조합이 깨지는 문제 방지).
-function onLabelDialogShow() {
-  void nextTick(() => labelNameInputRef.value?.focus())
-}
-
-function openLabelCreate() {
-  labelDialog.value = { open: true, id: '', name: '', color: '#3b82f6', loading: false }
-}
-function openLabelEdit(label: Label) {
-  labelDialog.value = { open: true, id: label.id, name: label.name, color: label.color, loading: false }
-}
-
-async function submitLabel() {
-  if (!labelDialog.value.name) return
-  labelDialog.value.loading = true
-  try {
-    if (labelDialog.value.id) {
-      const updated = await updateLabel(projectId, labelDialog.value.id, {
-        name: labelDialog.value.name,
-        color: labelDialog.value.color,
-      })
-      const idx = labels.value.findIndex(l => l.id === labelDialog.value.id)
-      if (idx !== -1) labels.value[idx] = updated
-    } else {
-      const created = await createLabel(projectId, { name: labelDialog.value.name, color: labelDialog.value.color })
-      labels.value.push(created)
-    }
-    labelDialog.value.open = false
-    Notify.create({ type: 'positive', message: labelDialog.value.id ? '수정되었습니다.' : '라벨이 생성되었습니다.' })
-  } catch (e) {
-    Notify.create({ type: 'negative', message: getErrorMessage(e, '저장 실패') })
-  } finally {
-    labelDialog.value.loading = false
-  }
-}
-
-function confirmDeleteLabel(label: Label) {
-  Dialog.create({
-    title: '라벨 삭제',
-    message: `"${label.name}" 라벨을 삭제하시겠습니까?`,
-    cancel: true, noBackdropDismiss: true, noRouteDismiss: true,
-  }).onOk(() => {
-    void (async () => {
-      try {
-        await deleteLabel(projectId, label.id)
-        labels.value = labels.value.filter(l => l.id !== label.id)
-        Notify.create({ type: 'positive', message: '삭제되었습니다.' })
-      } catch (e) {
-        Notify.create({ type: 'negative', message: getErrorMessage(e, '삭제 실패') })
-      }
-    })()
-  })
 }
 
 function confirmDelete() {
@@ -866,32 +713,10 @@ function confirmRemove(member: ProjectMember) {
 
 /* ── 설정 ── */
 
-/* ── 라벨 행 ── */
-.label-dot {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-.label-row:hover {
-  background: #fafafa;
-}
-
 /* ── 위험 영역 ── */
 .danger-card {
   border: 1px solid #ef9a9a !important;
   background: #fff8f8;
 }
 
-/* ── 라벨 색상 스와치 ── */
-.label-color-swatch {
-  width: 30px;
-  height: 30px;
-  border-radius: 6px;
-  outline-offset: 2px;
-  transition: transform 0.1s;
-}
-.label-color-swatch:hover {
-  transform: scale(1.15);
-}
 </style>
