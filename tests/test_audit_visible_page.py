@@ -54,7 +54,7 @@ class AuditVisiblePageTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(MongoClientManager, 'get_activity_logs_collection', return_value=logs), \
              patch.object(activity_logger, 'decode_token', return_value='user@example.com'):
             async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test',
-                                   headers={'Authorization': 'Bearer test'}) as client:
+                                   headers={'Authorization': 'Bearer test', 'X-Real-IP': '203.0.113.40'}) as client:
                 for path in ('/menus', '/boards', '/form-templates', '/spaces'):
                     response = await client.get(path)
                     self.assertEqual(response.status_code, 200)
@@ -73,6 +73,7 @@ class AuditVisiblePageTests(unittest.IsolatedAsyncioTestCase):
         ])
         self.assertEqual(entries[0]['diff'][1]['after'], '인원 현황')
         self.assertEqual(entries[1]['diff'][1]['after'], '내 SR 목록')
+        self.assertEqual([entry['client_ip'] for entry in entries], ['203.0.113.40'] * 3)
 
     def test_project_submenu_is_named_without_record_id(self):
         self.assertEqual(activity_logger._navigation_menu('/pm/projects/abc/board'), '프로젝트 > 보드')

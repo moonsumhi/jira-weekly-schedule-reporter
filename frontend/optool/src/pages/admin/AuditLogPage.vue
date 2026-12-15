@@ -53,6 +53,7 @@
             <tr class="text-left">
               <th style="width:160px">일시 (KST)</th>
               <th style="width:200px">작업자</th>
+              <th style="width:150px">접속 IP</th>
               <th style="width:100px">카테고리</th>
               <th style="min-width:150px">메뉴 위치</th>
               <th style="width:80px">액션</th>
@@ -63,20 +64,21 @@
           <tbody>
             <template v-if="loading">
               <tr>
-                <td colspan="7" class="text-center q-pa-lg">
+                <td colspan="8" class="text-center q-pa-lg">
                   <q-spinner size="32px" />
                 </td>
               </tr>
             </template>
             <template v-else-if="items.length === 0">
               <tr>
-                <td colspan="7" class="text-center text-grey-6 q-pa-lg">데이터가 없습니다.</td>
+                <td colspan="8" class="text-center text-grey-6 q-pa-lg">데이터가 없습니다.</td>
               </tr>
             </template>
             <template v-else>
               <tr v-for="item in items" :key="item.id" class="cursor-pointer row-hover" @click="openDetail(item)">
                 <td class="text-caption">{{ formatKst(item.changedAt) }}</td>
                 <td class="text-caption">{{ item.changedBy }}</td>
+                <td class="text-caption no-wrap">{{ item.clientIp || '기록 없음' }}</td>
                 <td>
                   <q-badge :color="categoryColor(item.category)" outline>{{ item.category }}</q-badge>
                 </td>
@@ -143,6 +145,12 @@
                 <q-item-section>
                   <q-item-label caption>작업자</q-item-label>
                   <q-item-label>{{ detailItem.changedBy }}</q-item-label>
+                </q-item-section>
+              </q-item>
+              <q-item>
+                <q-item-section>
+                  <q-item-label caption>접속 IP</q-item-label>
+                  <q-item-label>{{ detailItem.clientIp || '기록 없음' }}</q-item-label>
                 </q-item-section>
               </q-item>
               <q-item>
@@ -259,6 +267,7 @@ interface AuditLogItem {
   source: string
   changedAt: string
   changedBy: string
+  clientIp?: string | null
   diff: DiffItem[] | null
 }
 
@@ -389,6 +398,7 @@ async function doExport() {
     const data = rows.map((item) => ({
       '일시 (KST)': formatKst(item.changedAt),
       '작업자': item.changedBy,
+      '접속 IP': item.clientIp || '기록 없음',
       '카테고리': item.category,
       '메뉴 위치': menuLocation(item),
       '액션': item.action,
@@ -400,7 +410,7 @@ async function doExport() {
 
     const ws = XLSX.utils.json_to_sheet(data)
     ws['!cols'] = [
-      { wch: 22 }, { wch: 28 }, { wch: 16 }, { wch: 28 }, { wch: 14 }, { wch: 10 }, { wch: 60 },
+      { wch: 22 }, { wch: 28 }, { wch: 20 }, { wch: 16 }, { wch: 28 }, { wch: 14 }, { wch: 10 }, { wch: 60 },
     ]
     const wb = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(wb, ws, 'AuditLog')

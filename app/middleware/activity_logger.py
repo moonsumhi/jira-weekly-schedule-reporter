@@ -16,6 +16,7 @@ from starlette.responses import Response
 
 from app.core.security import decode_token
 from app.db.mongo import MongoClientManager
+from app.utils.ip import _get_client_ip
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +35,8 @@ def _navigation_category(page_path: str) -> Optional[str]:
         return "작업 관리"
     if page_path.startswith("/board/"):
         return "게시판"
+    if page_path == "/drive":
+        return "협업관리"
     if page_path == "/admin/menus":
         return "메뉴 관리"
     if page_path.startswith("/admin/users") or page_path == "/admin/approvals" or page_path.startswith("/account/"):
@@ -72,6 +75,7 @@ def _navigation_menu(page_path: str) -> str:
         "/admin/notices": "공지 관리", "/admin/env": "환경 설정",
         "/admin/settings": "세션 설정", "/admin/theme": "테마 설정",
         "/notifications": "알림",
+        "/drive": "문서 목록",
     }
     if page_path in exact:
         return exact[page_path]
@@ -100,7 +104,7 @@ def _navigation_menu(page_path: str) -> str:
     return "기타 화면"
 
 
-async def record_navigation(page_path: str, email: str) -> bool:
+async def record_navigation(page_path: str, email: str, client_ip: str) -> bool:
     category = _navigation_category(page_path)
     if not category:
         return False
@@ -112,6 +116,7 @@ async def record_navigation(page_path: str, email: str) -> bool:
         "source": f"NAVIGATE {page_path}",
         "changed_at": now,
         "changed_by": email,
+        "client_ip": client_ip,
         "diff": [
             {"path": "페이지", "before": None, "after": category},
             {"path": "메뉴 위치", "before": None, "after": _navigation_menu(page_path)},
@@ -122,6 +127,8 @@ async def record_navigation(page_path: str, email: str) -> bool:
 
 
 def _business_category(path: str) -> Optional[str]:
+    if re.match(r"^/drive(?:/|$)", path):
+        return "협업관리"
     if re.match(r"^/(?:admin/)?schedule/service-requests(?:/|$)", path):
         return "SR"
     if re.match(r"^/pm(?:/|$)", path):
@@ -240,6 +247,7 @@ def _match_page(path: str, query_params: dict) -> Optional[str]:
         (re.compile(r"^/(?:job|job-result|job-non-service)$"), "작업 관리"),
         (re.compile(r"^/(?:inspection|inspection-tasks|inspection-resources|monthly-inspection-reports|health-reports)$"), "서버실 점검"),
         (re.compile(r"^/inspection$"),             "서버실 점검"),
+        (re.compile(r"^/issues/today-tasks"),      "Jira 검색"),
         (re.compile(r"^/boards$"),                 "게시판"),
         (re.compile(r"^/boards/[^/]+/posts$"),     "게시판"),
         (re.compile(r"^/menus$"),                  "메뉴 관리"),
@@ -407,6 +415,7 @@ class ActivityLoggerMiddleware(BaseHTTPMiddleware):
                 "source": f"{request.method} {path}",
                 "changed_at": now,
                 "changed_by": email,
+                "client_ip": _get_client_ip(request),
                 "diff": diff,
             })
             if not mutation:

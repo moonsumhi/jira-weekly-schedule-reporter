@@ -15,6 +15,7 @@ from app.core.security import (
     create_access_token,
     decode_token,
 )
+from app.utils.ip import _get_client_ip
 router = APIRouter()
 
 
@@ -159,11 +160,7 @@ async def login(request: Request, form_data: OAuth2PasswordRequestForm = Depends
     email = form_data.username
     password = form_data.password
 
-    client_ip = (
-        request.headers.get("X-Real-IP")
-        or request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
-        or (request.client.host if request.client else "-")
-    )
+    client_ip = _get_client_ip(request)
     auth_logs = MongoClientManager.get_auth_logs_collection()
     now = datetime.now(timezone.utc)
 
@@ -172,6 +169,7 @@ async def login(request: Request, form_data: OAuth2PasswordRequestForm = Depends
             "action": action,
             "changed_at": now,
             "changed_by": actor,
+            "client_ip": client_ip,
             "diff": [{"path": "IP", "before": None, "after": client_ip},
                      {"path": "사유", "before": None, "after": reason}],
         })
@@ -206,6 +204,7 @@ async def login(request: Request, form_data: OAuth2PasswordRequestForm = Depends
         "action": "LOGIN",
         "changed_at": now,
         "changed_by": user["email"],
+        "client_ip": client_ip,
         "diff": [{"path": "IP", "before": None, "after": client_ip}],
     })
 
@@ -276,11 +275,15 @@ class PageViewRequest(BaseModel):
 
 
 @router.post("/page-view", status_code=204)
-async def page_view(body: PageViewRequest, current_user: UserPublic = Depends(get_current_user)):
+async def page_view(
+    body: PageViewRequest,
+    request: Request,
+    current_user: UserPublic = Depends(get_current_user),
+):
     """Record an actual browser navigation, independently of API data reads."""
     from app.middleware.activity_logger import record_navigation
 
-    if not await record_navigation(body.path, current_user.email):
+    if not await record_navigation(body.path, current_user.email, _get_client_ip(request)):
         raise HTTPException(status_code=422, detail="기록할 수 없는 페이지입니다.")
     return None
 
