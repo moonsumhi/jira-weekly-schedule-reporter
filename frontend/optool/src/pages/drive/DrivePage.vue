@@ -48,8 +48,8 @@
     <q-card flat bordered>
       <q-list separator>
         <q-item v-if="loading"><q-item-section><q-spinner size="24px" /></q-item-section></q-item>
-        <q-item v-else-if="filteredFolders.length === 0 && filteredDocuments.length === 0"><q-item-section class="text-grey-6 q-py-md">표시할 항목이 없습니다.</q-item-section></q-item>
-        <q-item v-for="folder in filteredFolders" :key="`folder-${folder.id}`" clickable @click="currentFolderId = folder.id">
+        <q-item v-else-if="filteredItemCount === 0"><q-item-section class="text-grey-6 q-py-md">표시할 항목이 없습니다.</q-item-section></q-item>
+        <q-item v-for="folder in pagedFolders" :key="`folder-${folder.id}`" clickable @click="currentFolderId = folder.id">
           <q-item-section avatar><q-icon name="folder" color="amber-8" /></q-item-section>
           <q-item-section>
             <q-item-label class="text-weight-medium">{{ folder.title }}</q-item-label>
@@ -62,7 +62,7 @@
             </q-btn>
           </q-item-section>
         </q-item>
-        <q-item v-for="doc in filteredDocuments" :key="doc.id" clickable @click="open(doc)">
+        <q-item v-for="doc in pagedDocuments" :key="doc.id" clickable @click="open(doc)">
           <q-item-section avatar><q-icon :name="iconFor(doc.kind)" color="primary" /></q-item-section>
           <q-item-section>
             <q-item-label class="text-weight-medium"><q-icon v-if="doc.parentId" name="subdirectory_arrow_right" />{{ doc.title }}</q-item-label>
@@ -78,6 +78,31 @@
           </q-item-section>
         </q-item>
       </q-list>
+      <div v-if="filteredItemCount" class="drive-pagination row items-center justify-between q-pa-sm">
+        <div class="text-caption text-grey-7">
+          {{ pageStart }}–{{ pageEnd }} / {{ filteredItemCount }}개
+        </div>
+        <div class="row items-center q-gutter-sm">
+          <q-select
+            v-model="rowsPerPage"
+            dense
+            outlined
+            emit-value
+            map-options
+            :options="rowsPerPageOptions"
+            label="페이지당"
+            style="min-width: 118px"
+          />
+          <q-pagination
+            v-if="pageCount > 1"
+            v-model="listPage"
+            :max="pageCount"
+            :max-pages="7"
+            direction-links
+            boundary-links
+          />
+        </div>
+      </div>
     </q-card>
 
     <q-dialog v-model="folderDialogOpen" persistent>
@@ -341,6 +366,7 @@
           <q-icon name="hub" color="primary" size="24px" /><div class="text-h6">지식 그래프</div>
           <q-space />
           <q-checkbox dense :model-value="graphSkipAnimation" label="애니메이션 생략" @update:model-value="setGraphSkipAnimation" />
+          <q-checkbox dense v-model="graphStructureVisible" label="문서 구조 보기" />
           <q-btn flat round icon="close" aria-label="닫기" @click="graphOpen = false" />
         </q-card-section>
         <q-separator />
@@ -355,10 +381,25 @@
           <span>{{ Math.round(graphZoom * 100) }}%</span>
           <q-btn flat icon="add" @click="graphZoom = Math.min(3, graphZoom + 0.2)" />
         </q-card-section>
-        <q-card-section class="col drive-graph-scroll q-pa-none">
-          <div v-if="!graphNodes.length" class="text-center q-pa-xl text-grey-6">표시할 문서가 없습니다.</div>
-          <svg v-else class="drive-graph-canvas" :class="{ 'drive-graph-canvas--skip-animation': graphSkipAnimation }" viewBox="0 0 1200 800" role="img" aria-label="협업관리 지식 그래프"
-            @pointerdown="startGraphPan" @pointermove="moveGraphPan" @pointerup="endGraphPan" @pointercancel="endGraphPan" @wheel.prevent="zoomGraphWheel">
+        <q-card-section class="col drive-graph-layout row no-wrap q-pa-none">
+          <aside v-if="graphStructureVisible" class="drive-graph-structure col-auto">
+            <div class="q-pa-md">
+              <div class="text-subtitle1 text-weight-medium">문서 구조</div>
+              <div class="text-caption text-grey-6">폴더 안의 문서를 확인하고 선택할 수 있습니다.</div>
+              <q-input v-model="graphStructureSearch" class="q-mt-sm" dense outlined clearable label="폴더·문서 찾기" />
+            </div>
+            <q-separator />
+            <div class="drive-graph-structure__tree">
+              <q-tree v-if="graphStructureNodes.length" :nodes="graphStructureNodes" node-key="id" dense default-expand-all
+                :filter="graphStructureSearch" :selected="graphStructureSelected" selection="single"
+                @update:selected="selectGraphStructureNode" />
+              <div v-else class="text-caption text-grey-6 q-pa-md">표시할 폴더와 문서가 없습니다.</div>
+            </div>
+          </aside>
+          <div class="col drive-graph-scroll q-pa-none">
+            <div v-if="!graphNodes.length" class="text-center q-pa-xl text-grey-6">표시할 문서가 없습니다.</div>
+            <svg v-else class="drive-graph-canvas" :class="{ 'drive-graph-canvas--skip-animation': graphSkipAnimation }" viewBox="0 0 1200 800" role="img" aria-label="협업관리 지식 그래프"
+              @pointerdown="startGraphPan" @pointermove="moveGraphPan" @pointerup="endGraphPan" @pointercancel="endGraphPan" @wheel.prevent="zoomGraphWheel">
             <g :transform="graphTransform">
               <line v-for="(edge, index) in graphEdges" :key="`${graphAnimationKey}-${edge.key}`" class="drive-graph-edge"
                 :class="{ 'drive-graph-edge--dimmed': edge.dimmed }"
@@ -393,7 +434,8 @@
                 </g>
               </g>
             </g>
-          </svg>
+            </svg>
+          </div>
         </q-card-section>
         <q-card-section class="row items-center q-gutter-md q-py-sm text-caption">
           <span><i class="drive-graph-legend" style="--legend-color:#4f83e6" />게시물</span>
@@ -442,6 +484,14 @@ const kindFilterOptions = [
 ]
 const documents = ref<DriveDocument[]>([])
 const folders = ref<DriveFolder[]>([])
+const listPage = ref(1)
+const rowsPerPage = ref(15)
+const rowsPerPageOptions = [
+  { label: '15개', value: 15 },
+  { label: '30개', value: 30 },
+  { label: '100개', value: 100 },
+  { label: '전체', value: 0 },
+]
 const currentFolderId = ref<string | null>(null)
 const folderDialogOpen = ref(false)
 const folderSaving = ref(false)
@@ -472,6 +522,7 @@ const viewerOpen = ref(false)
 const graphOpen = ref(false)
 const graphAnimationKey = ref(0)
 const graphSkipAnimation = ref(false)
+const graphStructureVisible = ref(false)
 const graphPreferenceUserId = computed(() => String(auth.me?.id ?? ''))
 watch(graphPreferenceUserId, (userId) => {
   if (!userId) {
@@ -496,6 +547,8 @@ function setGraphSkipAnimation(value: boolean | string | number | null) {
   }
 }
 const graphSearch = ref('')
+const graphStructureSearch = ref('')
+const graphStructureSelected = ref<string | null>(null)
 const graphSelectedTag = ref<string | null>(null)
 const graphZoom = ref(1)
 const graphPan = ref({ x: 0, y: 0 })
@@ -591,6 +644,37 @@ const filteredFolders = computed(() => folders.value.filter((folder) => {
   if (filter.value === 'shared' && !folder.isShared) return false
   return !normalizeSearch(search.value || '') || normalizeSearch(folder.title).includes(normalizeSearch(search.value))
 }))
+const filteredItemCount = computed(() => filteredFolders.value.length + filteredDocuments.value.length)
+const pageCount = computed(() => rowsPerPage.value === 0
+  ? 1
+  : Math.max(1, Math.ceil(filteredItemCount.value / rowsPerPage.value)))
+const pageStart = computed(() => filteredItemCount.value === 0
+  ? 0
+  : rowsPerPage.value === 0 ? 1 : (listPage.value - 1) * rowsPerPage.value + 1)
+const pageEnd = computed(() => rowsPerPage.value === 0
+  ? filteredItemCount.value
+  : Math.min(listPage.value * rowsPerPage.value, filteredItemCount.value))
+const pageEntries = computed(() => {
+  const entries = [
+    ...filteredFolders.value.map((item) => ({ type: 'folder' as const, item })),
+    ...filteredDocuments.value.map((item) => ({ type: 'document' as const, item })),
+  ]
+  if (rowsPerPage.value === 0) return entries
+  const start = (listPage.value - 1) * rowsPerPage.value
+  return entries.slice(start, start + rowsPerPage.value)
+})
+const pagedFolders = computed(() => pageEntries.value
+  .filter((entry): entry is Extract<(typeof pageEntries.value)[number], { type: 'folder' }> => entry.type === 'folder')
+  .map((entry) => entry.item))
+const pagedDocuments = computed(() => pageEntries.value
+  .filter((entry): entry is Extract<(typeof pageEntries.value)[number], { type: 'document' }> => entry.type === 'document')
+  .map((entry) => entry.item))
+watch([filter, kindFilter, search, currentFolderId, rowsPerPage], () => {
+  listPage.value = 1
+})
+watch(pageCount, (maxPage) => {
+  if (listPage.value > maxPage) listPage.value = maxPage
+})
 function folderPath(folder: DriveFolder): string {
   const parts = [folder.title]
   const seen = new Set([folder.id])
@@ -616,6 +700,77 @@ const tagOptions = computed(() => [...new Set(documents.value.flatMap((doc) => d
 const parentCandidates = computed(() => documents.value.filter((doc) =>
   doc.ownerId === String(auth.me?.id) && doc.id !== selected.value?.id && !isDescendant(doc, selected.value?.id ?? '')
   && (!form.value.isShared || (doc.isShared && form.value.editorIds.every((id) => doc.editorIds.includes(id))))))
+type DriveStructureNode = {
+  id: string
+  label: string
+  icon: string
+  caption?: string
+  children?: DriveStructureNode[]
+}
+const graphStructureNodes = computed<DriveStructureNode[]>(() => {
+  const folderIds = new Set(folders.value.map((folder) => folder.id))
+  const foldersByParent = new Map<string | null, DriveFolder[]>()
+  const documentsByFolder = new Map<string | null, DriveDocument[]>()
+  for (const folder of folders.value) {
+    const parentId = folder.parentId && folderIds.has(folder.parentId) ? folder.parentId : null
+    const children = foldersByParent.get(parentId) || []
+    children.push(folder)
+    foldersByParent.set(parentId, children)
+  }
+  for (const doc of documents.value) {
+    const folderId = doc.folderId && folderIds.has(doc.folderId) ? doc.folderId : null
+    const children = documentsByFolder.get(folderId) || []
+    children.push(doc)
+    documentsByFolder.set(folderId, children)
+  }
+  const processedFolders = new Set<string>()
+  const buildFolderNode = (folder: DriveFolder, ancestors = new Set<string>()): DriveStructureNode => {
+    processedFolders.add(folder.id)
+    if (ancestors.has(folder.id)) return { id: `folder:${folder.id}`, label: folder.title, icon: 'folder', caption: '폴더 연결 오류' }
+    const nextAncestors = new Set(ancestors).add(folder.id)
+    const childFolders = foldersByParent.get(folder.id) || []
+    const folderDocuments = documentsByFolder.get(folder.id) || []
+    const children = [
+      ...childFolders.map((child) => buildFolderNode(child, nextAncestors)),
+      ...folderDocuments.map((doc) => buildDocumentNode(doc)),
+    ].sort((a, b) => a.label.localeCompare(b.label, 'ko'))
+    return {
+      id: `folder:${folder.id}`,
+      label: folder.title,
+      icon: folder.isShared ? 'folder_shared' : 'folder',
+      caption: `${childFolders.length}개 폴더 · ${folderDocuments.length}개 문서`,
+      children,
+    }
+  }
+  const buildDocumentNode = (doc: DriveDocument): DriveStructureNode => ({
+    id: `document:${doc.id}`,
+    label: doc.title,
+    icon: iconFor(doc.kind),
+    caption: `${kindLabel(doc.kind)} · ${doc.isShared ? '공유' : '개인'}`,
+  })
+  const rootFolders = (foldersByParent.get(null) || []).map((folder) => buildFolderNode(folder))
+  const rootDocuments = documentsByFolder.get(null) || []
+  const children: DriveStructureNode[] = [
+    ...rootFolders,
+    ...rootDocuments.map((doc) => buildDocumentNode(doc)),
+  ]
+  const unlinkedFolders = folders.value.filter((folder) => !processedFolders.has(folder.id))
+  if (unlinkedFolders.length) {
+    children.push({
+      id: 'folder:unlinked', label: '연결되지 않은 폴더', icon: 'folder_off',
+      caption: `${unlinkedFolders.length}개 폴더`,
+      children: unlinkedFolders.map((folder) => buildFolderNode(folder)),
+    })
+  }
+  children.sort((a, b) => a.label.localeCompare(b.label, 'ko'))
+  return [{
+    id: 'drive-root',
+    label: '협업관리',
+    icon: 'folder_open',
+    caption: `${folders.value.length}개 폴더 · ${documents.value.length}개 문서`,
+    children,
+  }]
+})
 const graphDocuments = computed(() => {
   const term = normalizeSearch(graphSearch.value || '')
   if (!term) return documents.value.slice(0, 120)
@@ -938,6 +1093,8 @@ function zoomGraphWheel(event: WheelEvent) { graphZoom.value = Math.min(3, Math.
 function resetGraphView() { graphZoom.value = 1; graphPan.value = { x: 0, y: 0 } }
 function showGraph() {
   graphAnimationKey.value += 1
+  graphStructureSelected.value = null
+  graphStructureSearch.value = ''
   graphOpen.value = true
 }
 
@@ -963,6 +1120,12 @@ function filterParents(value: string, update: (callback: () => void) => void) {
   update(() => { parentOptions.value = parentCandidates.value.filter((doc) => doc.title.toLocaleLowerCase().includes(value.toLocaleLowerCase())).map((doc) => ({ label: doc.title, value: doc.id })) })
 }
 function openGraphDocument(doc: DriveDocument) { graphOpen.value = false; open(doc) }
+function selectGraphStructureNode(value: string | null) {
+  graphStructureSelected.value = value
+  if (!value?.startsWith('document:')) return
+  const doc = documents.value.find((item) => item.id === value.slice('document:'.length))
+  if (doc) openGraphDocument(doc)
+}
 
 async function load(silent = false) {
   if (!silent) loading.value = true
@@ -1439,6 +1602,8 @@ onUnmounted(() => { searchRefreshTimers.forEach(clearTimeout) })
 
 <style scoped>
 .drive-type-filter { width: 190px; min-width: 190px; }
+.drive-pagination { gap: 12px; }
+.drive-pagination > .row { flex-wrap: wrap; justify-content: flex-end; }
 .drive-editor { background: #fff; color: #182333; }
 .drive-editor--dark { background: #192435; color: #e7edf7; }
 .drive-delete-requests { width: min(900px, 96vw); max-width: 900px; max-height: 85vh; }
@@ -1458,6 +1623,12 @@ onUnmounted(() => { searchRefreshTimers.forEach(clearTimeout) })
 .drive-reference-dialog--dark .drive-reference-item--active { background: #263c5c; }
 .drive-reference-content :deep(img) { max-width: 100%; height: auto; }
 .drive-reference-content :deep(pre) { max-width: 100%; overflow-x: auto; }
+.drive-graph-layout { min-height: 0; }
+.drive-graph-structure { display: flex; flex-direction: column; width: 310px; min-width: 250px; max-width: 34vw; overflow: hidden; border-right: 1px solid rgba(128, 142, 162, .28); }
+.drive-graph-structure__tree { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 8px; }
+.drive-graph-structure__tree :deep(.q-tree__node-header-content) { min-width: 0; }
+.drive-graph-structure__tree :deep(.q-tree__node-header) { min-height: 34px; }
+.drive-editor--dark .drive-graph-structure { border-color: rgba(180, 196, 218, .2); }
 .drive-graph-scroll { min-height: 0; overflow: hidden; }
 .drive-graph-canvas { width: 100%; height: 100%; min-height: 360px; touch-action: none; cursor: grab; }
 .drive-graph-canvas:active { cursor: grabbing; }
@@ -1502,9 +1673,15 @@ onUnmounted(() => { searchRefreshTimers.forEach(clearTimeout) })
 
 @media (max-width: 700px) {
   .drive-type-filter { width: 100%; min-width: 0; }
+  .drive-pagination { align-items: flex-start; flex-direction: column; }
+  .drive-pagination > .row { width: 100%; justify-content: space-between; }
   .drive-reference-body { flex-direction: column; }
   .drive-reference-list { width: 100%; min-width: 0; max-height: 34%; }
   .drive-reference-preview { min-height: 0; }
+  .drive-graph-layout { flex-direction: column; }
+  .drive-graph-structure { width: auto; min-width: 0; max-width: none; max-height: 36%; min-height: 190px; border-right: 0; border-bottom: 1px solid rgba(128, 142, 162, .28); }
+  .drive-editor--dark .drive-graph-structure { border-bottom-color: rgba(180, 196, 218, .2); }
+  .drive-graph-scroll { flex: 1 1 0; }
 }
 
 @keyframes drive-graph-pop {
