@@ -86,6 +86,9 @@ async def create_indexes() -> None:
     await board_posts_col.create_index("board_id")
     await board_posts_col.create_index("created_at")
 
+    await db["inspection_resource_mappings"].create_index([("source_id", 1), ("row_key", 1)], unique=True)
+    await db["inspection_resource_hostname_aliases"].create_index([("short_hostname", 1), ("updated_at", -1)])
+
     notices_col = MongoClientManager.get_notices_collection()
     await notices_col.create_index("start_date")
     await notices_col.create_index("end_date")

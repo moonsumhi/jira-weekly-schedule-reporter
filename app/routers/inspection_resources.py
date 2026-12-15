@@ -13,12 +13,15 @@ from app.routers.monthly_inspection_reports import Mapping
 from app.services import monthly_inspection_reports as reports
 from app.services import inspection_service as tasks
 from app.services import inspection_hostnames
+from app.services import asset_catalog
 from app.db.mongo import MongoClientManager as M
 from app.utils.mongo import oid
 
 router = APIRouter()
 User = Annotated[UserPublic, Depends(require_inspection)]
 SETTING = 'inspection_resource_targets'
+RESOURCE_MAPPINGS = 'inspection_resource_mappings'
+RESOURCE_HOST_ALIASES = 'inspection_resource_hostname_aliases'
 
 
 class Targets(BaseModel):
@@ -38,6 +41,19 @@ class ResourcePreview(BaseModel):
     month: Month
     source_id: str = Field(min_length=24, max_length=24)
     mappings: list[Mapping] = Field(default_factory=list, max_length=5000)
+
+
+class ResourceMappingChange(Mapping):
+    month: Month
+
+
+async def internal_mapping_writer(user: User):
+    if not user.is_internal:
+        raise HTTPException(403, '내부 사용자만 자산 연결을 저장할 수 있습니다.')
+    return user
+
+
+ResourceMappingWriter = Annotated[UserPublic, Depends(internal_mapping_writer)]
 
 
 async def hostname_admin(user: Annotated[UserPublic, Depends(require_admin)]):
@@ -103,15 +119,32 @@ async def save_targets(body: Targets, user: User):
 
 @router.get('')
 async def list_resources(month: Month, user: User, source_id: str | None = None):
-    return await resource_view(month, source_id)
+    return await resource_view(month, source_id, persisted=True)
 
 
 @router.post('/preview')
-async def preview_resources(body: ResourcePreview, user: User):
-    return await resource_view(body.month, body.source_id, body.mappings)
+async def preview_resources(body: ResourcePreview, user: ResourceMappingWriter):
+    source = await reports.source_doc(body.source_id, body.month)
+    rows = reports.resource_rows(source)
+    rows_by_key = {row['key']: row for row in rows}
+    if len({mapping.row_key for mapping in body.mappings}) != len(body.mappings):
+        raise HTTPException(422, 'A source row cannot have duplicate asset mappings.')
+    if any(mapping.row_key not in rows_by_key for mapping in body.mappings):
+        raise HTTPException(422, 'Inspection source changed. Refresh and select the asset again.')
+
+    selected_ids = {mapping.asset_id for mapping in body.mappings if mapping.asset_id}
+    active_assets = await asset_catalog.asset_map(selected_ids, include_deleted=False)
+    if selected_ids - active_assets.keys():
+        raise HTTPException(422, 'The asset was deleted or does not exist. Select an active asset.')
+
+    for mapping in body.mappings:
+        await persist_resource_mapping(
+            source, rows_by_key[mapping.row_key], mapping.asset_id, user, active_assets,
+        )
+    return await resource_view(body.month, body.source_id, persisted=True)
 
 
-async def resource_view(month, source_id=None, mappings=()):
+async def resource_view(month, source_id=None, mappings=(), persisted=False):
     config, targets = await target_state()
     source = await reports.source_doc(source_id, month) if source_id else await reports.latest_source(month)
     sources = await M.get_db()[M.HEALTH_REPORTS].find(
@@ -121,7 +154,52 @@ async def resource_view(month, source_id=None, mappings=()):
     previous_month = (date.fromisoformat(month + '-01') - timedelta(days=1)).strftime('%Y-%m')
     comparison = await reports.latest_source(previous_month) if source else None
     # Evidence is loaded by the detail panel; do not duplicate base64 images in list rows.
-    rows, _ = await reports.resource_snapshot(source, comparison, include_images=False, mappings_input=mappings)
+    override_automatic_keys = set()
+    if source and persisted:
+        rows = reports.resource_rows(source)
+        current_keys = {row['key'] for row in rows}
+        saved = await M.get_db()[RESOURCE_MAPPINGS].find(
+            {'source_id': str(source['_id']), 'row_key': {'$in': list(current_keys)}}
+        ).to_list(None)
+        saved_by_key = {item['row_key']: item['asset_id'] for item in saved if item.get('asset_id')}
+        override_automatic_keys = set(saved_by_key)
+
+        # Reuse explicitly approved hostname links. Short names are reused only
+        # when the current report and approved mappings each identify one asset.
+        short_counts = {}
+        for row in rows:
+            if not row['hostname_missing']:
+                short = reports.short_host(row['host_name'])
+                short_counts[short] = short_counts.get(short, 0) + 1
+        unique_hosts = [name for name, count in short_counts.items() if count == 1]
+        aliases = await M.get_db()[RESOURCE_HOST_ALIASES].find(
+            {'short_hostname': {'$in': unique_hosts}}
+        ).to_list(None) if unique_hosts else []
+        aliases_by_short = {}
+        for alias in aliases:
+            aliases_by_short.setdefault(alias['short_hostname'], set()).add(alias['asset_id'])
+        candidate_ids = {asset_id for ids in aliases_by_short.values() for asset_id in ids}
+        candidate_ids.update(saved_by_key.values())
+        active_alias_assets = await asset_catalog.asset_map(candidate_ids, include_deleted=False)
+        saved_by_key = {key: value for key, value in saved_by_key.items() if value in active_alias_assets}
+        override_automatic_keys = set(saved_by_key)
+
+        mappings_by_key = dict(saved_by_key)
+        for row in rows:
+            short = reports.short_host(row['host_name'])
+            if row['key'] in mappings_by_key or short_counts.get(short) != 1:
+                continue
+            candidates = aliases_by_short.get(short, set()) & active_alias_assets.keys()
+            if len(candidates) == 1:
+                mappings_by_key[row['key']] = next(iter(candidates))
+        mappings = [Mapping(row_key=key, asset_id=value) for key, value in mappings_by_key.items()]
+        # An explicit human-approved alias wins over a later fuzzy hostname match.
+        override_automatic_keys = set(mappings_by_key)
+
+    rows, _ = await reports.resource_snapshot(
+        source, comparison, include_images=False, mappings_input=mappings,
+        override_automatic_keys=override_automatic_keys,
+    )
     target_ids = {a['id'] for a in targets}
     items = [{'asset': asset, 'records': [r for r in rows if (r.get('asset') or {}).get('id') == asset['id']]} for asset in targets]
     other = [r for r in rows if (r.get('asset') or {}).get('id') not in target_ids]
@@ -131,6 +209,44 @@ async def resource_view(month, source_id=None, mappings=()):
                           'other_records': other, 'records': rows})
 
 
-@router.put('/{source_id}/mappings', deprecated=True)
-async def save_connections(source_id: str, user: User):
-    raise HTTPException(410, '자산 연결은 점검 데이터별로 지정합니다. 자원 점검에서 연결할 자산을 선택해 주세요.')
+async def persist_resource_mapping(source, row, asset_id, user, active_assets=None):
+    db = M.get_db()
+    mapping_filter = {'source_id': str(source['_id']), 'row_key': row['key']}
+    alias_id = f"{source['_id']}:{row['key']}"
+    if asset_id is None:
+        await db[RESOURCE_MAPPINGS].delete_one(mapping_filter)
+        await db[RESOURCE_HOST_ALIASES].delete_one({'_id': alias_id})
+    else:
+        if active_assets is None:
+            active_assets = await asset_catalog.asset_map([asset_id], include_deleted=False)
+        if asset_id not in active_assets:
+            raise HTTPException(422, 'The asset was deleted or does not exist. Select an active asset.')
+        now = reports.now()
+        mapping_doc = {
+            **mapping_filter, 'asset_id': asset_id,
+            'updated_at': now, 'updated_by': user.id,
+        }
+        await db[RESOURCE_MAPPINGS].update_one(mapping_filter, {'$set': mapping_doc}, upsert=True)
+
+        hostname = reports.host(row['host_name'])
+        if hostname:
+            alias_doc = {
+                '_id': alias_id, 'hostname': hostname,
+                'short_hostname': reports.short_host(hostname),
+                'source_id': str(source['_id']), 'row_key': row['key'],
+                'asset_id': asset_id, 'updated_at': now, 'updated_by': user.id,
+            }
+            await db[RESOURCE_HOST_ALIASES].replace_one({'_id': alias_id}, alias_doc, upsert=True)
+        else:
+            await db[RESOURCE_HOST_ALIASES].delete_one({'_id': alias_id})
+
+
+@router.put('/{source_id}/mappings')
+async def save_connections(source_id: str, body: ResourceMappingChange, user: ResourceMappingWriter):
+    source = await reports.source_doc(source_id, body.month)
+    rows = reports.resource_rows(source)
+    row = next((item for item in rows if item['key'] == body.row_key), None)
+    if row is None:
+        raise HTTPException(422, 'Inspection source changed. Refresh and select the asset again.')
+    await persist_resource_mapping(source, row, body.asset_id, user)
+    return await resource_view(body.month, source_id, persisted=True)

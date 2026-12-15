@@ -228,6 +228,11 @@ def host(value):
     return str(value or '').strip().lower().rstrip('.')
 
 
+def short_host(value):
+    """Return the first DNS label so an unambiguous short name can match an FQDN."""
+    return host(value).split('.', 1)[0]
+
+
 def ips(value):
     result = set()
     for part in re.split(r'[,;\s/]+', str(value or '')):
@@ -243,18 +248,33 @@ def identity(row):
 
 
 def connect_resource_assets(rows, assets):
-    """The asset hostname is canonical. IPs only suggest where to correct a mismatch."""
+    """Match canonical hostnames, including an unambiguous short-name/FQDN pair.
+
+    IPs remain suggestions only because reports may contain virtual, management,
+    or interface addresses that are unsafe as identity keys.
+    """
     by_host = {}
+    by_short_host = {}
     for asset in assets:
         name = host(asset.get('name'))
         if name:
             by_host.setdefault(name, []).append(asset)
+            short = short_host(name)
+            if short != name:
+                by_short_host.setdefault(short, []).append(asset)
     counts = Counter(host(row['host_name']) for row in rows if not row['hostname_missing'])
+    short_counts = Counter(short_host(row['host_name']) for row in rows if not row['hostname_missing'])
     for row in rows:
         name = host(row['host_name'])
         matches = by_host.get(name, []) if not row['hostname_missing'] else []
+        duplicate_count = counts[name]
+        if not matches and not row['hostname_missing']:
+            short = short_host(name)
+            candidates = [*by_host.get(short, []), *by_short_host.get(short, [])]
+            matches = list({str(asset['_id']): asset for asset in candidates}.values())
+            duplicate_count = short_counts[short]
         row.update(asset=None, candidate=None, mapping_state='unmatched', mapping_issue=None)
-        if not row['hostname_missing'] and (len(matches) > 1 or counts[name] > 1):
+        if not row['hostname_missing'] and (len(matches) > 1 or duplicate_count > 1):
             row.update(mapping_state='ambiguous', mapping_issue='ambiguous_hostname')
         elif len(matches) == 1:
             row.update(asset=tasks.asset_snapshot(matches[0]), mapping_state='automatic')
@@ -381,15 +401,16 @@ def update_stats(snapshot):
     snapshot['warnings'] = [{'code': k, 'label': label, 'count': count} for k, label, count in warning_counts if count]
 
 
-async def resource_snapshot(source, comparison=None, include_images=True, mappings_input=(), fallback_snapshot=None):
+async def resource_snapshot(source, comparison=None, include_images=True, mappings_input=(), fallback_snapshot=None,
+                            override_automatic_keys=()):
     rows, previous = resource_rows(source), resource_rows(comparison)
     prev_counts = Counter(s['identity_key'] for s in previous)
     counts = Counter(s['identity_key'] for s in rows)
     prev_by = {s['identity_key']: s for s in previous if prev_counts[s['identity_key']] == 1}
     assets = await M.get_assets_servers_collection().find({'is_deleted': {'$ne': True}}).to_list(None)
     connect_resource_assets(rows, assets)
-    # Exceptions belong only to this request or this report's existing source snapshot.
-    # Never read or write reusable aliases, and never transfer an exception to another source.
+    # This report snapshot builder consumes its caller's mappings only; cross-upload
+    # resource aliases are resolved by the separate resource-inspection endpoint.
     if fallback_snapshot and (fallback_snapshot.get('source') or {}).get('id') == str((source or {}).get('_id')):
         saved = {r['key']: r['asset']['id'] for r in fallback_snapshot.get('servers', [])
                  if r.get('mapping_state') == 'manual' and r.get('asset')}
@@ -405,8 +426,9 @@ async def resource_snapshot(source, comparison=None, include_images=True, mappin
     selected_ids = {value for value in (*saved.values(), *explicit.values()) if value}
     asset_by = await asset_catalog.asset_map(selected_ids, include_deleted=False)
     saved = {key: value for key, value in saved.items() if value in asset_by}
+    override_automatic_keys = set(override_automatic_keys)
     for row in rows:
-        if row['mapping_state'] == 'automatic':
+        if row['mapping_state'] == 'automatic' and row['key'] not in override_automatic_keys:
             continue
         chosen = explicit.get(row['key'], saved.get(row['key']))
         if chosen is not None:
