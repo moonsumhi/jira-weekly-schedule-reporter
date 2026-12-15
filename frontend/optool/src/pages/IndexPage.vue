@@ -146,6 +146,36 @@
         </div>
       </div>
 
+      <section v-else-if="cardId === 'todayDuty'" class="dash-card today-duty-card" :class="cardSizeClasses(cardId)" aria-labelledby="today-duty-title">
+        <div class="card-header">
+          <q-icon v-if="layoutEditing" name="drag_indicator" class="card-drag-handle cursor-grab" size="20px" />
+          <q-icon name="schedule" size="20px" aria-hidden="true" />
+          <h2 id="today-duty-title" class="card-title">오늘의 당직</h2>
+          <q-space />
+          <q-btn flat round dense size="sm" icon="open_in_new" color="primary" aria-label="당직시간표 상세보기" to="/watch/timetable">
+            <q-tooltip>당직시간표 상세보기</q-tooltip>
+          </q-btn>
+          <q-btn v-if="layoutEditing" flat round dense size="sm" icon="open_in_full" color="primary" class="card-resize-btn" aria-label="오늘의 당직 카드 크기 조절">
+            <q-tooltip>카드 크기 조절</q-tooltip>
+            <q-menu anchor="bottom right" self="top right">
+              <CardSizePicker :w="sizeOf(cardId).w" :h="sizeOf(cardId).h" @select="(w, h) => setCardSize(cardId, w, h)" />
+            </q-menu>
+          </q-btn>
+        </div>
+        <div class="dash-card-body today-duty-body">
+          <div v-if="watchLoading && !watchList.length" class="today-duty-empty">당직 일정을 불러오는 중입니다.</div>
+          <div v-else-if="watchLoadFailed" class="today-duty-empty">당직 일정을 불러오지 못했습니다.</div>
+          <div v-else-if="!todayDuty.length" class="today-duty-empty">오늘 등록된 당직이 없습니다.</div>
+          <div v-for="(duty, index) in todayDuty" :key="duty.id" class="today-duty-row" :class="index % 2 === 0 ? 'today-duty-row-a' : 'today-duty-row-b'">
+            <div class="today-duty-shift">
+              <q-icon name="schedule" size="20px" class="today-duty-icon" aria-hidden="true" />
+              <span class="today-duty-time">{{ watchTime(duty.start, duty.end) }}</span>
+            </div>
+            <span class="today-duty-name">{{ duty.assignee }}</span>
+          </div>
+        </div>
+      </section>
+
       </template>
     </draggable>
 
@@ -292,7 +322,11 @@ function calendarDayKey(date: Date): number {
 
 // ── 당직 일정 ──────────────────────────────────────────────────────────────
 const watchLoading = ref(false)
+const watchLoadFailed = ref(false)
 const watchList = ref<DutyAssignment[]>([])
+const todayDuty = computed(() => watchList.value
+  .filter(item => fmtDateKst(item.start) === todayISO.value)
+  .sort((a, b) => Date.parse(a.start) - Date.parse(b.start)))
 
 function isMyWatchAssignee(assignee: string): boolean {
   const fullName = (auth.me?.fullName || '').trim()
@@ -373,6 +407,7 @@ function retryCalendar() {
 async function loadWatch(background = false) {
   if (watchLoading.value) return
   watchLoading.value = true
+  watchLoadFailed.value = false
   try {
     const data = await loadDashboardDuties(async (params) => {
       const response = await api.get<DutyAssignment[]>('/watch', {
@@ -383,7 +418,7 @@ async function loadWatch(background = false) {
     }, isMyWatchAssignee, clockNow.value)
     if (!disposed) watchList.value = data
   } catch {
-    // The calendar loads its visible range independently of the upcoming duty card.
+    if (!disposed) watchLoadFailed.value = true
   } finally {
     watchLoading.value = false
   }
@@ -803,6 +838,7 @@ const baseCardOrder = computed(() => {
   if (hasPmPerm.value || canInspect.value) order.push('weeklyReport')
   order.push('calendar')
   if (hasPmPerm.value) order.push('favorites')
+  order.push('todayDuty')
   return order
 })
 
@@ -833,6 +869,7 @@ const DEFAULT_CARD_SIZE: Record<string, CardSize> = {
   favorites: { w: 1, h: 3 },
   weeklyReport: { w: 1, h: 2 },
   pm: { w: 2, h: 2 },
+  todayDuty: { w: 1, h: 1 },
 }
 const cardSizes = ref<Record<string, CardSize>>({})
 
@@ -933,7 +970,7 @@ onUnmounted(() => {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   grid-auto-rows: 140px;
-  grid-auto-flow: dense;
+  grid-auto-flow: row;
   gap: 16px;
   max-width: 1600px;
   margin: 0 auto;
@@ -1020,6 +1057,16 @@ onUnmounted(() => {
   min-height: 0;
   overflow-y: auto;
 }
+
+.today-duty-body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start; gap: 12px 8px; }
+.today-duty-row { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; }
+.today-duty-shift { display: flex; align-items: center; justify-content: center; gap: 5px; min-width: 0; }
+.today-duty-icon { flex: none; }
+.today-duty-row-a .today-duty-icon { color: #3b82f6; }
+.today-duty-row-b .today-duty-icon { color: #a78bfa; }
+.today-duty-time { color: var(--bo-muted); font-variant-numeric: tabular-nums; font-size: 12px; white-space: nowrap; }
+.today-duty-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.today-duty-empty { grid-column: 1 / -1; color: var(--bo-muted); font-size: 13px; }
 
 .calendar-card .dash-card-body {
   overflow-y: auto;
