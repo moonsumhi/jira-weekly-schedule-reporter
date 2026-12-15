@@ -50,6 +50,7 @@
               outlined dense />
             <q-input v-model="form.description" label="설명" type="textarea"
               outlined dense autogrow input-style="min-height: 60px" />
+            <IssueTags :description="form.description" preview />
             <div class="ri-check">
               <q-checkbox v-model="form.showOnDashboard" dense label="대시보드 D-Day 표시" />
               <div v-if="form.showOnDashboard" class="ri-check-note text-caption text-grey-6">
@@ -144,6 +145,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import IssueTags from './IssueTags.vue'
 import DialogFrame from 'src/components/DialogFrame.vue'
 import { useQuasar } from 'quasar'
 import { getErrorMessage } from 'src/utils/http/error'
@@ -218,6 +220,7 @@ type FormState = {
   priority: IssuePriority
   assigneeId: string | null
   description: string
+  labelIds?: string[]
   showOnDashboard: boolean
   freq: 'monthly' | 'yearly'
   month: number
@@ -309,6 +312,7 @@ async function openEdit(row: RecurringIssueTemplate) {
     priority: row.blueprint.priority,
     assigneeId: row.blueprint.assigneeId,
     description: row.blueprint.description ?? '',
+    labelIds: row.blueprint.labelIds ?? [],
     showOnDashboard: row.blueprint.showOnDashboard,
     freq: row.rule.freq ?? 'monthly',
     month: row.rule.month ?? new Date().getMonth() + 1,
@@ -337,7 +341,7 @@ function buildPayload(): TemplatePayload {
       type: form.value.type,
       priority: form.value.priority,
       assignee_id: form.value.assigneeId,
-      label_ids: [],
+      label_ids: form.value.labelIds ?? [],
       show_on_dashboard: form.value.showOnDashboard,
     },
     rule: {

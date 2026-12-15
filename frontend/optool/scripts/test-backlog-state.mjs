@@ -4,14 +4,23 @@ import { test } from 'node:test'
 import ts from 'typescript'
 
 // Run the production TypeScript without requiring a browser or another test runner.
-const source = await readFile(new URL('../src/utils/pm/backlogState.ts', import.meta.url), 'utf8')
-const { outputText } = ts.transpileModule(source, {
-  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
-})
+async function moduleUrl(path, replacements) {
+  let source = await readFile(new URL('../src/' + path + '.ts', import.meta.url), 'utf8')
+  for (const [from, to] of Object.entries(replacements)) source = source.replace(from, to)
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+  })
+  return 'data:text/javascript;base64,' + Buffer.from(outputText).toString('base64')
+}
+
+const issueService = await moduleUrl('services/pm/issue', { 'src/boot/axios': 'data:text/javascript,export const api = {}' })
+const { extractIssueTags, indexIssueTags } = await import(await moduleUrl('utils/pm/issueTags', {
+  "'marked'": JSON.stringify(import.meta.resolve('marked')),
+}))
 const {
   backlogDueDay, backlogFilterKey, defaultBacklogFilters, hasBacklogFilters,
   matchesBacklogIssue, normalizeBacklogFilters, readBacklogFilters, writeBacklogFilters,
-} = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`)
+} = await import(await moduleUrl('utils/pm/backlogState', { '../../services/pm/issue': issueService }))
 
 const issue = {
   title: 'git migration', number: 23, projectKey: 'PRE', linkedSrNo: 'SR-2026-1234',
@@ -99,4 +108,35 @@ test('corrupt or unavailable storage does not prevent loading the backlog', () =
   const blocked = { getItem() { throw Error('blocked') }, setItem() { throw Error('quota') } }
   assert.deepEqual(readBacklogFilters('alice', 'project-a', blocked).filters, filters())
   assert.doesNotThrow(() => writeBacklogFilters('alice', 'project-a', filters(), blocked))
+})
+
+test('description tags handle Korean, WYSIWYG escapes, formatting and duplicate spellings', () => {
+  assert.deepEqual(extractIssueTags(null), [])
+  assert.deepEqual(extractIssueTags('\\#SSL #ssl (#보안-점검), #서버\\_1 **#DB**\n- #점검\n' + '#점검'.normalize('NFD')),
+    ['SSL', '보안-점검', '서버_1', 'DB', '점검'])
+  assert.deepEqual(extractIssueTags('# 제목\n## 절차\n#123 C#버전 # https://example.com/#주소 [#문서](#위치) ![#사진](a.png)'),
+    [])
+  assert.deepEqual(extractIssueTags('`#코드`\n\n~~~ts\n#제외\n~~~\n\n본문 #인증서.'), ['인증서'])
+})
+
+test('tag groups count once per issue and follow description edits and removal', () => {
+  const issues = [
+    { id: 'a', description: '#SSL #SSL #인증서' },
+    { id: 'b', description: '#ssl #SSL갱신' },
+    { id: 'c', description: null },
+  ]
+  const index = indexIssueTags(issues)
+  assert.deepEqual(index.groups[0], { name: 'SSL', count: 2 })
+  assert.equal(index.groups.length, 3)
+  const matches = (query, priority) => matchesBacklogIssue(issue, filters({ search: query, priority }), 'PRE', index.byIssue.get('a'))
+  assert.equal(matches('#'), true)
+  assert.equal(matchesBacklogIssue(issue, filters({ search: '#' })), false)
+  assert.equal(matches(' #ssl '), true)
+  assert.equal(matches('#인증서'.normalize('NFD')), true)
+  assert.equal(matches('#SS'), false)
+  assert.equal(matches('#SSL', 'LOW'), false)
+  assert.equal(matches('git'), true)
+  issues[0].description = '#갱신'
+  issues[1].description = ''
+  assert.deepEqual(indexIssueTags(issues).groups, [{ name: '갱신', count: 1 }])
 })

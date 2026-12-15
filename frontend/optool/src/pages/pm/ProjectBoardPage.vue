@@ -204,6 +204,8 @@
                   </div>
                   <div class="issue-title text-body2" :class="titleClamp ? 'clamp-2' : 'clamp-none'">{{ (el as Issue).title }}</div>
 
+                  <IssueTags :description="(el as Issue).description" compact @select="router.push(tagLocation(projectId, $event))" />
+
                   <!-- 하위작업 -->
                   <template v-if="(el as Issue).subtasks?.length">
                     <q-separator class="q-mt-xs q-mb-xs" />
@@ -245,7 +247,6 @@
     <IssueFormDialog
       v-model="createDialog.open"
       :project-id="projectId"
-      v-bind="selectedSprintId ? { sprintId: selectedSprintId } : {}"
       @created="onIssueCreated"
       @updated="onIssueUpdated"
     />
@@ -266,7 +267,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { Notify, Dialog } from 'quasar'
 import draggable from 'vuedraggable'
 import {
@@ -278,10 +279,13 @@ import {
 import { getProject, listProjectMembers, type Project, type ProjectMember } from 'src/services/pm/project'
 import { listSprints, type Sprint } from 'src/services/pm/sprint'
 import IssueFormDialog from './components/IssueFormDialog.vue'
+import IssueTags from './components/IssueTags.vue'
+import { tagLocation } from 'src/utils/pm/issueTags'
 import IssueDetailDialog from './components/IssueDetailDialog.vue'
 import { getErrorMessage } from 'src/utils/http/error'
 
 const route = useRoute()
+const router = useRouter()
 const projectId = route.params.projectId as string
 
 const visibleStatuses = ref(new Set<IssueStatus>(ISSUE_STATUSES))
@@ -448,6 +452,7 @@ async function openSubtaskDetail(subtaskId: string) {
 }
 
 function onIssueCreated(issue: Issue) {
+  if (selectedSprintId.value && issue.sprintId !== selectedSprintId.value) return
   board.value[issue.status].push(issue)
 }
 
