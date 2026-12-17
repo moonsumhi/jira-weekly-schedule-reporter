@@ -20,6 +20,8 @@ export interface DriveDocument {
   version: number
   createdAt: string
   updatedAt: string
+  deletedAt?: string | null
+  deletedBy?: string | null
 }
 
 export interface DriveDocumentInput {
@@ -46,6 +48,13 @@ export interface DriveFolder {
   parentId: string | null
   createdAt: string
   updatedAt: string
+  deletedAt?: string | null
+  deletedBy?: string | null
+}
+
+export interface DriveTrash {
+  documents: DriveDocument[]
+  folders: DriveFolder[]
 }
 
 export interface DriveFolderInput {
@@ -53,21 +62,6 @@ export interface DriveFolderInput {
   parent_id: string | null
   is_shared: boolean
   editor_ids: string[]
-}
-
-export interface DriveDeletionRequest {
-  id: string
-  targetType: 'document' | 'folder'
-  targetId: string
-  targetTitle: string
-  reason: string
-  requesterId: string
-  requesterName: string
-  requesterEmail: string
-  status: 'pending' | 'approved' | 'rejected'
-  createdAt: string
-  reviewedBy: string | null
-  reviewedAt: string | null
 }
 
 export interface DriveDocumentTypeOption {
@@ -104,13 +98,9 @@ export const driveService = {
     expected_version: expectedVersion,
   }).then((response) => response.data),
   removeFolder: (id: string) => api.delete(`/drive/folders/${id}`),
-  listDeletionRequests: () => api.get<DriveDeletionRequest[]>('/drive/deletion-requests').then((response) => response.data),
-  createDeletionRequest: (targetType: DriveDeletionRequest['targetType'], targetId: string, reason: string) => api.post<DriveDeletionRequest>('/drive/deletion-requests', {
-    target_type: targetType,
-    target_id: targetId,
-    reason,
-  }).then((response) => response.data),
-  reviewDeletionRequest: (id: string, decision: 'approve' | 'reject') => api.patch<DriveDeletionRequest>(`/drive/deletion-requests/${id}`, { decision }).then((response) => response.data),
+  listTrash: () => api.get<DriveTrash>('/drive/trash').then((response) => response.data),
+  restoreDocument: (id: string) => api.post<DriveDocument>(`/drive/trash/documents/${id}/restore`).then((response) => response.data),
+  restoreFolder: (id: string) => api.post<DriveFolder>(`/drive/trash/folders/${id}/restore`).then((response) => response.data),
   create: (input: DriveDocumentInput) => api.post<DriveDocument>('/drive/documents', input).then((response) => response.data),
   uploadExcel: (id: string, file: File) => {
     const form = new FormData()

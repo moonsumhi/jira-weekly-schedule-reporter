@@ -1,118 +1,205 @@
 <template>
-  <q-page class="bo-page q-pa-md">
+  <q-page class="bo-page q-pa-md drive-page">
     <div class="row items-center q-gutter-sm q-mb-md">
       <div>
         <div class="text-h6 text-weight-bold">협업관리</div>
         <div class="text-caption text-grey-7">내 문서를 보관하고 필요한 사람과 함께 편집하세요.</div>
       </div>
       <q-space />
-      <q-btn flat icon="hub" label="지식 그래프" @click="showGraph" />
-      <q-btn flat icon="delete_sweep" :label="auth.me?.isAdmin ? '삭제 요청 관리' : '내 삭제 요청'" @click="showDeletionRequests">
-        <q-badge v-if="auth.me?.isAdmin && pendingDeletionCount" color="negative" floating>{{ pendingDeletionCount }}</q-badge>
-      </q-btn>
-      <q-btn outline color="primary" icon="upload_file" label="문서 업로드" @click="importOpen = true" />
-      <q-btn color="primary" icon="add" label="신규">
-        <q-menu>
-          <q-list style="min-width: 190px">
-            <q-item clickable v-close-popup @click="openCreateFolder">
-              <q-item-section avatar><q-icon name="create_new_folder" /></q-item-section>
-              <q-item-section>폴더 만들기</q-item-section>
-            </q-item>
-            <q-separator />
-            <q-item v-for="kind in createKinds" :key="kind.value" clickable v-close-popup @click="create(kind.value)">
-              <q-item-section avatar><q-icon :name="kind.icon" /></q-item-section>
-              <q-item-section>{{ kind.label }}</q-item-section>
+    </div>
+
+    <div class="drive-layout">
+      <aside class="drive-sidebar">
+        <q-btn class="drive-create-btn" color="primary" unelevated no-caps icon="add" label="신규 만들기" :disable="filter === 'trash' || !canCreateInCurrentFolder">
+          <q-menu>
+            <q-list style="min-width: 190px">
+              <q-item clickable v-close-popup @click="openCreateFolder">
+                <q-item-section avatar><q-icon name="create_new_folder" /></q-item-section>
+                <q-item-section>폴더 만들기</q-item-section>
+              </q-item>
+              <q-separator />
+              <q-item v-for="kind in createKinds" :key="kind.value" clickable v-close-popup @click="create(kind.value)">
+                <q-item-section avatar><q-icon :name="kind.icon" /></q-item-section>
+                <q-item-section>{{ kind.label }}</q-item-section>
+              </q-item>
+              <q-separator />
+              <q-item clickable v-close-popup @click="openFileImport">
+                <q-item-section avatar><q-icon name="upload_file" /></q-item-section>
+                <q-item-section>파일 업로드</q-item-section>
+              </q-item>
+              <q-item clickable v-close-popup @click="openFolderImport">
+                <q-item-section avatar><q-icon name="drive_folder_upload" /></q-item-section>
+                <q-item-section>폴더 업로드</q-item-section>
+              </q-item>
+            </q-list>
+          </q-menu>
+        </q-btn>
+
+        <q-list class="drive-sidebar-nav" padding>
+          <q-item clickable :active="filter === 'all'" active-class="drive-sidebar-nav__active" @click="setDriveFilter('all')">
+            <q-item-section avatar><q-icon name="folder_copy" /></q-item-section>
+            <q-item-section>전체 문서</q-item-section>
+          </q-item>
+          <q-item clickable :active="filter === 'personal'" active-class="drive-sidebar-nav__active" @click="setDriveFilter('personal')">
+            <q-item-section avatar><q-icon name="folder_open" /></q-item-section>
+            <q-item-section>개인 문서</q-item-section>
+          </q-item>
+          <q-item clickable :active="filter === 'shared'" active-class="drive-sidebar-nav__active" @click="setDriveFilter('shared')">
+            <q-item-section avatar><q-icon name="people_alt" /></q-item-section>
+            <q-item-section>공유 문서함</q-item-section>
+          </q-item>
+          <q-item clickable :active="filter === 'trash'" active-class="drive-sidebar-nav__active" @click="setDriveFilter('trash')">
+            <q-item-section avatar><q-icon name="delete_outline" /></q-item-section>
+            <q-item-section>휴지통</q-item-section>
+            <q-item-section side v-if="trashEntries.length"><q-badge color="grey-6">{{ trashEntries.length }}</q-badge></q-item-section>
+          </q-item>
+        </q-list>
+
+        <q-separator />
+        <div class="drive-sharing-note text-caption text-grey-7">
+          공유 문서는 모든 사용자가 볼 수 있습니다. 함께 수정할 사람으로 지정된 사용자에게 편집 권한이 주어집니다.
+        </div>
+      </aside>
+
+      <main class="drive-content">
+        <div class="row items-center q-gutter-sm q-mb-md drive-toolbar">
+          <q-input v-model="search" dense outlined clearable :placeholder="filter === 'trash' ? '휴지통 검색' : '제목·내용·태그 검색'" class="drive-search">
+            <template #prepend><q-icon name="search" /></template>
+          </q-input>
+          <q-select v-if="filter !== 'trash'" v-model="kindFilter" dense outlined emit-value map-options :options="kindFilterOptions"
+            label="문서 유형" class="drive-type-filter" />
+          <q-space />
+          <q-btn-toggle v-model="viewMode" dense unelevated toggle-color="primary" :options="viewOptions" aria-label="보기 방식" />
+        </div>
+
+        <div class="row items-center q-gutter-xs q-mb-sm drive-breadcrumbs">
+          <template v-if="filter === 'trash'">
+            <q-icon name="delete_outline" color="grey-7" />
+            <span class="text-weight-medium">휴지통</span>
+          </template>
+          <template v-else-if="search.trim()">
+            <q-btn flat dense no-caps icon="search" label="검색 결과" @click="search = ''" />
+            <span class="text-caption text-grey-7">‘{{ search }}’</span>
+          </template>
+          <template v-else>
+            <q-btn flat dense no-caps icon="home" label="협업관리" :disable="!currentFolderId" @click="currentFolderId = null" />
+            <template v-for="folder in folderTrail" :key="folder.id">
+              <q-icon name="chevron_right" color="grey-6" />
+              <q-btn flat dense no-caps :label="folder.title" :disable="folder.id === currentFolderId" @click="currentFolderId = folder.id" />
+            </template>
+          </template>
+        </div>
+
+        <q-card flat bordered class="drive-file-browser">
+          <q-list v-if="filter === 'trash'" separator>
+            <q-item v-if="trashLoading"><q-item-section><q-spinner size="24px" /></q-item-section></q-item>
+            <q-item v-else-if="!pagedTrashEntries.length"><q-item-section class="text-grey-6 q-py-md">휴지통이 비어 있습니다.</q-item-section></q-item>
+            <q-item v-for="entry in pagedTrashEntries" :key="`${entry.type}-${entry.item.id}`">
+              <q-item-section avatar>
+                <q-icon :name="entry.type === 'folder' ? 'folder' : iconFor(entry.item.kind)" color="grey-7" />
+              </q-item-section>
+              <q-item-section>
+                <q-item-label class="text-weight-medium">{{ entry.item.title }}</q-item-label>
+                <q-item-label caption>
+                  {{ entry.type === 'folder' ? '폴더' : kindLabel(entry.item.kind) }} · {{ entry.item.ownerName }}
+                  <template v-if="entry.item.deletedAt"> · 삭제 {{ formatDate(entry.item.deletedAt) }}</template>
+                  <template v-if="entry.item.deletedBy"> · 처리자 {{ entry.item.deletedBy }}</template>
+                </q-item-label>
+              </q-item-section>
+              <q-item-section side>
+                <q-btn flat dense color="primary" icon="restore" label="복원"
+                  :loading="restoreLoadingId === `${entry.type}-${entry.item.id}`" @click="restoreTrashEntry(entry)" />
+              </q-item-section>
             </q-item>
           </q-list>
-        </q-menu>
-      </q-btn>
-    </div>
 
-    <div class="row q-gutter-sm q-mb-md">
-      <q-btn-toggle v-model="filter" unelevated toggle-color="primary" :options="filterOptions" />
-      <q-select v-model="kindFilter" dense outlined emit-value map-options :options="kindFilterOptions"
-        label="파일 유형" class="drive-type-filter" />
-      <q-input v-model="search" dense outlined clearable placeholder="제목·내용·태그·문서 유형 검색" class="col-12 col-sm-4">
-        <template #prepend><q-icon name="search" /></template>
-      </q-input>
-    </div>
+          <q-list v-else-if="viewMode === 'list'" separator>
+            <q-item v-if="loading"><q-item-section><q-spinner size="24px" /></q-item-section></q-item>
+            <q-item v-else-if="filteredItemCount === 0"><q-item-section class="text-grey-6 q-py-md">표시할 항목이 없습니다.</q-item-section></q-item>
+            <q-item v-for="folder in pagedFolders" :key="`folder-${folder.id}`" clickable @click="search = ''; currentFolderId = folder.id">
+              <q-item-section avatar><q-icon name="folder" color="amber-8" /></q-item-section>
+              <q-item-section>
+                <q-item-label class="text-weight-medium">{{ folder.title }}</q-item-label>
+                <q-item-label caption>폴더 · {{ folder.ownerName }} · {{ formatDate(folder.updatedAt) }}</q-item-label>
+              </q-item-section>
+              <q-item-section side class="row items-center no-wrap q-gutter-xs">
+                <q-chip dense :color="folder.isShared ? 'blue-1' : 'grey-3'" :text-color="folder.isShared ? 'blue-9' : 'grey-9'">{{ folder.isShared ? '공유' : '개인' }}</q-chip>
+                <q-btn v-if="auth.me?.isAdmin || folder.ownerId === String(auth.me?.id)" flat round dense icon="delete_outline" color="negative" aria-label="폴더를 휴지통으로 이동" :loading="folderDeletingId === folder.id" @click.stop="moveFolderToTrash(folder)">
+                  <q-tooltip>휴지통으로 이동</q-tooltip>
+                </q-btn>
+              </q-item-section>
+            </q-item>
+            <q-item v-for="doc in pagedDocuments" :key="doc.id" clickable @click="open(doc)">
+              <q-item-section avatar><q-icon :name="iconFor(doc.kind)" color="primary" /></q-item-section>
+              <q-item-section>
+                <q-item-label class="text-weight-medium"><q-icon v-if="doc.parentId" name="subdirectory_arrow_right" />{{ doc.title }}</q-item-label>
+                <q-item-label caption>파일 유형: {{ kindLabel(doc.kind) }}<template v-if="doc.kind === 'post'"> · 문서 분류: {{ documentTypeLabel(doc.docType) }}</template> · {{ doc.ownerName }} · {{ formatDate(doc.updatedAt) }}<span v-if="parentTitle(doc)"> · 상위 문서: {{ parentTitle(doc) }}</span></q-item-label>
+                <q-item-label v-if="matchingExcerpt(doc)" caption>{{ matchingExcerpt(doc) }}</q-item-label>
+                <q-item-label v-if="doc.tags?.length" caption><q-chip v-for="tag in doc.tags" :key="tag" dense size="sm" color="primary" text-color="white">{{ tag }}</q-chip></q-item-label>
+              </q-item-section>
+              <q-item-section side class="row items-center no-wrap q-gutter-xs">
+                <q-chip dense :color="doc.isShared ? 'blue-1' : 'grey-3'" :text-color="doc.isShared ? 'blue-9' : 'grey-9'">{{ doc.isShared ? '공유' : '개인' }}</q-chip>
+                <q-btn v-if="doc.ownerId === String(auth.me?.id)" flat round dense icon="drive_file_move" aria-label="폴더 이동" @click.stop="openMoveDialog(doc)">
+                  <q-tooltip>폴더 이동</q-tooltip>
+                </q-btn>
+              </q-item-section>
+            </q-item>
+          </q-list>
 
-    <div class="row items-center q-gutter-xs q-mb-sm">
-      <q-btn flat dense no-caps icon="home" label="협업관리" :disable="!currentFolderId" @click="currentFolderId = null" />
-      <template v-for="folder in folderTrail" :key="folder.id">
-        <q-icon name="chevron_right" color="grey-6" />
-        <q-btn flat dense no-caps :label="folder.title" :disable="folder.id === currentFolderId" @click="currentFolderId = folder.id" />
-      </template>
-    </div>
+          <div v-else class="drive-grid">
+            <div v-if="loading" class="drive-grid-empty"><q-spinner size="24px" /></div>
+            <div v-else-if="filteredItemCount === 0" class="drive-grid-empty text-grey-6">표시할 항목이 없습니다.</div>
+            <q-card v-for="folder in pagedFolders" :key="`grid-folder-${folder.id}`" flat bordered class="drive-grid-card" clickable @click="search = ''; currentFolderId = folder.id">
+              <q-card-section class="row items-center no-wrap q-gutter-sm">
+                <q-icon name="folder" color="amber-8" size="24px" />
+                <div class="ellipsis text-weight-medium">{{ folder.title }}</div>
+                <q-space />
+                <q-btn v-if="auth.me?.isAdmin || folder.ownerId === String(auth.me?.id)" flat round dense icon="more_vert" aria-label="폴더 메뉴" @click.stop>
+                  <q-menu><q-list><q-item v-if="auth.me?.isAdmin || folder.ownerId === String(auth.me?.id)" clickable v-close-popup @click="moveFolderToTrash(folder)"><q-item-section avatar><q-icon name="delete_outline" /></q-item-section><q-item-section>휴지통으로 이동</q-item-section></q-item></q-list></q-menu>
+                </q-btn>
+              </q-card-section>
+              <q-card-section class="drive-grid-card__meta text-caption text-grey-7">
+                <div>폴더 · {{ folder.ownerName }}</div><div>{{ formatDate(folder.updatedAt) }}</div>
+                <q-chip dense size="sm" :color="folder.isShared ? 'blue-1' : 'grey-3'" :text-color="folder.isShared ? 'blue-9' : 'grey-9'">{{ folder.isShared ? '공유' : '개인' }}</q-chip>
+              </q-card-section>
+            </q-card>
+            <q-card v-for="doc in pagedDocuments" :key="`grid-doc-${doc.id}`" flat bordered class="drive-grid-card" clickable @click="open(doc)">
+              <q-card-section class="row items-center no-wrap q-gutter-sm">
+                <q-icon :name="iconFor(doc.kind)" color="primary" size="24px" />
+                <div class="ellipsis text-weight-medium">{{ doc.title }}</div>
+                <q-space />
+                <q-btn flat round dense icon="more_vert" aria-label="문서 메뉴" @click.stop>
+                  <q-menu><q-list>
+                    <q-item v-if="doc.ownerId === String(auth.me?.id)" clickable v-close-popup @click="openMoveDialog(doc)"><q-item-section avatar><q-icon name="drive_file_move" /></q-item-section><q-item-section>폴더 이동</q-item-section></q-item>
+                  </q-list></q-menu>
+                </q-btn>
+              </q-card-section>
+              <q-card-section class="drive-grid-card__meta text-caption text-grey-7">
+                <div>{{ kindLabel(doc.kind) }} · {{ doc.ownerName }}</div><div>{{ formatDate(doc.updatedAt) }}</div>
+                <q-chip dense size="sm" :color="doc.isShared ? 'blue-1' : 'grey-3'" :text-color="doc.isShared ? 'blue-9' : 'grey-9'">{{ doc.isShared ? '공유' : '개인' }}</q-chip>
+                <div v-if="matchingExcerpt(doc)" class="drive-grid-card__excerpt">{{ matchingExcerpt(doc) }}</div>
+              </q-card-section>
+            </q-card>
+          </div>
 
-    <q-card flat bordered>
-      <q-list separator>
-        <q-item v-if="loading"><q-item-section><q-spinner size="24px" /></q-item-section></q-item>
-        <q-item v-else-if="filteredItemCount === 0"><q-item-section class="text-grey-6 q-py-md">표시할 항목이 없습니다.</q-item-section></q-item>
-        <q-item v-for="folder in pagedFolders" :key="`folder-${folder.id}`" clickable @click="currentFolderId = folder.id">
-          <q-item-section avatar><q-icon name="folder" color="amber-8" /></q-item-section>
-          <q-item-section>
-            <q-item-label class="text-weight-medium">{{ folder.title }}</q-item-label>
-            <q-item-label caption>폴더 · {{ folder.ownerName }} · {{ formatDate(folder.updatedAt) }}</q-item-label>
-          </q-item-section>
-          <q-item-section side class="row items-center no-wrap q-gutter-xs">
-            <q-chip dense :color="folder.isShared ? 'blue-1' : 'grey-3'" :text-color="folder.isShared ? 'blue-9' : 'grey-9'">{{ folder.isShared ? '공유' : '개인' }}</q-chip>
-            <q-btn flat round dense icon="delete_outline" color="negative" aria-label="폴더 삭제 요청" :loading="folderDeletingId === folder.id" @click.stop="requestFolderDeletion(folder)">
-              <q-tooltip>{{ auth.me?.isAdmin ? '폴더 삭제' : '삭제 요청' }}</q-tooltip>
-            </q-btn>
-          </q-item-section>
-        </q-item>
-        <q-item v-for="doc in pagedDocuments" :key="doc.id" clickable @click="open(doc)">
-          <q-item-section avatar><q-icon :name="iconFor(doc.kind)" color="primary" /></q-item-section>
-          <q-item-section>
-            <q-item-label class="text-weight-medium"><q-icon v-if="doc.parentId" name="subdirectory_arrow_right" />{{ doc.title }}</q-item-label>
-            <q-item-label caption>파일 유형: {{ kindLabel(doc.kind) }}<template v-if="doc.kind === 'post'"> · 문서 분류: {{ documentTypeLabel(doc.docType) }}</template> · {{ doc.ownerName }} · {{ formatDate(doc.updatedAt) }}<span v-if="parentTitle(doc)"> · 상위 문서: {{ parentTitle(doc) }}</span></q-item-label>
-            <q-item-label v-if="matchingExcerpt(doc)" caption>{{ matchingExcerpt(doc) }}</q-item-label>
-            <q-item-label v-if="doc.tags?.length" caption><q-chip v-for="tag in doc.tags" :key="tag" dense size="sm" color="primary" text-color="white">{{ tag }}</q-chip></q-item-label>
-          </q-item-section>
-          <q-item-section side class="row items-center no-wrap q-gutter-xs">
-            <q-chip dense :color="doc.isShared ? 'blue-1' : 'grey-3'" :text-color="doc.isShared ? 'blue-9' : 'grey-9'">{{ doc.isShared ? '공유' : '개인' }}</q-chip>
-            <q-btn v-if="doc.ownerId === String(auth.me?.id)" flat round dense icon="drive_file_move" aria-label="폴더 이동" @click.stop="openMoveDialog(doc)">
-              <q-tooltip>폴더 이동</q-tooltip>
-            </q-btn>
-          </q-item-section>
-        </q-item>
-      </q-list>
-      <div v-if="filteredItemCount" class="drive-pagination row items-center justify-between q-pa-sm">
-        <div class="text-caption text-grey-7">
-          {{ pageStart }}–{{ pageEnd }} / {{ filteredItemCount }}개
-        </div>
-        <div class="row items-center q-gutter-sm">
-          <q-select
-            v-model="rowsPerPage"
-            dense
-            outlined
-            emit-value
-            map-options
-            :options="rowsPerPageOptions"
-            label="페이지당"
-            style="min-width: 118px"
-          />
-          <q-pagination
-            v-if="pageCount > 1"
-            v-model="listPage"
-            :max="pageCount"
-            :max-pages="7"
-            direction-links
-            boundary-links
-          />
-        </div>
-      </div>
-    </q-card>
+          <div v-if="filteredItemCount" class="drive-pagination row items-center justify-between q-pa-sm">
+            <div class="text-caption text-grey-7">{{ pageStart }}–{{ pageEnd }} / {{ filteredItemCount }}개</div>
+            <div class="row items-center q-gutter-sm">
+              <q-select v-model="rowsPerPage" dense outlined emit-value map-options :options="rowsPerPageOptions" label="페이지당" style="min-width: 118px" />
+              <q-pagination v-if="pageCount > 1" v-model="listPage" :max="pageCount" :max-pages="7" direction-links boundary-links />
+            </div>
+          </div>
+        </q-card>
+      </main>
+    </div>
 
     <q-dialog v-model="folderDialogOpen" persistent>
       <q-card style="width: min(520px, 94vw)">
         <q-card-section class="text-h6">폴더 만들기</q-card-section>
         <q-card-section class="q-gutter-md">
           <q-input v-model="folderTitle" outlined autofocus maxlength="200" label="폴더 이름 *" @keyup.enter="createFolder" />
-          <q-toggle v-model="folderIsShared" label="공유 폴더" @update:model-value="onFolderShareChange" />
-          <q-select v-if="folderIsShared" v-model="folderEditorIds" dense outlined use-input multiple use-chips emit-value map-options
-            :options="folderUserOptions" label="함께 볼 사람" input-debounce="250" @filter="filterFolderUsers" />
+          <q-toggle v-model="folderIsShared" label="공유 폴더" />
+          <div v-if="folderIsShared" class="text-caption text-grey-7">모든 사용자가 볼 수 있습니다. 편집 권한은 문서별로 지정합니다.</div>
           <div v-if="currentFolderId" class="text-caption text-grey-7">상위 폴더: {{ currentFolder?.title }}</div>
         </q-card-section>
         <q-card-actions align="right">
@@ -128,48 +215,12 @@
         <q-card-section>
           <div class="q-mb-md">{{ movingDocument?.title }}</div>
           <q-select v-model="moveTargetFolderId" outlined emit-value map-options :options="moveFolderOptions" label="이동할 폴더" />
-          <div v-if="movingDocument?.isShared" class="text-caption text-grey-7 q-mt-sm">공유 문서는 모든 편집자가 접근할 수 있는 공유 폴더로만 이동할 수 있습니다.</div>
+          <div v-if="movingDocument?.isShared" class="text-caption text-grey-7 q-mt-sm">공유 문서는 누구나 볼 수 있는 공유 폴더로만 이동할 수 있습니다.</div>
         </q-card-section>
         <q-card-actions align="right">
           <q-btn flat label="취소" v-close-popup />
           <q-btn color="primary" label="이동" :loading="moving" :disable="moveTargetFolderId === (movingDocument?.folderId ?? null)" @click="moveDocument" />
         </q-card-actions>
-      </q-card>
-    </q-dialog>
-
-    <q-dialog v-model="deletionRequestsOpen">
-      <q-card class="drive-delete-requests" :class="{ 'drive-editor--dark': $q.dark.isActive }">
-        <q-card-section class="row items-center">
-          <div class="text-h6">{{ auth.me?.isAdmin ? '협업관리 삭제 요청' : '내 삭제 요청' }}</div>
-          <q-space />
-          <q-btn flat round dense icon="refresh" aria-label="새로고침" :loading="deletionRequestsLoading" @click="loadDeletionRequests" />
-          <q-btn flat round dense icon="close" aria-label="닫기" v-close-popup />
-        </q-card-section>
-        <q-separator />
-        <q-card-section class="drive-delete-requests__body">
-          <div v-if="deletionRequestsLoading" class="row justify-center q-pa-lg"><q-spinner /></div>
-          <q-list v-else-if="deletionRequests.length" separator>
-            <q-item v-for="request in deletionRequests" :key="request.id" class="q-py-md">
-              <q-item-section>
-                <q-item-label class="text-weight-medium">{{ request.targetTitle }}</q-item-label>
-                <q-item-label caption>{{ request.targetType === 'folder' ? '폴더' : '문서' }} · {{ request.requesterName }} · {{ formatDate(request.createdAt) }}</q-item-label>
-                <q-item-label class="q-mt-sm" style="white-space: pre-wrap">삭제 사유: {{ request.reason }}</q-item-label>
-              </q-item-section>
-              <q-item-section side top>
-                <div class="column items-end q-gutter-xs">
-                  <q-chip dense :color="request.status === 'pending' ? 'amber-2' : request.status === 'approved' ? 'green-2' : 'grey-4'" text-color="grey-10">
-                    {{ request.status === 'pending' ? '대기' : request.status === 'approved' ? '승인' : '반려' }}
-                  </q-chip>
-                  <div v-if="auth.me?.isAdmin && request.status === 'pending'" class="row q-gutter-xs">
-                    <q-btn dense flat color="positive" label="승인·삭제" :loading="reviewingRequestId === request.id" @click="reviewDeletionRequest(request, 'approve')" />
-                    <q-btn dense flat color="negative" label="반려" :loading="reviewingRequestId === request.id" @click="reviewDeletionRequest(request, 'reject')" />
-                  </div>
-                </div>
-              </q-item-section>
-            </q-item>
-          </q-list>
-          <div v-else class="text-grey-6 text-center q-pa-lg">삭제 요청이 없습니다.</div>
-        </q-card-section>
       </q-card>
     </q-dialog>
 
@@ -195,7 +246,7 @@
         </q-card-section>
         <q-separator />
         <q-card-actions align="right" class="q-pa-md">
-          <q-btn flat color="negative" icon="delete_outline" :label="auth.me?.isAdmin ? '삭제' : '삭제 요청'"
+          <q-btn v-if="isOwner || auth.me?.isAdmin" flat color="negative" icon="delete_outline" label="휴지통으로 이동"
             :loading="deleting" @click="remove" />
           <q-btn flat label="닫기" @click="viewerOpen = false" />
           <q-btn v-if="canEdit" color="primary" icon="edit" :label="selected.kind === 'excel' ? '기본정보 수정' : '수정'" @click="editSelected" />
@@ -216,11 +267,13 @@
           <div class="col-12 col-md-7"><q-input v-model="form.title" dense outlined label="제목 *" maxlength="200" /></div>
           <div class="col-12 col-md-5 row items-center q-gutter-sm">
             <q-toggle v-model="form.isShared" :disable="!isOwner" label="공유" @update:model-value="onShareChange" />
-            <span class="text-caption text-grey-7">{{ form.isShared ? '지정한 사람과 함께 수정' : '나만 볼 수 있음' }}</span>
+            <span class="text-caption text-grey-7">{{ form.isShared ? '모든 사용자가 볼 수 있고, 지정한 사람은 수정할 수 있음' : '나만 볼 수 있음' }}</span>
           </div>
           <div v-if="form.isShared" class="col-12">
             <q-select v-model="form.editorIds" dense outlined use-input multiple use-chips emit-value map-options
+              option-label="label" option-value="value"
               :disable="!isOwner" :options="userOptions" label="함께 수정할 사람" input-debounce="250" @filter="filterUsers" />
+            <div class="text-caption text-grey-7 q-mt-xs">공유 문서는 모든 사용자가 볼 수 있고, 여기서 지정한 사용자만 수정할 수 있습니다.</div>
           </div>
           <div v-if="form.kind === 'post'" class="col-12 row items-center q-col-gutter-sm">
             <q-select v-model="form.docType" dense outlined emit-value map-options :options="documentTypeOptions"
@@ -262,8 +315,8 @@
         </q-card-section>
         <q-separator />
         <q-card-actions align="right" class="q-pa-md">
-          <q-btn v-if="selected && (canEdit || auth.me?.isAdmin)" flat color="negative" icon="delete_outline"
-            :label="auth.me?.isAdmin ? '삭제' : '삭제 요청'" :loading="deleting" @click="remove" />
+          <q-btn v-if="selected && (isOwner || auth.me?.isAdmin)" flat color="negative" icon="delete_outline"
+            label="휴지통으로 이동" :loading="deleting" @click="remove" />
           <q-space />
           <q-btn flat label="취소" @click="editorOpen = false" />
           <q-btn color="primary" label="저장" :loading="saving" :disable="!form.title.trim()" @click="save" />
@@ -323,30 +376,32 @@
     <q-dialog v-model="importOpen" persistent>
       <q-card class="drive-import-card" :class="{ 'drive-editor--dark': $q.dark.isActive }">
         <q-card-section>
-          <div class="text-h6">문서를 게시물로 업로드</div>
-          <div class="text-caption text-grey-7">TXT·HWP·HWPX·DOC·DOCX는 문서로 변환하고 XLSX는 편집 가능한 엑셀 문서로 등록합니다. 일반 문서는 파일당 최대 50MB, 엑셀은 32MB, 한 번에 최대 {{ MAX_IMPORT_FILES }}개</div>
+          <div class="text-h6">{{ importMode === 'folder' ? '폴더 업로드' : '파일 업로드' }}</div>
+          <div class="text-caption text-grey-7">TXT·HWP·HWPX·DOC·DOCX는 문서로 변환하고 XLSX·CSV는 편집 가능한 엑셀 문서로 등록합니다. 폴더 업로드는 선택한 폴더 구조를 유지합니다. 일반 문서는 파일당 최대 50MB, 엑셀·CSV는 32MB, 한 번에 최대 {{ MAX_IMPORT_FILES }}개</div>
         </q-card-section>
         <q-card-section class="q-pt-none">
-          <q-file v-model="importFiles" outlined multiple append use-chips accept=".txt,.hwp,.hwpx,.doc,.docx,.xlsx"
+          <q-file v-if="importMode === 'files'" v-model="importFiles" outlined multiple append use-chips accept=".txt,.hwp,.hwpx,.doc,.docx,.xlsx,.csv"
             label="문서 파일 선택" :disable="importing" />
+          <div v-else class="text-body2">{{ importFiles.length }}개 파일을 {{ selectedFolderName || '선택한 폴더' }}에서 가져옵니다.</div>
           <div v-if="importFiles.length" class="q-mt-md">
             <div class="row items-center q-mb-xs">
               <span class="text-subtitle2">파일별 공개 범위</span>
               <q-space />
               <q-btn flat dense label="모두 개인" :disable="importing" @click="importSharedFiles = []" />
-              <q-btn flat dense label="모두 공유" :disable="importing" @click="importSharedFiles = [...importFiles]" />
+              <q-btn flat dense label="모두 공유" :disable="importing || !canShareInCurrentFolder" @click="importSharedFiles = [...importFiles]" />
             </div>
             <q-list bordered separator class="drive-import-files">
               <q-item v-for="file in importFiles" :key="`${file.name}-${file.size}-${file.lastModified}`" dense>
-                <q-item-section>{{ file.name }}</q-item-section>
+                <q-item-section>{{ importDisplayName(file) }}</q-item-section>
                 <q-item-section side>
                   <q-toggle :model-value="isImportShared(file)" :label="isImportShared(file) ? '공유' : '개인'"
-                    :disable="importing" @update:model-value="setImportShared(file, $event)" />
+                    :disable="importing || (!canShareInCurrentFolder && !isImportShared(file))" @update:model-value="setImportShared(file, $event)" />
                 </q-item-section>
               </q-item>
             </q-list>
           </div>
           <q-select v-if="importFiles.some(isImportShared)" v-model="importEditorIds" outlined dense multiple use-input use-chips emit-value map-options class="q-mt-md"
+            option-label="label" option-value="value"
             :options="importUserOptions" input-debounce="250" label="함께 수정할 사람" :disable="importing" @filter="filterImportUsers" />
           <q-select v-model="importTags" class="q-mt-md" outlined dense multiple use-input use-chips new-value-mode="add-unique"
             label="태그 (선택)" :hint="`업로드하는 모든 게시물에 적용됩니다. 최대 ${MAX_DRIVE_TAGS}개, 각 40자 이내`" :disable="importing" />
@@ -360,93 +415,9 @@
       </q-card>
     </q-dialog>
 
-    <q-dialog v-model="graphOpen" maximized>
-      <q-card class="column no-wrap drive-editor" :class="{ 'drive-editor--dark': $q.dark.isActive }">
-        <q-card-section class="row items-center q-gutter-sm">
-          <q-icon name="hub" color="primary" size="24px" /><div class="text-h6">지식 그래프</div>
-          <q-space />
-          <q-checkbox dense :model-value="graphSkipAnimation" label="애니메이션 생략" @update:model-value="setGraphSkipAnimation" />
-          <q-checkbox dense v-model="graphStructureVisible" label="문서 구조 보기" />
-          <q-btn flat round icon="close" aria-label="닫기" @click="graphOpen = false" />
-        </q-card-section>
-        <q-separator />
-        <q-card-section class="row items-center q-gutter-md">
-          <q-input v-model="graphSearch" outlined dense clearable label="제목·내용·태그·문서 유형 검색" class="col-12 col-sm-4" />
-          <span class="text-caption">상위 문서와 공통 태그로 연결됩니다. 빈 공간을 끌어 이동하고 휠로 확대할 수 있습니다.</span>
-          <q-chip v-if="graphSelectedTag" dense removable color="primary" text-color="white" @remove="graphSelectedTag = null">
-            #{{ graphSelectedTag }} 태그 강조
-          </q-chip>
-          <q-space /><q-btn flat icon="center_focus_strong" label="초기화" @click="resetGraphView" />
-          <q-btn flat icon="remove" @click="graphZoom = Math.max(0.4, graphZoom - 0.2)" />
-          <span>{{ Math.round(graphZoom * 100) }}%</span>
-          <q-btn flat icon="add" @click="graphZoom = Math.min(3, graphZoom + 0.2)" />
-        </q-card-section>
-        <q-card-section class="col drive-graph-layout row no-wrap q-pa-none">
-          <aside v-if="graphStructureVisible" class="drive-graph-structure col-auto">
-            <div class="q-pa-md">
-              <div class="text-subtitle1 text-weight-medium">문서 구조</div>
-              <div class="text-caption text-grey-6">폴더 안의 문서를 확인하고 선택할 수 있습니다.</div>
-              <q-input v-model="graphStructureSearch" class="q-mt-sm" dense outlined clearable label="폴더·문서 찾기" />
-            </div>
-            <q-separator />
-            <div class="drive-graph-structure__tree">
-              <q-tree v-if="graphStructureNodes.length" :nodes="graphStructureNodes" node-key="id" dense default-expand-all
-                :filter="graphStructureSearch" :selected="graphStructureSelected" selection="single"
-                @update:selected="selectGraphStructureNode" />
-              <div v-else class="text-caption text-grey-6 q-pa-md">표시할 폴더와 문서가 없습니다.</div>
-            </div>
-          </aside>
-          <div class="col drive-graph-scroll q-pa-none">
-            <div v-if="!graphNodes.length" class="text-center q-pa-xl text-grey-6">표시할 문서가 없습니다.</div>
-            <svg v-else class="drive-graph-canvas" :class="{ 'drive-graph-canvas--skip-animation': graphSkipAnimation }" viewBox="0 0 1200 800" role="img" aria-label="협업관리 지식 그래프"
-              @pointerdown="startGraphPan" @pointermove="moveGraphPan" @pointerup="endGraphPan" @pointercancel="endGraphPan" @wheel.prevent="zoomGraphWheel">
-            <g :transform="graphTransform">
-              <line v-for="(edge, index) in graphEdges" :key="`${graphAnimationKey}-${edge.key}`" class="drive-graph-edge"
-                :class="{ 'drive-graph-edge--dimmed': edge.dimmed }"
-                :x1="edge.x1" :y1="edge.y1" :x2="edge.x2" :y2="edge.y2"
-                :stroke="edge.dimmed ? ($q.dark.isActive ? '#566273' : '#c2c8d1') : edge.parent ? ($q.dark.isActive ? '#c0cee2' : '#536781') : graphTagColor(edge.tag || '')" :stroke-width="edge.parent ? 1.8 : 2"
-                :stroke-dasharray="edge.parent ? '6 4' : undefined"
-                :style="{ '--graph-edge-opacity': edge.dimmed ? 0.1 : edge.parent ? 0.7 : 0.88, '--graph-edge-delay': `${graphNodesAnimationEnd + 1200 + index * graphEdgeStaggerMs}ms` }" />
-              <line v-for="(edge, index) in graphEdges" :key="`draw-${graphAnimationKey}-${edge.key}`" class="drive-graph-edge-draw"
-                :class="{ 'drive-graph-edge-draw--dimmed': edge.dimmed }"
-                pathLength="1" :x1="edge.x1" :y1="edge.y1" :x2="edge.x2" :y2="edge.y2"
-                :stroke="edge.dimmed ? ($q.dark.isActive ? '#566273' : '#c2c8d1') : edge.parent ? ($q.dark.isActive ? '#c0cee2' : '#536781') : graphTagColor(edge.tag || '')" :stroke-width="edge.parent ? 1.8 : 2"
-                :style="{ '--graph-edge-delay': `${graphNodesAnimationEnd + 1200 + index * graphEdgeStaggerMs}ms` }" />
-              <g v-for="(node, index) in graphNodes" :key="`${graphAnimationKey}-${node.id}`" class="drive-graph-flight"
-                :transform="graphSkipAnimation ? undefined : `translate(${600 - node.x} ${400 - node.y})`">
-                <animateTransform v-if="!graphSkipAnimation" attributeName="transform" attributeType="XML" type="translate"
-                  :values="`${600 - node.x} ${400 - node.y}; ${(600 - node.x) * 0.035} ${(400 - node.y) * 0.035}; ${-(600 - node.x) * 0.022} ${-(400 - node.y) * 0.022}; 0 0`"
-                  :begin="`${index * graphNodeStaggerMs + graphNodePopMs - 40}ms`" :dur="`${graphNodeTravelMs}ms`"
-                  keyTimes="0;0.82;0.93;1" keySplines=".18 .72 .24 1;.55 0 .8 .4;.2 .72 .3 1"
-                  calcMode="spline" fill="freeze" />
-                <g class="drive-graph-node-pop" :class="{ 'drive-graph-node--dimmed': graphNodeDimmed(node), 'drive-graph-node--tag': node.kind === 'tag', 'drive-graph-node--selected': graphNodeSelected(node) }"
-                  :style="{ '--graph-pop-delay': `${index * graphNodeStaggerMs}ms` }"
-                  :role="node.kind === 'tag' ? 'button' : undefined"
-                  :tabindex="node.kind === 'tag' && !graphNodeDimmed(node) ? 0 : undefined"
-                  :aria-label="node.kind === 'tag' ? `${graphNodeTooltip(node)} 태그 문서 강조` : undefined"
-                  @pointerdown.stop @click="handleGraphNodeClick(node)" @keydown="handleGraphNodeKeydown($event, node)">
-                  <g class="drive-graph-node-impact" :style="{ '--graph-impact-delay': `${index * graphNodeStaggerMs + graphNodePopMs + graphNodeTravelMs - 180}ms` }">
-                    <circle :cx="node.x" :cy="node.y" :r="node.radius" :fill="graphNodeDimmed(node) ? ($q.dark.isActive ? '#566273' : '#c2c8d1') : graphNodeColor(node)" :fill-opacity="node.kind === 'tag' ? 0.95 : ($q.dark.isActive ? 0.85 : 0.72)" :stroke="graphNodeDimmed(node) ? ($q.dark.isActive ? '#566273' : '#c2c8d1') : graphNodeColor(node)" :stroke-width="graphNodeSelected(node) ? 4 : 2">
-                      <title v-if="!graphNodeDimmed(node)">{{ graphNodeTooltip(node) }}</title>
-                    </circle>
-                    <text v-if="node.labelVisible" :x="node.labelX" :y="node.labelY" :text-anchor="node.labelAnchor" :fill="graphNodeDimmed(node) ? ($q.dark.isActive ? '#758196' : '#9299a5') : ($q.dark.isActive ? '#e7edf7' : '#243247')">{{ graphNodeLabel(node) }}<title v-if="!graphNodeDimmed(node)">{{ graphNodeTooltip(node) }}</title></text>
-                  </g>
-                </g>
-              </g>
-            </g>
-            </svg>
-          </div>
-        </q-card-section>
-        <q-card-section class="row items-center q-gutter-md q-py-sm text-caption">
-          <span><i class="drive-graph-legend" style="--legend-color:#4f83e6" />게시물</span>
-          <span><i class="drive-graph-legend" style="--legend-color:#a475e8" />마인드맵</span>
-          <span><i class="drive-graph-legend" style="--legend-color:#e0a340" />다이어그램</span>
-          <span v-for="tag in graphTagLegend" :key="`tag-legend-${tag}`"><i class="drive-graph-legend" :style="{ '--legend-color': graphTagColor(tag) }" />{{ tag }}</span>
-          <span v-if="graphTagLegendOverflowCount" class="text-grey-6">외 {{ graphTagLegendOverflowCount }}개 태그도 색상으로 구분</span>
-          <span class="text-grey-6">실선: 태그와 게시물 연결(태그별 색상) · 점선: 상위 문서</span>
-        </q-card-section>
-      </q-card>
-    </q-dialog>
+    <input ref="folderInput" hidden type="file" webkitdirectory directory multiple @change="handleFolderSelected" />
+
+
   </q-page>
 </template>
 
@@ -458,7 +429,7 @@ import { useQuasar } from 'quasar'
 import { getErrorMessage } from 'src/utils/http/error'
 import { api } from 'boot/axios'
 import { searchMentionUsers } from 'src/services/mention'
-import { driveService, type DriveDeletionRequest, type DriveDocument, type DriveDocumentTypeOption, type DriveFolder, type DriveKind, type DrivePostPreset } from 'src/services/drive'
+import { driveService, type DriveDocument, type DriveDocumentTypeOption, type DriveFolder, type DriveKind, type DrivePostPreset } from 'src/services/drive'
 import { useAuthStore } from 'stores/auth'
 import VisualDocumentEditor from 'src/components/drive/VisualDocumentEditor.vue'
 import DriveSpreadsheetEditor from 'src/components/drive/DriveSpreadsheetEditor.vue'
@@ -475,8 +446,9 @@ const kinds: { value: DriveKind; label: string; icon: string }[] = [
   { value: 'excel', label: '엑셀', icon: 'table_chart' },
 ]
 const createKinds = kinds.filter((kind) => kind.value !== 'spreadsheet')
-const filterOptions = [
-  { label: '전체', value: 'all' }, { label: '개인', value: 'personal' }, { label: '공유', value: 'shared' },
+const viewOptions = [
+  { label: '목록 보기', value: 'list', icon: 'view_list' },
+  { label: '그리드 보기', value: 'grid', icon: 'grid_view' },
 ]
 const kindFilterOptions = [
   { label: '전체', value: 'all' }, { label: '엑셀', value: 'excel' }, { label: '문서', value: 'document' },
@@ -484,6 +456,10 @@ const kindFilterOptions = [
 ]
 const documents = ref<DriveDocument[]>([])
 const folders = ref<DriveFolder[]>([])
+const trashDocuments = ref<DriveDocument[]>([])
+const trashFolders = ref<DriveFolder[]>([])
+const trashLoading = ref(false)
+const restoreLoadingId = ref<string | null>(null)
 const listPage = ref(1)
 const rowsPerPage = ref(15)
 const rowsPerPageOptions = [
@@ -498,12 +474,6 @@ const folderSaving = ref(false)
 const folderDeletingId = ref<string | null>(null)
 const folderTitle = ref('')
 const folderIsShared = ref(false)
-const folderEditorIds = ref<string[]>([])
-const folderUserOptions = ref<{ label: string; value: string }[]>([])
-const deletionRequestsOpen = ref(false)
-const deletionRequestsLoading = ref(false)
-const deletionRequests = ref<DriveDeletionRequest[]>([])
-const reviewingRequestId = ref<string | null>(null)
 const moveDialogOpen = ref(false)
 const moving = ref(false)
 const movingDocument = ref<DriveDocument | null>(null)
@@ -516,45 +486,12 @@ const loading = ref(false)
 let searchRefreshTimers: ReturnType<typeof setTimeout>[] = []
 const saving = ref(false)
 const deleting = ref(false)
-const pendingDeletionCount = computed(() => deletionRequests.value.filter((request) => request.status === 'pending').length)
 const editorOpen = ref(false)
 const viewerOpen = ref(false)
-const graphOpen = ref(false)
-const graphAnimationKey = ref(0)
-const graphSkipAnimation = ref(false)
-const graphStructureVisible = ref(false)
-const graphPreferenceUserId = computed(() => String(auth.me?.id ?? ''))
-watch(graphPreferenceUserId, (userId) => {
-  if (!userId) {
-    graphSkipAnimation.value = false
-    return
-  }
-  try {
-    graphSkipAnimation.value = localStorage.getItem(`drive-graph-skip-animation:${userId}`) === 'true'
-  } catch {
-    graphSkipAnimation.value = false
-  }
-}, { immediate: true })
-function setGraphSkipAnimation(value: boolean | string | number | null) {
-  const skip = value === true
-  graphSkipAnimation.value = skip
-  const userId = graphPreferenceUserId.value
-  if (!userId) return
-  try {
-    localStorage.setItem(`drive-graph-skip-animation:${userId}`, String(skip))
-  } catch {
-    // Keep the in-memory preference for this session when browser storage is unavailable.
-  }
-}
-const graphSearch = ref('')
-const graphStructureSearch = ref('')
-const graphStructureSelected = ref<string | null>(null)
-const graphSelectedTag = ref<string | null>(null)
-const graphZoom = ref(1)
-const graphPan = ref({ x: 0, y: 0 })
-const graphPointer = ref<{ id: number; x: number; y: number; panX: number; panY: number } | null>(null)
-const graphTransform = computed(() => `translate(${600 + graphPan.value.x} ${400 + graphPan.value.y}) scale(${graphZoom.value}) translate(-600 -400)`)
 const importOpen = ref(false)
+const importMode = ref<'files' | 'folder'>('files')
+const folderInput = ref<HTMLInputElement | null>(null)
+const selectedFolderName = ref('')
 const MAX_IMPORT_FILES = 100
 const MAX_DRIVE_TAGS = 50
 const importFiles = ref<File[]>([])
@@ -566,7 +503,8 @@ const importEditorIds = ref<string[]>([])
 const importUserOptions = ref<{ label: string; value: string }[]>([])
 const importTags = ref<string[]>([])
 const selected = ref<DriveDocument | null>(null)
-const filter = ref('all')
+const filter = ref<'all' | 'personal' | 'shared' | 'trash'>('all')
+const viewMode = ref<'list' | 'grid'>('list')
 const search = ref('')
 const userOptions = ref<{ label: string; value: string }[]>([])
 const form = ref<{ kind: DriveKind; title: string; content: string; docType: string; isShared: boolean; editorIds: string[]; tags: string[]; parentId: string | null }>({ kind: 'post', title: '', content: '', docType: 'none', isShared: false, editorIds: [], tags: [], parentId: null })
@@ -576,6 +514,16 @@ const personalReferenceSearch = ref('')
 const personalReferenceOpen = ref(false)
 const isOwner = computed(() => !selected.value || selected.value.ownerId === String(auth.me?.id))
 const canEdit = computed(() => !!selected.value && (isOwner.value || selected.value.editorIds.includes(String(auth.me?.id))))
+const canCreateInCurrentFolder = computed(() => {
+  if (!currentFolderId.value) return true
+  const folder = folders.value.find((item) => item.id === currentFolderId.value)
+  const userId = String(auth.me?.id)
+  return !!folder && (folder.ownerId === userId || folder.editorIds.includes(userId))
+})
+const canShareInCurrentFolder = computed(() => {
+  if (!currentFolderId.value) return true
+  return !!folders.value.find((folder) => folder.id === currentFolderId.value)?.isShared
+})
 const safePostContent = computed(() => DOMPurify.sanitize(selected.value?.content || ''))
 const personalReferenceDocuments = computed(() => documents.value.filter((doc) =>
   doc.kind === 'post' && !doc.isShared && doc.ownerId === String(auth.me?.id)))
@@ -617,14 +565,15 @@ const matchingExcerpt = (doc: DriveDocument) => {
   return `${start ? '…' : ''}${body.slice(start, start + 110)}${start + 110 < body.length ? '…' : ''}`
 }
 const filteredDocuments = computed(() => documents.value.filter((doc) => {
-  if ((doc.folderId ?? null) !== currentFolderId.value) return false
+  const term = normalizeSearch(search.value || '')
+  if (!term && (doc.folderId ?? null) !== currentFolderId.value) return false
   if (filter.value === 'personal' && doc.isShared) return false
   if (filter.value === 'shared' && !doc.isShared) return false
   if (kindFilter.value === 'excel' && !['excel', 'spreadsheet'].includes(doc.kind)) return false
   if (kindFilter.value === 'document' && doc.kind !== 'post') return false
   if (kindFilter.value === 'mindmap' && doc.kind !== 'mindmap') return false
   if (kindFilter.value === 'diagram' && doc.kind !== 'diagram') return false
-  return matchesDocument(doc, normalizeSearch(search.value || ''))
+  return matchesDocument(doc, term)
 }))
 const currentFolder = computed(() => folders.value.find((folder) => folder.id === currentFolderId.value) ?? null)
 const folderTrail = computed(() => {
@@ -639,12 +588,22 @@ const folderTrail = computed(() => {
   return trail
 })
 const filteredFolders = computed(() => folders.value.filter((folder) => {
-  if ((folder.parentId ?? null) !== currentFolderId.value) return false
+  const term = normalizeSearch(search.value || '')
+  if (!term && (folder.parentId ?? null) !== currentFolderId.value) return false
   if (filter.value === 'personal' && folder.isShared) return false
   if (filter.value === 'shared' && !folder.isShared) return false
-  return !normalizeSearch(search.value || '') || normalizeSearch(folder.title).includes(normalizeSearch(search.value))
+  return !term || normalizeSearch(folder.title).includes(term)
 }))
-const filteredItemCount = computed(() => filteredFolders.value.length + filteredDocuments.value.length)
+const trashEntries = computed(() => {
+  const term = normalizeSearch(search.value || '')
+  return [
+    ...trashFolders.value.map((item) => ({ type: 'folder' as const, item })),
+    ...trashDocuments.value.map((item) => ({ type: 'document' as const, item })),
+  ].filter((entry) => !term || normalizeSearch(entry.item.title).includes(term))
+})
+const filteredItemCount = computed(() => filter.value === 'trash'
+  ? trashEntries.value.length
+  : filteredFolders.value.length + filteredDocuments.value.length)
 const pageCount = computed(() => rowsPerPage.value === 0
   ? 1
   : Math.max(1, Math.ceil(filteredItemCount.value / rowsPerPage.value)))
@@ -655,6 +614,7 @@ const pageEnd = computed(() => rowsPerPage.value === 0
   ? filteredItemCount.value
   : Math.min(listPage.value * rowsPerPage.value, filteredItemCount.value))
 const pageEntries = computed(() => {
+  if (filter.value === 'trash') return []
   const entries = [
     ...filteredFolders.value.map((item) => ({ type: 'folder' as const, item })),
     ...filteredDocuments.value.map((item) => ({ type: 'document' as const, item })),
@@ -669,12 +629,21 @@ const pagedFolders = computed(() => pageEntries.value
 const pagedDocuments = computed(() => pageEntries.value
   .filter((entry): entry is Extract<(typeof pageEntries.value)[number], { type: 'document' }> => entry.type === 'document')
   .map((entry) => entry.item))
+const pagedTrashEntries = computed(() => rowsPerPage.value === 0
+  ? trashEntries.value
+  : trashEntries.value.slice((listPage.value - 1) * rowsPerPage.value, listPage.value * rowsPerPage.value))
 watch([filter, kindFilter, search, currentFolderId, rowsPerPage], () => {
   listPage.value = 1
 })
 watch(pageCount, (maxPage) => {
   if (listPage.value > maxPage) listPage.value = maxPage
 })
+function setDriveFilter(value: 'all' | 'personal' | 'shared' | 'trash') {
+  filter.value = value
+  currentFolderId.value = null
+  search.value = ''
+  if (value === 'trash') void loadTrash()
+}
 function folderPath(folder: DriveFolder): string {
   const parts = [folder.title]
   const seen = new Set([folder.id])
@@ -691,413 +660,17 @@ function folderPath(folder: DriveFolder): string {
 const moveFolderOptions = computed(() => [
   { label: '협업관리(최상위)', value: null as string | null },
   ...folders.value
-    .filter((folder) => !movingDocument.value?.isShared || (
-      folder.isShared && movingDocument.value.editorIds.every((id) => folder.editorIds.includes(id))
-    ))
+    .filter((folder) => {
+      const userId = String(auth.me?.id)
+      const canAddDocuments = folder.ownerId === userId || folder.editorIds.includes(userId)
+      return canAddDocuments && (!movingDocument.value?.isShared || folder.isShared)
+    })
     .map((folder) => ({ label: folderPath(folder), value: folder.id })),
 ])
 const tagOptions = computed(() => [...new Set(documents.value.flatMap((doc) => doc.tags || []))])
 const parentCandidates = computed(() => documents.value.filter((doc) =>
   doc.ownerId === String(auth.me?.id) && doc.id !== selected.value?.id && !isDescendant(doc, selected.value?.id ?? '')
-  && (!form.value.isShared || (doc.isShared && form.value.editorIds.every((id) => doc.editorIds.includes(id))))))
-type DriveStructureNode = {
-  id: string
-  label: string
-  icon: string
-  caption?: string
-  children?: DriveStructureNode[]
-}
-const graphStructureNodes = computed<DriveStructureNode[]>(() => {
-  const folderIds = new Set(folders.value.map((folder) => folder.id))
-  const foldersByParent = new Map<string | null, DriveFolder[]>()
-  const documentsByFolder = new Map<string | null, DriveDocument[]>()
-  for (const folder of folders.value) {
-    const parentId = folder.parentId && folderIds.has(folder.parentId) ? folder.parentId : null
-    const children = foldersByParent.get(parentId) || []
-    children.push(folder)
-    foldersByParent.set(parentId, children)
-  }
-  for (const doc of documents.value) {
-    const folderId = doc.folderId && folderIds.has(doc.folderId) ? doc.folderId : null
-    const children = documentsByFolder.get(folderId) || []
-    children.push(doc)
-    documentsByFolder.set(folderId, children)
-  }
-  const processedFolders = new Set<string>()
-  const buildFolderNode = (folder: DriveFolder, ancestors = new Set<string>()): DriveStructureNode => {
-    processedFolders.add(folder.id)
-    if (ancestors.has(folder.id)) return { id: `folder:${folder.id}`, label: folder.title, icon: 'folder', caption: '폴더 연결 오류' }
-    const nextAncestors = new Set(ancestors).add(folder.id)
-    const childFolders = foldersByParent.get(folder.id) || []
-    const folderDocuments = documentsByFolder.get(folder.id) || []
-    const children = [
-      ...childFolders.map((child) => buildFolderNode(child, nextAncestors)),
-      ...folderDocuments.map((doc) => buildDocumentNode(doc)),
-    ].sort((a, b) => a.label.localeCompare(b.label, 'ko'))
-    return {
-      id: `folder:${folder.id}`,
-      label: folder.title,
-      icon: folder.isShared ? 'folder_shared' : 'folder',
-      caption: `${childFolders.length}개 폴더 · ${folderDocuments.length}개 문서`,
-      children,
-    }
-  }
-  const buildDocumentNode = (doc: DriveDocument): DriveStructureNode => ({
-    id: `document:${doc.id}`,
-    label: doc.title,
-    icon: iconFor(doc.kind),
-    caption: `${kindLabel(doc.kind)} · ${doc.isShared ? '공유' : '개인'}`,
-  })
-  const rootFolders = (foldersByParent.get(null) || []).map((folder) => buildFolderNode(folder))
-  const rootDocuments = documentsByFolder.get(null) || []
-  const children: DriveStructureNode[] = [
-    ...rootFolders,
-    ...rootDocuments.map((doc) => buildDocumentNode(doc)),
-  ]
-  const unlinkedFolders = folders.value.filter((folder) => !processedFolders.has(folder.id))
-  if (unlinkedFolders.length) {
-    children.push({
-      id: 'folder:unlinked', label: '연결되지 않은 폴더', icon: 'folder_off',
-      caption: `${unlinkedFolders.length}개 폴더`,
-      children: unlinkedFolders.map((folder) => buildFolderNode(folder)),
-    })
-  }
-  children.sort((a, b) => a.label.localeCompare(b.label, 'ko'))
-  return [{
-    id: 'drive-root',
-    label: '협업관리',
-    icon: 'folder_open',
-    caption: `${folders.value.length}개 폴더 · ${documents.value.length}개 문서`,
-    children,
-  }]
-})
-const graphDocuments = computed(() => {
-  const term = normalizeSearch(graphSearch.value || '')
-  if (!term) return documents.value.slice(0, 120)
-  const matching = documents.value.filter((doc) => matchesDocument(doc, term))
-  const visibleMatches = matching.slice(0, 120)
-  const matchingIds = new Set(visibleMatches.map((doc) => doc.id))
-  const context = documents.value.filter((doc) => !matchingIds.has(doc.id)).slice(0, Math.max(0, 120 - visibleMatches.length))
-  return [...visibleMatches, ...context]
-})
-const allGraphTags = computed(() => [...new Set(graphDocuments.value.flatMap((doc) => doc.tags || []))].sort((a, b) => a.localeCompare(b, 'ko')))
-const graphLayoutNodes = computed<GraphNode[]>(() => [
-  ...graphDocuments.value.map((doc) => ({ id: graphDocumentNodeId(doc.id), kind: 'document' as const, doc, title: doc.title })),
-  ...allGraphTags.value.map((tag) => ({ id: graphTagNodeId(tag), kind: 'tag' as const, tag, title: tag })),
-])
-const graphTagLegend = computed(() => allGraphTags.value.slice(0, 20))
-const graphTagLegendOverflowCount = computed(() => Math.max(0, allGraphTags.value.length - graphTagLegend.value.length))
-const graphTagColors = computed(() => {
-  const tags = [...new Set(documents.value.flatMap((doc) => doc.tags || []))].sort((a, b) => a.localeCompare(b, 'ko'))
-  const usedHues = new Set<number>()
-  const colors = new Map<string, string>()
-  tags.forEach((tag, index) => {
-    let hash = 0
-    for (const char of tag) hash = (hash * 31 + char.charCodeAt(0)) | 0
-    let hue = (hash >>> 0) % 360
-    for (let attempt = 0; usedHues.has(hue) && attempt < 360; attempt++) hue = (hue + 137) % 360
-    usedHues.add(hue)
-    const lightness = 54 + (Math.floor(index / 360) % 3) * 7
-    colors.set(tag, `hsl(${hue} 74% ${lightness}%)`)
-  })
-  return colors
-})
-const graphRelations = computed(() => {
-  const edges: GraphRelation[] = []
-  const visibleIds = new Set(graphDocuments.value.map((doc) => doc.id))
-  for (const doc of graphDocuments.value) {
-    if (doc.parentId && visibleIds.has(doc.parentId)) {
-      edges.push({ key: `p-${doc.id}`, source: graphDocumentNodeId(doc.parentId), target: graphDocumentNodeId(doc.id), parent: true })
-    }
-    for (const tag of new Set(doc.tags || [])) {
-      edges.push({ key: `t-${doc.id}-${tag}`, source: graphTagNodeId(tag), target: graphDocumentNodeId(doc.id), parent: false, tag })
-    }
-  }
-  return edges
-})
-const graphNodes = computed(() => layoutGraph(graphLayoutNodes.value, graphRelations.value))
-const graphNodeStaggerMs = computed(() => Math.max(28, Math.min(90, 4200 / Math.max(1, graphNodes.value.length))))
-const graphNodePopMs = 360
-const graphNodeTravelMs = 1050
-const graphNodesAnimationEnd = computed(() => Math.max(0, graphNodes.value.length - 1) * graphNodeStaggerMs.value + graphNodePopMs + graphNodeTravelMs + 280)
-const graphEdges = computed(() => {
-  const nodes = new Map(graphNodes.value.map((node) => [node.id, node]))
-  return graphRelations.value.flatMap((edge) => {
-    const source = nodes.get(edge.source), target = nodes.get(edge.target)
-    if (!source || !target) return []
-    const term = normalizeSearch(graphSearch.value || '')
-    const searchDimmed = !!term && !(graphNodeHighlighted(source) && graphNodeHighlighted(target))
-    const tagDimmed = !!graphSelectedTag.value && edge.tag !== graphSelectedTag.value
-    const dimmed = searchDimmed || tagDimmed
-    return [{ ...edge, dimmed, x1: source.x, y1: source.y, x2: target.x, y2: target.y }]
-  })
-})
-const graphEdgeStaggerMs = computed(() => graphEdges.value.length ? Math.max(100, Math.min(350, 8000 / graphEdges.value.length)) : 0)
-type GraphRelation = { key: string; source: string; target: string; parent: boolean; tag?: string }
-type GraphNode = { id: string; kind: 'document' | 'tag'; doc?: DriveDocument; tag?: string; title: string }
-type PositionedGraphNode = {
-  id: string
-  kind: GraphNode['kind']
-  doc?: DriveDocument
-  tag?: string
-  title: string
-  x: number
-  y: number
-  radius: number
-  labelX: number
-  labelY: number
-  labelAnchor: 'start' | 'middle' | 'end'
-  labelVisible: boolean
-}
-
-function layoutGraph(graphItems: GraphNode[], relations: GraphRelation[]): PositionedGraphNode[] {
-  const width = 1200, height = 800, centerX = width / 2, centerY = height / 2
-  const tagItems = graphItems.filter((item) => item.kind === 'tag')
-  const tagRingRadius = tagItems.length <= 1 ? 0 : Math.min(285, 180 + tagItems.length * 10)
-  const tagCenters = new Map(tagItems.map((item, index) => {
-    const angle = -Math.PI / 2 + (index * Math.PI * 2) / tagItems.length
-    return [item.tag || item.title, { x: centerX + Math.cos(angle) * tagRingRadius, y: centerY + Math.sin(angle) * tagRingRadius }] as const
-  }))
-  const documentsByPrimaryTag = new Map<string, GraphNode[]>()
-  for (const item of graphItems) {
-    if (item.kind !== 'document' || !item.doc) continue
-    const primaryTag = [...new Set(item.doc.tags || [])].sort((a, b) => a.localeCompare(b, 'ko'))[0]
-    if (!primaryTag) continue
-    const group = documentsByPrimaryTag.get(primaryTag) || []
-    group.push(item)
-    documentsByPrimaryTag.set(primaryTag, group)
-  }
-  const taggedDocumentRanks = new Map<string, number>()
-  for (const group of documentsByPrimaryTag.values()) group.forEach((item, index) => taggedDocumentRanks.set(item.id, index))
-  const untaggedIndex = new Map(graphItems.filter((item) => item.kind === 'document' && !item.doc?.tags?.length).map((item, index) => [item.id, index]))
-  const targetPositions = new Map<string, { x: number; y: number }>()
-  const positions = graphItems.map((item, index) => {
-    let seed = 0
-    for (const char of item.id) seed = (seed * 31 + char.charCodeAt(0)) | 0
-    const seedAngle = (Math.abs(seed) % 6283) / 1000
-    let targetX = centerX, targetY = centerY
-    if (item.kind === 'tag') {
-      const center = tagCenters.get(item.tag || item.title)
-      if (center) { targetX = center.x; targetY = center.y }
-    } else if (item.doc?.tags?.length) {
-      const tags = [...new Set(item.doc.tags)].sort((a, b) => a.localeCompare(b, 'ko'))
-      const centers = tags.map((tag) => tagCenters.get(tag)).filter((center): center is { x: number; y: number } => Boolean(center))
-      if (centers.length) {
-        const centerXForTags = centers.reduce((sum, center) => sum + center.x, 0) / centers.length
-        const centerYForTags = centers.reduce((sum, center) => sum + center.y, 0) / centers.length
-        const rank = taggedDocumentRanks.get(item.id) ?? index
-        const angle = seedAngle + rank * 2.399963
-        const radius = 48 + 17 * Math.sqrt(rank + 1)
-        targetX = centerXForTags + Math.cos(angle) * radius
-        targetY = centerYForTags + Math.sin(angle) * radius
-      }
-    } else {
-      const rank = untaggedIndex.get(item.id) ?? index
-      const angle = seedAngle + rank * 2.399963
-      const radius = Math.min(355, 315 + (rank % 4) * 12)
-      targetX = centerX + Math.cos(angle) * radius
-      targetY = centerY + Math.sin(angle) * radius
-    }
-    targetX = Math.min(995, Math.max(85, targetX))
-    targetY = Math.min(745, Math.max(55, targetY))
-    targetPositions.set(item.id, { x: targetX, y: targetY })
-    return { ...item, x: targetX, y: targetY }
-  })
-  const indexById = new Map(positions.map((node, index) => [node.id, index]))
-  const linkPairs = new Set<string>()
-  const links = relations.flatMap((edge) => {
-    const source = indexById.get(edge.source), target = indexById.get(edge.target)
-    const pair = [edge.source, edge.target].sort().join(':')
-    if (source === undefined || target === undefined || linkPairs.has(pair)) return []
-    linkPairs.add(pair)
-    return [{ source, target }]
-  })
-  const degree = new Array(positions.length).fill(0) as number[]
-  for (const edge of links) { degree[edge.source] = (degree[edge.source] ?? 0) + 1; degree[edge.target] = (degree[edge.target] ?? 0) + 1 }
-  const idealDistance = Math.min(155, Math.max(100, 740 / Math.sqrt(Math.max(1, positions.length))))
-  const separation = idealDistance + 30
-  const forceCellSize = separation + 1
-  for (let iteration = 0; iteration < 110; iteration++) {
-    const forces = positions.map(() => ({ x: 0, y: 0 }))
-    const buckets = new Map<string, number[]>()
-    positions.forEach((node, index) => {
-      const key = `${Math.floor(node.x / forceCellSize)}:${Math.floor(node.y / forceCellSize)}`
-      const bucket = buckets.get(key) || []
-      bucket.push(index)
-      buckets.set(key, bucket)
-    })
-    for (let i = 0; i < positions.length; i++) {
-      const a = positions[i]!
-      const column = Math.floor(a.x / forceCellSize), row = Math.floor(a.y / forceCellSize)
-      for (let columnOffset = -1; columnOffset <= 1; columnOffset++) for (let rowOffset = -1; rowOffset <= 1; rowOffset++) {
-        const nearby = buckets.get(`${column + columnOffset}:${row + rowOffset}`) || []
-        for (const j of nearby) {
-          if (j <= i) continue
-          const b = positions[j]!
-          const dx = a.x - b.x, dy = a.y - b.y
-          const distance = Math.max(1, Math.hypot(dx, dy))
-          const pairSeparation = idealDistance + (a.kind === 'tag' || b.kind === 'tag' ? 30 : 18)
-          if (distance >= pairSeparation) continue
-          const strength = (idealDistance * idealDistance) / distance + (pairSeparation - distance) * 1.5
-          const fx = (dx / distance) * strength, fy = (dy / distance) * strength
-          forces[i]!.x += fx; forces[i]!.y += fy; forces[j]!.x -= fx; forces[j]!.y -= fy
-        }
-      }
-    }
-    for (const edge of links) {
-      const a = positions[edge.source]!, b = positions[edge.target]!
-      const dx = b.x - a.x, dy = b.y - a.y
-      const distance = Math.max(1, Math.hypot(dx, dy))
-      const strength = (distance - idealDistance) * 0.012
-      const fx = (dx / distance) * strength, fy = (dy / distance) * strength
-      forces[edge.source]!.x += fx; forces[edge.source]!.y += fy
-      forces[edge.target]!.x -= fx; forces[edge.target]!.y -= fy
-    }
-    const cooling = 1 - iteration / 125
-    for (let i = 0; i < positions.length; i++) {
-      const node = positions[i]!, force = forces[i]!
-      const target = targetPositions.get(node.id) || { x: centerX, y: centerY }
-      force.x += (target.x - node.x) * 0.045
-      force.y += (target.y - node.y) * 0.045
-      const magnitude = Math.max(1, Math.hypot(force.x, force.y))
-      const step = Math.min(9 * cooling, magnitude)
-      node.x = Math.min(995, Math.max(85, node.x + (force.x / magnitude) * step))
-      node.y = Math.min(745, Math.max(55, node.y + (force.y / magnitude) * step))
-    }
-  }
-  const positioned = positions.map((node, index) => ({ ...node, radius: node.kind === 'tag' ? 8 + Math.min(5, degree[index] ?? 0) * 0.8 : 5 + Math.min(5, degree[index] ?? 0) * 1.1 }))
-  return positionGraphLabels(positioned)
-}
-
-type GraphLabelRect = { left: number; right: number; top: number; bottom: number }
-let graphMeasureCanvas: HTMLCanvasElement | null = null
-
-function graphNodeLabel(node: Pick<GraphNode, 'title' | 'kind'>): string {
-  const title = node.kind === 'tag' ? `#${node.title}` : node.title
-  const characters = Array.from(title)
-  return characters.length > 10 ? `${characters.slice(0, 10).join('')}...` : title
-}
-
-function graphNodeTooltip(node: PositionedGraphNode): string {
-  if (node.kind === 'tag') return `태그: #${node.tag || node.title}`
-  if (!node.doc) return node.title
-  return `${node.doc.title} · ${kindLabel(node.doc.kind)}${node.doc.tags?.length ? ` · ${node.doc.tags.join(', ')}` : ''}`
-}
-
-function measureGraphLabel(label: string): number {
-  if (typeof document !== 'undefined') {
-    graphMeasureCanvas ??= document.createElement('canvas')
-    const context = graphMeasureCanvas.getContext('2d')
-    if (context) {
-      context.font = '13px sans-serif'
-      return context.measureText(label).width
-    }
-  }
-  return Array.from(label).reduce((sum, char) => sum + (/[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]/i.test(char) ? 13 : 8), 0)
-}
-
-function positionGraphLabels(nodes: Array<Omit<PositionedGraphNode, 'labelX' | 'labelY' | 'labelAnchor' | 'labelVisible'>>): PositionedGraphNode[] {
-  const placed: GraphLabelRect[] = []
-  const results = new Map<string, Pick<PositionedGraphNode, 'labelX' | 'labelY' | 'labelAnchor' | 'labelVisible'>>()
-  const ordered = [...nodes].sort((a, b) => b.radius - a.radius || Math.hypot(a.x - 600, a.y - 400) - Math.hypot(b.x - 600, b.y - 400))
-  const overlaps = (a: GraphLabelRect, b: GraphLabelRect) => a.left < b.right + 10 && a.right + 10 > b.left && a.top < b.bottom + 8 && a.bottom + 8 > b.top
-
-  for (const node of ordered) {
-    const label = graphNodeLabel(node)
-    const width = measureGraphLabel(label) + 10
-    let chosen: { x: number; y: number; anchor: 'start' | 'middle' | 'end'; rect: GraphLabelRect } | undefined
-
-    for (const offset of [node.radius + 12, node.radius + 32, node.radius + 52, node.radius + 72]) {
-      for (let step = 0; step < 16 && !chosen; step++) {
-        const angle = step * (Math.PI * 2 / 16)
-        const dx = Math.cos(angle), dy = Math.sin(angle)
-        const anchor = Math.abs(dx) < 0.35 ? 'middle' : dx < 0 ? 'end' : 'start'
-        const x = node.x + dx * offset
-        const y = node.y + dy * offset + 4
-        const left = anchor === 'start' ? x : anchor === 'end' ? x - width : x - width / 2
-        const rect = { left, right: left + width, top: y - 14, bottom: y + 4 }
-        const inBounds = rect.left >= 4 && rect.right <= 1196 && rect.top >= 4 && rect.bottom <= 796
-        const hitsLabel = placed.some((other) => overlaps(rect, other))
-        const hitsNode = nodes.some((other) => other.id !== node.id && rect.left < other.x + other.radius + 7 && rect.right > other.x - other.radius - 7 && rect.top < other.y + other.radius + 7 && rect.bottom > other.y - other.radius - 7)
-        if (inBounds && !hitsLabel && !hitsNode) chosen = { x, y, anchor, rect }
-      }
-      if (chosen) break
-    }
-
-    if (chosen) {
-      placed.push(chosen.rect)
-      results.set(node.id, { labelX: chosen.x, labelY: chosen.y, labelAnchor: chosen.anchor, labelVisible: true })
-    } else {
-      results.set(node.id, { labelX: node.x + node.radius + 8, labelY: node.y + 4, labelAnchor: 'start', labelVisible: false })
-    }
-  }
-
-  return nodes.map((node) => ({ ...node, ...results.get(node.id)! }))
-}
-
-function graphNodeColor(node: PositionedGraphNode) {
-  if (node.kind === 'tag') return graphTagColor(node.tag || node.title)
-  const kind = node.doc?.kind || 'post'
-  return kind === 'mindmap' ? '#a475e8' : kind === 'diagram' ? '#e0a340' : '#4f83e6'
-}
-function graphTagColor(tag: string): string { return graphTagColors.value.get(tag) || '#8290a5' }
-function graphDocumentNodeId(id: string) { return `doc:${id}` }
-function graphTagNodeId(tag: string) { return `tag:${tag}` }
-function graphNodeHighlighted(node: PositionedGraphNode): boolean {
-  const term = normalizeSearch(graphSearch.value || '')
-  if (!term) return true
-  if (node.kind === 'document') return !!node.doc && !!matchesDocument(node.doc, term)
-  return graphDocuments.value.some((doc) => matchesDocument(doc, term) && doc.tags?.includes(node.tag || node.title))
-}
-function graphNodeDimmed(node: PositionedGraphNode): boolean {
-  const term = normalizeSearch(graphSearch.value || '')
-  const searchDimmed = !!term && !graphNodeHighlighted(node)
-  const selectedTag = graphSelectedTag.value
-  const tagDimmed = !!selectedTag && (node.kind === 'tag'
-    ? (node.tag || node.title) !== selectedTag
-    : !node.doc?.tags?.includes(selectedTag))
-  return searchDimmed || tagDimmed
-}
-function graphNodeSelected(node: PositionedGraphNode): boolean {
-  return node.kind === 'tag' && !!graphSelectedTag.value && (node.tag || node.title) === graphSelectedTag.value
-}
-function selectGraphTag(tag: string) {
-  graphSelectedTag.value = graphSelectedTag.value === tag ? null : tag
-}
-function handleGraphNodeClick(node: PositionedGraphNode) {
-  if (graphNodeDimmed(node)) return
-  if (node.kind === 'tag') {
-    selectGraphTag(node.tag || node.title)
-    return
-  }
-  if (node.doc) openGraphDocument(node.doc)
-}
-function handleGraphNodeKeydown(event: KeyboardEvent, node: PositionedGraphNode) {
-  if (node.kind !== 'tag' || graphNodeDimmed(node) || (event.key !== 'Enter' && event.key !== ' ')) return
-  event.preventDefault()
-  selectGraphTag(node.tag || node.title)
-}
-function startGraphPan(event: PointerEvent) {
-  const svg = event.currentTarget as SVGSVGElement
-  graphPointer.value = { id: event.pointerId, x: event.clientX, y: event.clientY, panX: graphPan.value.x, panY: graphPan.value.y }
-  svg.setPointerCapture(event.pointerId)
-}
-function moveGraphPan(event: PointerEvent) {
-  const start = graphPointer.value
-  if (!start || start.id !== event.pointerId) return
-  const rect = (event.currentTarget as SVGSVGElement).getBoundingClientRect()
-  graphPan.value = { x: start.panX + ((event.clientX - start.x) * 1200) / (Math.max(1, rect.width) * graphZoom.value), y: start.panY + ((event.clientY - start.y) * 800) / (Math.max(1, rect.height) * graphZoom.value) }
-}
-function endGraphPan(event: PointerEvent) { if (graphPointer.value?.id === event.pointerId) graphPointer.value = null }
-function zoomGraphWheel(event: WheelEvent) { graphZoom.value = Math.min(3, Math.max(0.4, graphZoom.value - event.deltaY * 0.001)) }
-function resetGraphView() { graphZoom.value = 1; graphPan.value = { x: 0, y: 0 } }
-function showGraph() {
-  graphAnimationKey.value += 1
-  graphStructureSelected.value = null
-  graphStructureSearch.value = ''
-  graphOpen.value = true
-}
-
+  && (!form.value.isShared || doc.isShared)))
 function kindLabel(kind: DriveKind) { return kinds.find((item) => item.value === kind)?.label ?? '문서' }
 function iconFor(kind: DriveKind) { return kinds.find((item) => item.value === kind)?.icon ?? 'description' }
 function formatDate(iso: string) {
@@ -1119,14 +692,6 @@ function isDescendant(candidate: DriveDocument, documentId: string) {
 function filterParents(value: string, update: (callback: () => void) => void) {
   update(() => { parentOptions.value = parentCandidates.value.filter((doc) => doc.title.toLocaleLowerCase().includes(value.toLocaleLowerCase())).map((doc) => ({ label: doc.title, value: doc.id })) })
 }
-function openGraphDocument(doc: DriveDocument) { graphOpen.value = false; open(doc) }
-function selectGraphStructureNode(value: string | null) {
-  graphStructureSelected.value = value
-  if (!value?.startsWith('document:')) return
-  const doc = documents.value.find((item) => item.id === value.slice('document:'.length))
-  if (doc) openGraphDocument(doc)
-}
-
 async function load(silent = false) {
   if (!silent) loading.value = true
   try {
@@ -1180,29 +745,19 @@ function create(kind: DriveKind) {
 function openCreateFolder() {
   folderTitle.value = ''
   folderIsShared.value = false
-  folderEditorIds.value = []
-  folderUserOptions.value = []
   folderDialogOpen.value = true
-}
-
-function onFolderShareChange(shared: boolean) {
-  if (!shared) folderEditorIds.value = []
 }
 
 async function createFolder() {
   const title = folderTitle.value.trim()
   if (!title || folderSaving.value) return
-  if (folderIsShared.value && !folderEditorIds.value.length) {
-    $q.notify({ type: 'warning', message: '공유 폴더에 함께 볼 사람을 선택해 주세요.' })
-    return
-  }
   folderSaving.value = true
   try {
     const folder = await driveService.createFolder({
       title,
       parent_id: currentFolderId.value,
       is_shared: folderIsShared.value,
-      editor_ids: folderIsShared.value ? folderEditorIds.value : [],
+      editor_ids: [],
     })
     folderDialogOpen.value = false
     await load()
@@ -1213,19 +768,9 @@ async function createFolder() {
   } finally { folderSaving.value = false }
 }
 
-function requestFolderDeletion(folder: DriveFolder) {
-  if (auth.me?.isAdmin) {
-    $q.dialog({ title: '폴더 삭제', message: `‘${folder.title}’ 폴더를 삭제할까요? 폴더가 비어 있어야 합니다.`, cancel: true, persistent: true })
-      .onOk(() => { void deleteFolder(folder) })
-    return
-  }
-  $q.dialog({
-    title: '폴더 삭제 요청',
-    message: `‘${folder.title}’ 폴더의 삭제 사유를 입력해 주세요. 관리자가 확인 후 처리합니다.`,
-    prompt: { model: '', type: 'textarea', label: '삭제 사유', isValid: (value: string) => value.trim().length > 0 && value.trim().length <= 5000 },
-    cancel: true,
-    persistent: true,
-  }).onOk((reason: string) => { void submitDeletionRequest('folder', folder.id, reason) })
+function moveFolderToTrash(folder: DriveFolder) {
+  $q.dialog({ title: '휴지통으로 이동', message: `‘${folder.title}’ 폴더를 휴지통으로 이동할까요? 폴더가 비어 있어야 합니다.`, cancel: true, persistent: true })
+    .onOk(() => { void deleteFolder(folder) })
 }
 
 async function deleteFolder(folder: DriveFolder) {
@@ -1234,44 +779,36 @@ async function deleteFolder(folder: DriveFolder) {
     await driveService.removeFolder(folder.id)
     await load()
     if (currentFolderId.value === folder.id) currentFolderId.value = folder.parentId
-    $q.notify({ type: 'positive', message: '폴더를 삭제했습니다.' })
+    if (filter.value === 'trash') await loadTrash()
+    $q.notify({ type: 'positive', message: '폴더를 휴지통으로 이동했습니다.' })
   } catch (error) {
     $q.notify({ type: 'negative', message: getErrorMessage(error, '폴더를 삭제하지 못했습니다. 문서와 하위 폴더를 먼저 이동해 주세요.') })
   } finally { folderDeletingId.value = null }
 }
 
-async function submitDeletionRequest(targetType: 'document' | 'folder', targetId: string, reason: string) {
+async function loadTrash() {
+  trashLoading.value = true
   try {
-    await driveService.createDeletionRequest(targetType, targetId, reason)
-    $q.notify({ type: 'positive', message: '삭제 요청을 관리자에게 보냈습니다.' })
-    if (deletionRequestsOpen.value) await loadDeletionRequests()
+    const result = await driveService.listTrash()
+    trashDocuments.value = result.documents
+    trashFolders.value = result.folders
   } catch (error) {
-    $q.notify({ type: 'negative', message: getErrorMessage(error, '삭제 요청을 제출하지 못했습니다.') })
-  }
+    $q.notify({ type: 'negative', message: getErrorMessage(error, '휴지통을 불러오지 못했습니다.') })
+  } finally { trashLoading.value = false }
 }
 
-async function showDeletionRequests() {
-  deletionRequestsOpen.value = true
-  await loadDeletionRequests()
-}
-
-async function loadDeletionRequests() {
-  deletionRequestsLoading.value = true
-  try { deletionRequests.value = await driveService.listDeletionRequests() }
-  catch (error) { $q.notify({ type: 'negative', message: getErrorMessage(error, '삭제 요청을 불러오지 못했습니다.') }) }
-  finally { deletionRequestsLoading.value = false }
-}
-
-async function reviewDeletionRequest(request: DriveDeletionRequest, decision: 'approve' | 'reject') {
-  if (!auth.me?.isAdmin || reviewingRequestId.value) return
-  reviewingRequestId.value = request.id
+async function restoreTrashEntry(entry: (typeof trashEntries.value)[number]) {
+  const key = `${entry.type}-${entry.item.id}`
+  if (restoreLoadingId.value) return
+  restoreLoadingId.value = key
   try {
-    await driveService.reviewDeletionRequest(request.id, decision)
-    await Promise.all([load(), loadDeletionRequests()])
-    $q.notify({ type: 'positive', message: decision === 'approve' ? '삭제 요청을 승인하고 삭제했습니다.' : '삭제 요청을 반려했습니다.' })
+    if (entry.type === 'document') await driveService.restoreDocument(entry.item.id)
+    else await driveService.restoreFolder(entry.item.id)
+    await Promise.all([load(), loadTrash()])
+    $q.notify({ type: 'positive', message: '항목을 복원했습니다. 전체 문서에서 확인할 수 있습니다.' })
   } catch (error) {
-    $q.notify({ type: 'negative', message: getErrorMessage(error, '삭제 요청을 처리하지 못했습니다. 폴더가 비어 있는지 확인해 주세요.') })
-  } finally { reviewingRequestId.value = null }
+    $q.notify({ type: 'negative', message: getErrorMessage(error, '항목을 복원하지 못했습니다. 상위 문서나 폴더를 먼저 복원해 주세요.') })
+  } finally { restoreLoadingId.value = null }
 }
 
 function openMoveDialog(doc: DriveDocument) {
@@ -1309,7 +846,7 @@ function editSelected() {
   personalReferenceId.value = null
   personalReferenceSearch.value = ''
   parentOptions.value = parentCandidates.value.map((item) => ({ label: item.title, value: item.id }))
-  userOptions.value = doc.editorIds.map((id) => ({ label: doc.editorNames[id] || id, value: id }))
+  userOptions.value = doc.editorIds.map((id) => ({ label: doc.editorNames[id] || '사용자 정보 없음', value: id }))
   viewerOpen.value = false
   editorOpen.value = true
 }
@@ -1422,19 +959,7 @@ async function filterUsers(value: string, update: (callback: () => void) => void
       const retained = userOptions.value.filter((option) => form.value.editorIds.includes(option.value))
       userOptions.value = [...retained, ...users.filter((user) => user.userId !== String(auth.me?.id)).map((user) => ({ label: `${user.displayName} (${user.email})`, value: user.userId }))]
     })
-  } catch { update(() => { userOptions.value = [] }) }
-}
-
-async function filterFolderUsers(value: string, update: (callback: () => void) => void) {
-  try {
-    const users = await searchMentionUsers(value, 30)
-    update(() => {
-      const retained = folderUserOptions.value.filter((option) => folderEditorIds.value.includes(option.value))
-      const found = users.filter((user) => user.userId !== String(auth.me?.id))
-        .map((user) => ({ label: `${user.displayName} (${user.email})`, value: user.userId }))
-      folderUserOptions.value = [...new Map([...retained, ...found].map((option) => [option.value, option])).values()]
-    })
-  } catch { update(() => { folderUserOptions.value = [] }) }
+  } catch { update(() => undefined) }
 }
 
 async function filterImportUsers(value: string, update: (callback: () => void) => void) {
@@ -1445,7 +970,7 @@ async function filterImportUsers(value: string, update: (callback: () => void) =
       const found = users.filter((user) => user.userId !== String(auth.me?.id)).map((user) => ({ label: `${user.displayName} (${user.email})`, value: user.userId }))
       importUserOptions.value = [...new Map([...retained, ...found].map((option) => [option.value, option])).values()]
     })
-  } catch { update(() => { importUserOptions.value = [] }) }
+  } catch { update(() => undefined) }
 }
 
 function escapeHtml(value: string): string {
@@ -1454,10 +979,69 @@ function escapeHtml(value: string): string {
 }
 
 function isImportShared(file: File) { return importSharedFiles.value.includes(file) }
+function importDisplayName(file: File) {
+  return importMode.value === 'folder'
+    ? ((file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name)
+    : file.name
+}
 function setImportShared(file: File, shared: boolean) {
   importSharedFiles.value = shared
     ? [...importSharedFiles.value.filter((item) => item !== file), file]
     : importSharedFiles.value.filter((item) => item !== file)
+}
+
+function openFileImport() {
+  importMode.value = 'files'
+  selectedFolderName.value = ''
+  importFiles.value = []
+  importSharedFiles.value = []
+  importOpen.value = true
+}
+
+function openFolderImport() {
+  if (!canCreateInCurrentFolder.value) return
+  if (folderInput.value) {
+    folderInput.value.value = ''
+    folderInput.value.click()
+  }
+}
+
+function handleFolderSelected(event: Event) {
+  const input = event.target as HTMLInputElement
+  const files = Array.from(input.files || [])
+  if (!files.length) return
+  importMode.value = 'folder'
+  selectedFolderName.value = (files[0] as File & { webkitRelativePath?: string }).webkitRelativePath?.split('/')[0] || '선택한 폴더'
+  importFiles.value = files
+  importSharedFiles.value = []
+  importOpen.value = true
+}
+
+function importFolderSegments(file: File): string[] {
+  if (importMode.value !== 'folder') return []
+  const relativePath = (file as File & { webkitRelativePath?: string }).webkitRelativePath || ''
+  return relativePath.split('/').filter(Boolean).slice(0, -1)
+}
+
+async function ensureImportFolder(file: File, folderIds: Map<string, string | null>, sharedPaths: Set<string>): Promise<string | null> {
+  let parentId = currentFolderId.value
+  let path = ''
+  for (const title of importFolderSegments(file)) {
+    path = `${path}/${title}`
+    if (!folderIds.has(path)) {
+      const isShared = sharedPaths.has(path)
+      const folder = await driveService.createFolder({
+        title,
+        parent_id: parentId,
+        is_shared: isShared,
+        editor_ids: isShared ? importEditorIds.value : [],
+      })
+      folderIds.set(path, folder.id)
+      folders.value.push(folder)
+    }
+    parentId = folderIds.get(path) ?? null
+  }
+  return parentId
 }
 
 async function extractDocument(file: File): Promise<string> {
@@ -1482,23 +1066,39 @@ async function importDocuments() {
   if (tags.length > MAX_DRIVE_TAGS || tags.some((tag) => tag.length > 40)) {
     $q.notify({ type: 'warning', message: `태그는 ${MAX_DRIVE_TAGS}개까지, 각 40자 이내로 입력해 주세요.` }); return
   }
-  if (importFiles.value.some(isImportShared) && !importEditorIds.value.length) {
-    $q.notify({ type: 'warning', message: '공유할 편집자를 선택해 주세요.' }); return
-  }
   importing.value = true
   importProgress.value = 0
   importErrors.value = []
   const failed: File[] = []
   let created = 0
   let createdExcel = 0
+  const importedFolderIds = new Map<string, string | null>()
+  const sharedFolderPaths = new Set<string>()
+  if (importMode.value === 'folder') {
+    for (const file of importFiles.value) {
+      if (!isImportShared(file)) continue
+      let path = ''
+      for (const segment of importFolderSegments(file)) {
+        path = `${path}/${segment}`
+        sharedFolderPaths.add(path)
+      }
+    }
+  }
   for (const file of importFiles.value) {
     try {
       const extension = file.name.split('.').pop()?.toLowerCase() || ''
-      if (extension === 'xlsx') {
-        if (file.size > 32 * 1024 * 1024) throw new Error('엑셀 파일은 32MB 이하만 업로드할 수 있습니다.')
+      if (!['txt', 'hwp', 'hwpx', 'doc', 'docx', 'xlsx', 'csv'].includes(extension)) throw new Error('지원하지 않는 파일 형식입니다.')
+      if (extension === 'xlsx' || extension === 'csv') {
+        if (file.size > 32 * 1024 * 1024) throw new Error('엑셀 및 CSV 파일은 32MB 이하만 업로드할 수 있습니다.')
+      } else if (file.size > 50 * 1024 * 1024) {
+        throw new Error('일반 문서는 50MB 이하만 업로드할 수 있습니다.')
+      }
+      if (isImportShared(file) && !canShareInCurrentFolder.value) throw new Error('공유 문서는 공유 폴더 안에 업로드해 주세요.')
+      if (extension === 'xlsx' || extension === 'csv') {
+        const folderId = await ensureImportFolder(file, importedFolderIds, sharedFolderPaths)
         const doc = await driveService.create({
           kind: 'excel', title: file.name.replace(/\.[^.]+$/, '').slice(0, 200), content: '',
-          doc_type: 'none', is_shared: isImportShared(file), editor_ids: isImportShared(file) ? importEditorIds.value : [], tags, parent_id: null, folder_id: currentFolderId.value,
+          doc_type: 'none', is_shared: isImportShared(file), editor_ids: isImportShared(file) ? importEditorIds.value : [], tags, parent_id: null, folder_id: folderId,
         })
         try { await driveService.uploadExcel(doc.id, file) }
         catch (error) { await driveService.remove(doc.id).catch(() => undefined); throw error }
@@ -1510,9 +1110,10 @@ async function importDocuments() {
       if (!text.trim()) throw new Error('문서에서 내용을 추출하지 못했습니다.')
       const content = `<div style="white-space:pre-wrap">${escapeHtml(text)}</div>`
       if (content.length > 200000) throw new Error('변환한 내용이 게시물 용량을 초과합니다.')
+      const folderId = await ensureImportFolder(file, importedFolderIds, sharedFolderPaths)
       await driveService.create({
         kind: 'post', title: file.name.replace(/\.[^.]+$/, '').slice(0, 200), content,
-        doc_type: 'none', is_shared: isImportShared(file), editor_ids: isImportShared(file) ? importEditorIds.value : [], tags, parent_id: null, folder_id: currentFolderId.value,
+        doc_type: 'none', is_shared: isImportShared(file), editor_ids: isImportShared(file) ? importEditorIds.value : [], tags, parent_id: null, folder_id: folderId,
       })
       created++
     } catch (error) {
@@ -1529,7 +1130,10 @@ async function importDocuments() {
     const summary = [created ? `${created}개 문서` : '', createdExcel ? `${createdExcel}개 엑셀 문서` : ''].filter(Boolean).join(', ')
     $q.notify({ type: 'positive', message: `${summary}를 등록했습니다.` })
   }
-  if (!failed.length) importOpen.value = false
+  if (!failed.length) {
+    importOpen.value = false
+    selectedFolderName.value = ''
+  }
 }
 
 async function save() {
@@ -1565,18 +1169,7 @@ async function save() {
 
 function remove() {
   if (!selected.value) return
-  if (auth.me?.isAdmin) {
-    $q.dialog({ title: '문서 삭제', message: '이 문서를 삭제할까요?', cancel: true, persistent: true }).onOk(() => { void deleteSelected() })
-    return
-  }
-  const doc = selected.value
-  $q.dialog({
-    title: '문서 삭제 요청',
-    message: '삭제 사유를 입력해 주세요. 관리자가 확인 후 처리합니다.',
-    prompt: { model: '', type: 'textarea', label: '삭제 사유', isValid: (value: string) => value.trim().length > 0 && value.trim().length <= 5000 },
-    cancel: true,
-    persistent: true,
-  }).onOk((reason: string) => { void submitDeletionRequest('document', doc.id, reason) })
+  $q.dialog({ title: '휴지통으로 이동', message: '이 문서를 휴지통으로 이동할까요?', cancel: true, persistent: true }).onOk(() => { void deleteSelected() })
 }
 
 async function deleteSelected() {
@@ -1586,8 +1179,9 @@ async function deleteSelected() {
       await driveService.remove(selected.value.id)
       editorOpen.value = false
       viewerOpen.value = false
+      selected.value = null
       await load()
-      $q.notify({ type: 'positive', message: '문서를 삭제했습니다.' })
+      $q.notify({ type: 'positive', message: '문서를 휴지통으로 이동했습니다.' })
     } catch (error) { $q.notify({ type: 'negative', message: getErrorMessage(error, '문서를 삭제하지 못했습니다.') }) }
     finally { deleting.value = false }
 }
@@ -1595,20 +1189,34 @@ async function deleteSelected() {
 onMounted(() => {
   void load()
   void loadEditorOptions()
-  if (auth.me?.isAdmin) void loadDeletionRequests()
 })
 onUnmounted(() => { searchRefreshTimers.forEach(clearTimeout) })
 </script>
 
 <style scoped>
+.drive-layout { display: grid; grid-template-columns: 224px minmax(0, 1fr); gap: 20px; align-items: start; }
+.drive-sidebar { position: sticky; top: 16px; min-width: 0; padding: 10px; border: 1px solid rgba(128, 142, 162, .22); border-radius: 18px; }
+.drive-create-btn { width: 100%; min-height: 48px; justify-content: flex-start; border-radius: 14px; padding-inline: 16px; }
+.drive-sidebar-nav { padding-inline: 0; }
+.drive-sidebar-nav :deep(.q-item) { min-height: 44px; border-radius: 12px; margin-block: 3px; }
+.drive-sidebar-nav :deep(.drive-sidebar-nav__active) { background: color-mix(in srgb, var(--q-primary) 13%, transparent); color: var(--q-primary); font-weight: 600; }
+.drive-sharing-note { padding: 14px 8px 6px; line-height: 1.55; }
+.drive-content { min-width: 0; }
+.drive-toolbar { flex-wrap: nowrap; }
+.drive-search { flex: 1 1 420px; min-width: 160px; max-width: 720px; }
+.drive-breadcrumbs { min-height: 40px; }
+.drive-file-browser { min-width: 0; overflow: hidden; border-radius: 16px; }
+.drive-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; padding: 16px; }
+.drive-grid-card { min-width: 0; min-height: 142px; overflow: hidden; border-radius: 12px; transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease; }
+.drive-grid-card:hover { border-color: var(--q-primary); box-shadow: 0 3px 12px rgba(40, 70, 110, .12); transform: translateY(-1px); }
+.drive-grid-card__meta { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; padding-top: 0; }
+.drive-grid-card__excerpt { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.drive-grid-empty { grid-column: 1 / -1; min-height: 100px; display: grid; place-items: center; }
 .drive-type-filter { width: 190px; min-width: 190px; }
 .drive-pagination { gap: 12px; }
 .drive-pagination > .row { flex-wrap: wrap; justify-content: flex-end; }
 .drive-editor { background: #fff; color: #182333; }
 .drive-editor--dark { background: #192435; color: #e7edf7; }
-.drive-delete-requests { width: min(900px, 96vw); max-width: 900px; max-height: 85vh; }
-.drive-delete-requests__body { max-height: calc(85vh - 90px); overflow-y: auto; }
-.drive-delete-requests.drive-editor--dark { background: #192435; color: #e7edf7; }
 .drive-editor__body { min-height: 0; overflow: auto; }
 .drive-editor__body--post { overflow: hidden; }
 .drive-post-editor { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
@@ -1623,98 +1231,27 @@ onUnmounted(() => { searchRefreshTimers.forEach(clearTimeout) })
 .drive-reference-dialog--dark .drive-reference-item--active { background: #263c5c; }
 .drive-reference-content :deep(img) { max-width: 100%; height: auto; }
 .drive-reference-content :deep(pre) { max-width: 100%; overflow-x: auto; }
-.drive-graph-layout { min-height: 0; }
-.drive-graph-structure { display: flex; flex-direction: column; width: 310px; min-width: 250px; max-width: 34vw; overflow: hidden; border-right: 1px solid rgba(128, 142, 162, .28); }
-.drive-graph-structure__tree { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 8px; }
-.drive-graph-structure__tree :deep(.q-tree__node-header-content) { min-width: 0; }
-.drive-graph-structure__tree :deep(.q-tree__node-header) { min-height: 34px; }
-.drive-editor--dark .drive-graph-structure { border-color: rgba(180, 196, 218, .2); }
-.drive-graph-scroll { min-height: 0; overflow: hidden; }
-.drive-graph-canvas { width: 100%; height: 100%; min-height: 360px; touch-action: none; cursor: grab; }
-.drive-graph-canvas:active { cursor: grabbing; }
-.drive-graph-canvas--skip-animation .drive-graph-edge { animation: none; opacity: var(--graph-edge-opacity, .88); }
-.drive-graph-canvas--skip-animation .drive-graph-edge-draw { display: none; }
-.drive-graph-canvas--skip-animation .drive-graph-node-pop,
-.drive-graph-canvas--skip-animation .drive-graph-node-impact { animation: none; opacity: 1; transform: none; }
-.drive-graph-edge {
-  opacity: 0;
-  animation: drive-graph-edge-reveal 1ms linear both;
-  animation-delay: calc(var(--graph-edge-delay, 0ms) + 420ms);
-}
-.drive-graph-edge-draw {
-  opacity: 0;
-  stroke-dasharray: 1 1;
-  stroke-dashoffset: 1;
-  stroke-linecap: round;
-  animation: drive-graph-edge-connect 420ms ease-out both;
-  animation-delay: var(--graph-edge-delay, 0ms);
-}
-.drive-graph-edge-draw--dimmed { animation: none; opacity: .06; stroke-dasharray: none; stroke-dashoffset: 0; }
-.drive-graph-node-pop {
-  cursor: pointer;
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: drive-graph-pop 360ms cubic-bezier(.2, .85, .35, 1.35) both;
-  animation-delay: var(--graph-pop-delay, 0ms);
-}
-.drive-graph-canvas .drive-graph-node--dimmed { animation: none !important; opacity: .3 !important; pointer-events: none; cursor: default; }
-.drive-graph-node--tag { cursor: pointer; }
-.drive-graph-node--selected { filter: drop-shadow(0 0 7px rgba(62, 123, 244, .8)); }
-.drive-graph-node-impact {
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: drive-graph-impact 280ms cubic-bezier(.2, .75, .3, 1) both;
-  animation-delay: var(--graph-impact-delay, 0ms);
-}
-.drive-graph-node text { font: 13px sans-serif; pointer-events: visiblePainted; }
-.drive-graph-legend { display: inline-block; width: 8px; height: 8px; margin: 0 6px 1px 0; border-radius: 50%; background: var(--legend-color); }
 .drive-import-card { width: min(620px, 95vw); max-width: 95vw; }
 .drive-import-files { max-height: 240px; overflow-y: auto; }
 
 @media (max-width: 700px) {
+  .drive-layout { display: block; }
+  .drive-sidebar { position: static; display: grid; grid-template-columns: 1fr; gap: 6px; margin-bottom: 14px; padding: 8px; }
+  .drive-create-btn { width: auto; }
+  .drive-sidebar-nav { display: flex; gap: 4px; padding: 0; }
+  .drive-sidebar-nav :deep(.q-item) { flex: 1; justify-content: center; padding-inline: 8px; }
+  .drive-sidebar-nav :deep(.q-item__section--main) { flex: 0 1 auto; }
+  .drive-sharing-note { display: none; }
+  .drive-toolbar { flex-wrap: wrap; }
+  .drive-search { flex: 1 1 100%; max-width: none; }
+  .drive-grid { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; padding: 10px; }
+  .drive-grid-card { min-height: 130px; }
   .drive-type-filter { width: 100%; min-width: 0; }
   .drive-pagination { align-items: flex-start; flex-direction: column; }
   .drive-pagination > .row { width: 100%; justify-content: space-between; }
   .drive-reference-body { flex-direction: column; }
   .drive-reference-list { width: 100%; min-width: 0; max-height: 34%; }
   .drive-reference-preview { min-height: 0; }
-  .drive-graph-layout { flex-direction: column; }
-  .drive-graph-structure { width: auto; min-width: 0; max-width: none; max-height: 36%; min-height: 190px; border-right: 0; border-bottom: 1px solid rgba(128, 142, 162, .28); }
-  .drive-editor--dark .drive-graph-structure { border-bottom-color: rgba(180, 196, 218, .2); }
-  .drive-graph-scroll { flex: 1 1 0; }
 }
 
-@keyframes drive-graph-pop {
-  0% { opacity: 0; transform: scale(.18) translateY(14px); }
-  52% { opacity: 1; transform: scale(1.18) translateY(-3px); }
-  74% { transform: scale(.92) translateY(1px); }
-  100% { opacity: 1; transform: scale(1) translateY(0); }
-}
-
-@keyframes drive-graph-impact {
-  0% { transform: scale(1); }
-  38% { transform: scale(1.18, .84); }
-  72% { transform: scale(.92, 1.1); }
-  100% { transform: scale(1); }
-}
-
-@keyframes drive-graph-edge-connect {
-  0% { opacity: 0; stroke-dashoffset: 1; }
-  8% { opacity: .9; }
-  82% { opacity: .9; stroke-dashoffset: 0; }
-  100% { opacity: 0; stroke-dashoffset: 0; }
-}
-
-@keyframes drive-graph-edge-reveal {
-  to { opacity: var(--graph-edge-opacity, .88); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .drive-graph-flight { transform: none !important; }
-  .drive-graph-flight > animateTransform { display: none; }
-  .drive-graph-node-pop { animation: none; opacity: 1; transform: none; }
-  .drive-graph-node-impact { animation: none; transform: none; }
-  .drive-graph-edge { animation: none; opacity: var(--graph-edge-opacity, .88); }
-  .drive-graph-edge-draw { animation: none; opacity: 0; }
-}
 </style>

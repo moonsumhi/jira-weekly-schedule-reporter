@@ -4,6 +4,7 @@ import asyncio
 from datetime import datetime, timezone
 from typing import Literal
 
+from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
@@ -42,16 +43,6 @@ class DriveDocumentMoveInput(BaseModel):
     expected_version: int
 
 
-class DriveDeletionRequestInput(BaseModel):
-    target_type: Literal["document", "folder"]
-    target_id: str = Field(min_length=1, max_length=100)
-    reason: str = Field(min_length=1, max_length=5000)
-
-
-class DriveDeletionReviewInput(BaseModel):
-    decision: Literal["approve", "reject"]
-
-
 class DrivePostPresetInput(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     title: str = Field(default="", max_length=200)
@@ -66,10 +57,6 @@ def _collection():
 
 def _folder_collection():
     return MongoClientManager.get_db()["drive_folders"]
-
-
-def _deletion_request_collection():
-    return MongoClientManager.get_db()["drive_deletion_requests"]
 
 
 def _preset_collection():
@@ -113,11 +100,11 @@ async def _configured_drive_doc_type(value: str | None, *, allow_inactive: bool 
 
 
 def _visible_query(user_id: str) -> dict:
-    return {"$or": [{"owner_id": user_id}, {"is_shared": True, "editor_ids": user_id}]}
+    return {"$or": [{"owner_id": user_id}, {"is_shared": True}], "is_deleted": {"$ne": True}}
 
 
 def _visible_folder_query(user_id: str) -> dict:
-    return {"$or": [{"owner_id": user_id}, {"is_shared": True, "editor_ids": user_id}]}
+    return {"$or": [{"owner_id": user_id}, {"is_shared": True}], "is_deleted": {"$ne": True}}
 
 
 async def get_accessible_drive_document(document_id: str, user: UserPublic, *, require_edit: bool = False) -> dict:
@@ -155,6 +142,8 @@ def _to_out(doc: dict) -> dict:
         "version": doc.get("version", 1),
         "created_at": doc["created_at"],
         "updated_at": doc["updated_at"],
+        "deleted_at": doc.get("deleted_at"),
+        "deleted_by": doc.get("deleted_by"),
     }
 
 
@@ -184,18 +173,19 @@ def _normalize_tags(tags: list[str]) -> list[str]:
 
 
 async def _validate_parent(parent_id: str | None, owner_id: str, is_shared: bool,
-                           editor_ids: list[str], document_id: str | None = None) -> None:
+                           document_id: str | None = None) -> None:
     if not parent_id:
         return
     if parent_id == document_id:
         raise HTTPException(status_code=400, detail="문서를 자신의 상위 문서로 지정할 수 없습니다.")
     parent = await _collection().find_one({
         "_id": parse_oid(parent_id, "잘못된 상위 문서 ID입니다."), "owner_id": owner_id,
+        "is_deleted": {"$ne": True},
     })
     if not parent:
         raise HTTPException(status_code=400, detail="상위 문서를 찾을 수 없습니다.")
-    if is_shared and (not parent.get("is_shared") or not set(editor_ids).issubset(parent.get("editor_ids", []))):
-        raise HTTPException(status_code=400, detail="공유 문서의 상위 문서는 편집자 모두에게 공유되어야 합니다.")
+    if is_shared and not parent.get("is_shared"):
+        raise HTTPException(status_code=400, detail="공유 문서의 상위 문서도 공유 상태여야 합니다.")
     seen = {document_id}
     cursor = parent
     while cursor.get("parent_id"):
@@ -203,13 +193,14 @@ async def _validate_parent(parent_id: str | None, owner_id: str, is_shared: bool
         if ancestor_id in seen:
             raise HTTPException(status_code=400, detail="상위 문서가 순환 연결됩니다.")
         seen.add(ancestor_id)
-        cursor = await _collection().find_one({"_id": parse_oid(ancestor_id), "owner_id": owner_id})
+        cursor = await _collection().find_one({
+            "_id": parse_oid(ancestor_id), "owner_id": owner_id, "is_deleted": {"$ne": True},
+        })
         if not cursor:
             break
 
 
-async def _validate_document_folder(folder_id: str | None, is_shared: bool,
-                                   editor_ids: list[str], user_id: str) -> None:
+async def _validate_document_folder(folder_id: str | None, is_shared: bool, user_id: str) -> None:
     if not folder_id:
         return
     folder = await _folder_collection().find_one({
@@ -218,11 +209,11 @@ async def _validate_document_folder(folder_id: str | None, is_shared: bool,
     })
     if not folder:
         raise HTTPException(status_code=400, detail="대상 폴더를 찾을 수 없거나 접근 권한이 없습니다.")
-    if is_shared and (
-        not folder.get("is_shared")
-        or not set(editor_ids).issubset({str(item) for item in folder.get("editor_ids", [])})
-    ):
-        raise HTTPException(status_code=400, detail="문서의 모든 편집자에게 대상 폴더를 공유한 뒤 이동해 주세요.")
+    folder_editors = {str(item) for item in (folder.get("editor_ids") or [])}
+    if folder.get("owner_id") != user_id and user_id not in folder_editors:
+        raise HTTPException(status_code=403, detail="이 폴더에 문서를 추가하거나 이동할 권한이 없습니다.")
+    if is_shared and not folder.get("is_shared"):
+        raise HTTPException(status_code=400, detail="공유 문서는 공유 폴더에만 둘 수 있습니다.")
 
 
 def _folder_to_out(folder: dict) -> dict:
@@ -237,13 +228,44 @@ def _folder_to_out(folder: dict) -> dict:
         "parent_id": folder.get("parent_id"),
         "created_at": folder["created_at"],
         "updated_at": folder["updated_at"],
+        "deleted_at": folder.get("deleted_at"),
+        "deleted_by": folder.get("deleted_by"),
     }
+
+
+async def _enrich_editor_names(records: list[dict]) -> None:
+    """Fill missing editor labels for records created before editor_names was stored."""
+    editor_ids = {
+        str(editor_id)
+        for record in records
+        for editor_id in (record.get("editor_ids") or [])
+        if ObjectId.is_valid(str(editor_id))
+    }
+    if not editor_ids:
+        return
+
+    user_ids = [ObjectId(editor_id) for editor_id in editor_ids]
+    users = await MongoClientManager.get_users_collection().find(
+        {"_id": {"$in": user_ids}}, {"full_name": 1, "email": 1},
+    ).to_list(length=None)
+    names = {
+        str(user["_id"]): user.get("full_name") or user.get("email", "")
+        for user in users
+    }
+    for record in records:
+        editor_names = dict(record.get("editor_names") or {})
+        for editor_id in (record.get("editor_ids") or []):
+            key = str(editor_id)
+            if not editor_names.get(key) and names.get(key):
+                editor_names[key] = names[key]
+        record["editor_names"] = editor_names
 
 
 @router.get("/folders")
 async def list_folders(current_user: UserPublic = Depends(get_current_user)):
     user_id = str(current_user.id)
     folders = await _folder_collection().find(_visible_folder_query(user_id)).sort("updated_at", -1).to_list(length=None)
+    await _enrich_editor_names(folders)
     return [_folder_to_out(folder) for folder in folders]
 
 
@@ -264,11 +286,11 @@ async def create_folder(payload: DriveFolderInput, current_user: UserPublic = De
         })
         if not parent:
             raise HTTPException(status_code=400, detail="The parent folder is unavailable.")
-        if payload.is_shared and (
-            not parent.get("is_shared")
-            or not set(payload.editor_ids).issubset({str(item) for item in parent.get("editor_ids", [])})
-        ):
-            raise HTTPException(status_code=400, detail="A shared subfolder must use editors who can access its parent folder.")
+        parent_editors = {str(item) for item in (parent.get("editor_ids") or [])}
+        if parent.get("owner_id") != user_id and user_id not in parent_editors:
+            raise HTTPException(status_code=403, detail="You cannot create a subfolder here.")
+        if payload.is_shared and not parent.get("is_shared"):
+            raise HTTPException(status_code=400, detail="A shared subfolder must be inside a shared folder.")
     now = datetime.now(timezone.utc)
     folder = {
         "title": title,
@@ -288,18 +310,39 @@ async def create_folder(payload: DriveFolderInput, current_user: UserPublic = De
 
 @router.delete("/folders/{folder_id}", status_code=204)
 async def delete_folder(folder_id: str, current_user: UserPublic = Depends(get_current_user)):
-    if not current_user.is_admin:
-        raise HTTPException(status_code=403, detail="폴더 삭제는 관리자 승인이 필요합니다.")
+    await _move_folder_to_trash(
+        folder_id,
+        deleted_by=current_user.full_name or current_user.email,
+        user_id=str(current_user.id),
+        is_admin=current_user.is_admin,
+    )
+
+
+async def _move_folder_to_trash(
+    folder_id: str,
+    *,
+    deleted_by: str,
+    user_id: str,
+    is_admin: bool,
+) -> None:
     folder_oid = parse_oid(folder_id, "폴더 ID가 올바르지 않습니다.")
     folders = _folder_collection()
-    folder = await folders.find_one({"_id": folder_oid})
+    folder = await folders.find_one({"_id": folder_oid, "is_deleted": {"$ne": True}})
     if not folder:
         raise HTTPException(status_code=404, detail="폴더를 찾을 수 없습니다.")
+    if not is_admin and folder.get("owner_id") != user_id:
+        raise HTTPException(status_code=403, detail="폴더 소유자 또는 관리자만 휴지통으로 이동할 수 있습니다.")
     if await folders.find_one({"parent_id": folder_id}):
         raise HTTPException(status_code=409, detail="하위 폴더를 먼저 이동하거나 삭제해 주세요.")
     if await _collection().find_one({"folder_id": folder_id}):
         raise HTTPException(status_code=409, detail="폴더 안의 문서를 먼저 다른 곳으로 이동해 주세요.")
-    await folders.delete_one({"_id": folder_oid})
+    now = datetime.now(timezone.utc)
+    result = await folders.update_one(
+        {"_id": folder_oid, "is_deleted": {"$ne": True}},
+        {"$set": {"is_deleted": True, "deleted_at": now, "deleted_by": deleted_by}},
+    )
+    if not result.matched_count:
+        raise HTTPException(status_code=404, detail="폴더를 찾을 수 없습니다.")
 
 
 @router.patch("/documents/{document_id}/folder")
@@ -307,7 +350,7 @@ async def move_document(document_id: str, payload: DriveDocumentMoveInput, curre
     collection = _collection()
     user_id = str(current_user.id)
     document_oid = parse_oid(document_id, "문서 ID가 올바르지 않습니다.")
-    document = await collection.find_one({"_id": document_oid, "owner_id": user_id})
+    document = await collection.find_one({"_id": document_oid, "owner_id": user_id, "is_deleted": {"$ne": True}})
     if not document:
         raise HTTPException(status_code=404, detail="문서를 찾을 수 없거나 이동 권한이 없습니다.")
     if payload.expected_version != document.get("version", 1):
@@ -315,11 +358,10 @@ async def move_document(document_id: str, payload: DriveDocumentMoveInput, curre
     await _validate_document_folder(
         payload.folder_id,
         document.get("is_shared", False),
-        [str(item) for item in document.get("editor_ids", [])],
         user_id,
     )
     moved = await collection.find_one_and_update(
-        {"_id": document_oid, "owner_id": user_id, "version": document.get("version", 1)},
+        {"_id": document_oid, "owner_id": user_id, "version": document.get("version", 1), "is_deleted": {"$ne": True}},
         {"$set": {"folder_id": payload.folder_id, "updated_at": datetime.now(timezone.utc)}, "$inc": {"version": 1}},
         return_document=True,
     )
@@ -328,121 +370,98 @@ async def move_document(document_id: str, payload: DriveDocumentMoveInput, curre
     return _to_out(moved)
 
 
-async def _delete_document(document_id: str) -> None:
+async def _delete_document(
+    document_id: str,
+    *,
+    deleted_by: str,
+    user_id: str,
+    is_admin: bool,
+) -> None:
     document_oid = parse_oid(document_id, "Invalid document ID.")
-    if await _collection().find_one({"parent_id": document_id}):
-        raise HTTPException(status_code=409, detail="상위 문서로 연결된 하위 문서를 먼저 이동하거나 연결 해제해 주세요.")
-    result = await _collection().delete_one({"_id": document_oid})
-    if not result.deleted_count:
+    documents = _collection()
+    document = await documents.find_one({"_id": document_oid, "is_deleted": {"$ne": True}})
+    if not document:
         raise HTTPException(status_code=404, detail="문서를 찾을 수 없습니다.")
-    await MongoClientManager.get_db()["drive_sheets"].delete_many({"document_id": document_id})
-    await MongoClientManager.get_db()["drive_sheet_images"].delete_many({"document_id": document_id})
-    await MongoClientManager.get_db()["drive_sheet_presence"].delete_many({"document_id": document_id})
-    from app.routers.drive_excel import remove_excel_file
-    remove_excel_file(document_id)
+    if not is_admin and document.get("owner_id") != user_id:
+        raise HTTPException(status_code=403, detail="문서 소유자 또는 관리자만 휴지통으로 이동할 수 있습니다.")
+    if await documents.find_one({"parent_id": document_id, "is_deleted": {"$ne": True}}):
+        raise HTTPException(status_code=409, detail="상위 문서로 연결된 하위 문서를 먼저 이동하거나 연결 해제해 주세요.")
+    now = datetime.now(timezone.utc)
+    result = await documents.update_one(
+        {"_id": document_oid, "is_deleted": {"$ne": True}},
+        {"$set": {"is_deleted": True, "deleted_at": now, "deleted_by": deleted_by}},
+    )
+    if not result.matched_count:
+        raise HTTPException(status_code=404, detail="문서를 찾을 수 없습니다.")
 
 
-def _deletion_request_to_out(request: dict) -> dict:
-    return {
-        "id": str(request["_id"]),
-        "target_type": request["target_type"],
-        "target_id": request["target_id"],
-        "target_title": request["target_title"],
-        "reason": request["reason"],
-        "requester_id": request["requester_id"],
-        "requester_name": request.get("requester_name", ""),
-        "requester_email": request.get("requester_email", ""),
-        "status": request["status"],
-        "created_at": request["created_at"],
-        "reviewed_by": request.get("reviewed_by"),
-        "reviewed_at": request.get("reviewed_at"),
-    }
-
-
-@router.post("/deletion-requests", status_code=201)
-async def create_deletion_request(payload: DriveDeletionRequestInput, current_user: UserPublic = Depends(get_current_user)):
-    user_id = str(current_user.id)
-    target_id = payload.target_id.strip()
-    reason = payload.reason.strip()
-    if not reason:
-        raise HTTPException(status_code=422, detail="삭제 사유를 입력해 주세요.")
-    if payload.target_type == "document":
-        target = await _collection().find_one({
-            "_id": parse_oid(target_id, "문서 ID가 올바르지 않습니다."),
-            **_visible_query(user_id),
-        })
-    else:
-        target = await _folder_collection().find_one({
-            "_id": parse_oid(target_id, "폴더 ID가 올바르지 않습니다."),
-            **_visible_folder_query(user_id),
-        })
-    if not target:
-        raise HTTPException(status_code=404, detail="항목을 찾을 수 없거나 접근 권한이 없습니다.")
-    requests = _deletion_request_collection()
-    if await requests.find_one({
-        "target_type": payload.target_type,
-        "target_id": target_id,
-        "status": "pending",
-    }):
-        raise HTTPException(status_code=409, detail="이 항목은 이미 삭제 요청 처리 중입니다.")
-    request = {
-        "target_type": payload.target_type,
-        "target_id": target_id,
-        "target_title": target.get("title", ""),
-        "reason": reason,
-        "requester_id": user_id,
-        "requester_name": current_user.full_name or current_user.email,
-        "requester_email": current_user.email,
-        "status": "pending",
-        "created_at": datetime.now(timezone.utc),
-    }
-    result = await requests.insert_one(request)
-    request["_id"] = result.inserted_id
-    return _deletion_request_to_out(request)
-
-
-@router.get("/deletion-requests")
-async def list_deletion_requests(current_user: UserPublic = Depends(get_current_user)):
-    query = {} if current_user.is_admin else {"requester_id": str(current_user.id)}
-    requests = await _deletion_request_collection().find(query).sort("created_at", -1).to_list(length=200)
-    return [_deletion_request_to_out(request) for request in requests]
-
-
-@router.patch("/deletion-requests/{request_id}")
-async def review_deletion_request(request_id: str, payload: DriveDeletionReviewInput,
-                                  current_user: UserPublic = Depends(get_current_user)):
+@router.get("/trash")
+async def list_trash(current_user: UserPublic = Depends(get_current_user)):
+    query: dict = {"is_deleted": True}
     if not current_user.is_admin:
-        raise HTTPException(status_code=403, detail="삭제 요청은 관리자만 처리할 수 있습니다.")
-    requests = _deletion_request_collection()
-    request_oid = parse_oid(request_id, "삭제 요청 ID가 올바르지 않습니다.")
-    request = await requests.find_one({"_id": request_oid, "status": "pending"})
-    if not request:
-        raise HTTPException(status_code=404, detail="대기 중인 삭제 요청을 찾을 수 없습니다.")
-    if payload.decision == "approve":
-        if request["target_type"] == "document":
-            await _delete_document(request["target_id"])
-        else:
-            folder_oid = parse_oid(request["target_id"], "폴더 ID가 올바르지 않습니다.")
-            folders = _folder_collection()
-            if await folders.find_one({"_id": folder_oid, "parent_id": request["target_id"]}):
-                raise HTTPException(status_code=409, detail="하위 폴더를 먼저 이동하거나 삭제해 주세요.")
-            if await _collection().find_one({"folder_id": request["target_id"]}):
-                raise HTTPException(status_code=409, detail="폴더 안의 문서를 먼저 다른 곳으로 이동해 주세요.")
-            if not (await folders.delete_one({"_id": folder_oid})).deleted_count:
-                raise HTTPException(status_code=404, detail="폴더를 찾을 수 없습니다.")
-    reviewed_at = datetime.now(timezone.utc)
-    updated = await requests.find_one_and_update(
-        {"_id": request_oid, "status": "pending"},
-        {"$set": {
-            "status": "approved" if payload.decision == "approve" else "rejected",
-            "reviewed_by": current_user.email,
-            "reviewed_at": reviewed_at,
-        }},
+        query["owner_id"] = str(current_user.id)
+    documents = await _collection().find(query).sort("deleted_at", -1).to_list(length=500)
+    folders = await _folder_collection().find(query).sort("deleted_at", -1).to_list(length=500)
+    await _enrich_editor_names(documents)
+    await _enrich_editor_names(folders)
+    return {
+        "documents": [_to_out(document) for document in documents],
+        "folders": [_folder_to_out(folder) for folder in folders],
+    }
+
+
+@router.post("/trash/documents/{document_id}/restore")
+async def restore_document(document_id: str, current_user: UserPublic = Depends(get_current_user)):
+    document_oid = parse_oid(document_id, "문서 ID가 올바르지 않습니다.")
+    query: dict = {"_id": document_oid, "is_deleted": True}
+    if not current_user.is_admin:
+        query["owner_id"] = str(current_user.id)
+    documents = _collection()
+    document = await documents.find_one(query)
+    if not document:
+        raise HTTPException(status_code=404, detail="휴지통에서 문서를 찾을 수 없습니다.")
+    if document.get("parent_id") and not await documents.find_one({
+        "_id": parse_oid(document["parent_id"]), "is_deleted": {"$ne": True},
+    }):
+        raise HTTPException(status_code=409, detail="상위 문서를 먼저 복원해 주세요.")
+    if document.get("folder_id") and not await _folder_collection().find_one({
+        "_id": parse_oid(document["folder_id"]), "is_deleted": {"$ne": True},
+    }):
+        raise HTTPException(status_code=409, detail="문서가 들어 있던 폴더를 먼저 복원해 주세요.")
+    restored = await documents.find_one_and_update(
+        query,
+        {"$set": {"is_deleted": False, "updated_at": datetime.now(timezone.utc)},
+         "$unset": {"deleted_at": "", "deleted_by": "", "delete_reason": ""}},
         return_document=True,
     )
-    if not updated:
-        raise HTTPException(status_code=409, detail="다른 관리자가 이미 처리한 삭제 요청입니다.")
-    return _deletion_request_to_out(updated)
+    if not restored:
+        raise HTTPException(status_code=409, detail="문서 상태가 바뀌었습니다. 휴지통을 새로고침해 주세요.")
+    return _to_out(restored)
+
+
+@router.post("/trash/folders/{folder_id}/restore")
+async def restore_folder(folder_id: str, current_user: UserPublic = Depends(get_current_user)):
+    folder_oid = parse_oid(folder_id, "폴더 ID가 올바르지 않습니다.")
+    query: dict = {"_id": folder_oid, "is_deleted": True}
+    if not current_user.is_admin:
+        query["owner_id"] = str(current_user.id)
+    folders = _folder_collection()
+    folder = await folders.find_one(query)
+    if not folder:
+        raise HTTPException(status_code=404, detail="휴지통에서 폴더를 찾을 수 없습니다.")
+    if folder.get("parent_id") and not await folders.find_one({
+        "_id": parse_oid(folder["parent_id"]), "is_deleted": {"$ne": True},
+    }):
+        raise HTTPException(status_code=409, detail="상위 폴더를 먼저 복원해 주세요.")
+    restored = await folders.find_one_and_update(
+        query,
+        {"$set": {"is_deleted": False, "updated_at": datetime.now(timezone.utc)},
+         "$unset": {"deleted_at": "", "deleted_by": "", "delete_reason": ""}},
+        return_document=True,
+    )
+    if not restored:
+        raise HTTPException(status_code=409, detail="폴더 상태가 바뀌었습니다. 휴지통을 새로고침해 주세요.")
+    return _folder_to_out(restored)
 
 
 @router.get("/documents")
@@ -494,6 +513,7 @@ async def list_documents(current_user: UserPublic = Depends(get_current_user)):
         )
 
     await asyncio.gather(*(index_existing_excel(doc) for doc in docs))
+    await _enrich_editor_names(docs)
     return [_to_out(doc) for doc in docs]
 
 
@@ -590,8 +610,8 @@ async def create_document(payload: DriveDocumentInput, current_user: UserPublic 
     if not payload.is_shared and payload.editor_ids:
         raise HTTPException(status_code=400, detail="공유를 켠 뒤 편집자를 선택해 주세요.")
     editor_names = await _validated_editors(payload.editor_ids, owner_id) if payload.is_shared else {}
-    await _validate_document_folder(payload.folder_id, payload.is_shared, payload.editor_ids, owner_id)
-    await _validate_parent(payload.parent_id, owner_id, payload.is_shared, payload.editor_ids)
+    await _validate_document_folder(payload.folder_id, payload.is_shared, owner_id)
+    await _validate_parent(payload.parent_id, owner_id, payload.is_shared)
     now = datetime.now(timezone.utc)
     doc = {
         "kind": payload.kind,
@@ -632,6 +652,7 @@ async def get_document(document_id: str, current_user: UserPublic = Depends(get_
     })
     if not doc:
         raise HTTPException(status_code=404, detail="문서를 찾을 수 없습니다.")
+    await _enrich_editor_names([doc])
     return _to_out(doc)
 
 
@@ -667,13 +688,12 @@ async def update_document(document_id: str, payload: DriveDocumentInput, current
         raise HTTPException(status_code=400, detail="공유를 끄면 편집자를 제거해 주세요.")
     editor_names = await _validated_editors(payload.editor_ids, user_id) if is_owner and payload.is_shared else doc.get("editor_names", {})
     if is_owner:
-        await _validate_document_folder(payload.folder_id, payload.is_shared, payload.editor_ids, user_id)
-        await _validate_parent(payload.parent_id, user_id, payload.is_shared, payload.editor_ids, document_id)
-        if not payload.is_shared or set(doc.get("editor_ids", [])) - set(payload.editor_ids):
+        await _validate_document_folder(payload.folder_id, payload.is_shared, user_id)
+        await _validate_parent(payload.parent_id, user_id, payload.is_shared, document_id)
+        if not payload.is_shared:
             children = _collection().find({"parent_id": document_id, "owner_id": user_id, "is_shared": True})
             async for child in children:
-                if not payload.is_shared or not set(child.get("editor_ids", [])).issubset(payload.editor_ids):
-                    raise HTTPException(status_code=409, detail="하위 공유 문서의 편집자가 상위 문서를 볼 수 있어야 합니다.")
+                raise HTTPException(status_code=409, detail="하위에 공유 문서가 있어 상위 문서를 비공개로 바꿀 수 없습니다.")
     title = payload.title.strip()
     if not title:
         raise HTTPException(status_code=422, detail="제목을 입력해 주세요.")
@@ -698,6 +718,9 @@ async def update_document(document_id: str, payload: DriveDocumentInput, current
 
 @router.delete("/documents/{document_id}", status_code=204)
 async def delete_document(document_id: str, current_user: UserPublic = Depends(get_current_user)):
-    if not current_user.is_admin:
-        raise HTTPException(status_code=403, detail="삭제하려면 사유를 작성해 관리자에게 삭제를 요청해 주세요.")
-    await _delete_document(document_id)
+    await _delete_document(
+        document_id,
+        deleted_by=current_user.full_name or current_user.email,
+        user_id=str(current_user.id),
+        is_admin=current_user.is_admin,
+    )
