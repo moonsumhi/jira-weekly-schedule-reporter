@@ -95,7 +95,7 @@ class RecurringIssueTemplateBase(BaseModel):
 
 
 class RecurringIssueTemplateCreate(RecurringIssueTemplateBase):
-    pass
+    annual_work_id: Optional[str] = None
 
 
 class RecurringIssueTemplatePatch(BaseModel):

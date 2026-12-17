@@ -9,7 +9,7 @@
           flat
           dense
           round
-          icon="menu"
+          :icon="isNarrowLayout ? 'menu' : miniDrawer ? symOutlinedLeftPanelOpen : symOutlinedLeftPanelClose"
           :aria-label="miniDrawer ? '사이드바 펼치기' : (isNarrowLayout ? '메뉴 열기' : '사이드바 접기')"
           :title="miniDrawer ? '사이드바 펼치기' : (isNarrowLayout ? '메뉴 열기' : '사이드바 접기')"
           :aria-expanded="leftDrawerOpen && !miniDrawer"
@@ -18,11 +18,24 @@
         />
 
         <q-toolbar-title class="workspace-location">
-          <span v-if="auth.isLoggedIn" class="workspace-location-team">ATOM <span aria-hidden="true">/</span></span>
-          <span>{{ auth.isLoggedIn ? currentPageTitle : theme.appName }}</span>
+          <template v-if="authIsLoggedIn">
+            <button type="button" class="workspace-location-team" @click="goHome">{{ theme.appName }}</button>
+            <q-icon class="crumb-arrow" name="chevron_right" />
+            <template v-if="currentDestination?.group">
+              <span class="workspace-parent ellipsis">{{ currentDestination.group }}</span>
+              <q-icon class="crumb-arrow" name="chevron_right" />
+            </template>
+          </template>
+          <span class="ellipsis">{{ authIsLoggedIn ? currentPageTitle : theme.appName }}</span>
+          <q-btn v-if="currentDestination && currentDestination.link !== '/app'" flat round dense size="sm"
+            :icon="isPinned ? 'star' : 'star_outline'" :class="{ pinned: isPinned }"
+            :aria-pressed="isPinned" :aria-label="pinLabel" @click="togglePin">
+            <q-tooltip>{{ pinLabel }}</q-tooltip>
+          </q-btn>
         </q-toolbar-title>
 
-        <span class="workspace-version">v1.2.0</span>
+        <WorkspaceSearch v-if="authIsLoggedIn" :menus="destinations" :pinned="pins" :projects="searchProjects" />
+        <q-separator v-if="authIsLoggedIn" vertical inset class="utility-divider" />
 
         <!-- 알림 벨 -->
         <NotificationBell v-if="authIsLoggedIn" class="q-ml-xs" />
@@ -45,7 +58,7 @@
         <q-btn
           v-if="authIsLoggedIn && !isExternal"
           flat dense round
-          icon="fa-solid fa-link"
+          icon="link"
           aria-label="서비스 바로가기"
           :aria-expanded="rightDrawerOpen"
           class="q-ml-sm"
@@ -65,18 +78,24 @@
       :style="theme.appearanceMode === 'dark' ? { backgroundColor: '#17212f' } : undefined"
       :mini="miniDrawer"
       no-mini-animation
-      :mini-width="80"
-      :width="248"
+      :mini-width="68"
+      :width="236"
       :breakpoint="1024"
       :behavior="isNarrowLayout ? 'mobile' : 'desktop'"
     >
       <!-- column layout to pin logout button at bottom -->
       <div id="workspace-navigation" class="column no-wrap fit"
-        :class="{ 'sidebar-dark': theme.appearanceMode === 'dark' }"
+        :class="{ 'sidebar-dark': theme.appearanceMode === 'dark', compact: miniDrawer }"
         :style="{ backgroundColor: theme.appearanceMode === 'dark' ? '#17212f' : theme.sidebarBackgroundColor }">
         <div class="workspace-brand-row">
           <button class="workspace-brand" type="button" :aria-label="`${theme.appName} 홈으로 이동`" @click="goHome">
-            <q-icon :name="sidebarIcons.brand" size="28px" color="primary" aria-hidden="true" />
+            <svg class="workspace-symbol" viewBox="0 0 36 36" aria-hidden="true" fill="none">
+              <g stroke="currentColor" stroke-width="2.3">
+                <ellipse cx="18" cy="18" rx="16" ry="7" transform="rotate(-45 18 18)" />
+                <ellipse cx="18" cy="18" rx="16" ry="7" transform="rotate(45 18 18)" />
+              </g>
+              <circle cx="18" cy="18" r="3" fill="currentColor" />
+            </svg>
             <span v-if="!miniDrawer" class="workspace-brand-copy">
               <span class="workspace-brand-name">{{ theme.appName }}</span>
               <span class="workspace-brand-team">데이터운영팀 백오피스</span>
@@ -92,8 +111,19 @@
             <q-item clickable v-ripple :active="route.name === 'app-home'" active-class="workspace-home--active" class="workspace-home" to="/app" :aria-current="route.name === 'app-home' ? 'page' : undefined">
               <q-item-section avatar><q-icon :name="sidebarIcons.dashboard" size="20px" /></q-item-section>
               <q-item-section>대시보드</q-item-section>
+              <q-tooltip v-if="miniDrawer" anchor="center right" self="center left">대시보드</q-tooltip>
             </q-item>
-            <q-separator class="workspace-nav-separator" />
+            <template v-if="!miniDrawer && favorites.length">
+              <div class="nav-caption">즐겨찾기</div>
+              <q-item v-for="item in favorites" :key="item.link" clickable class="workspace-home favorite-link"
+                @click="router.push(item.link)" :title="item.group ? item.group + ' · ' + item.title : item.title">
+                <q-item-section avatar><q-icon :name="resolveSidebarIcon(item.icon)" size="18px" /></q-item-section>
+                <q-item-section><span class="ellipsis">{{ item.title }}</span></q-item-section>
+                <q-btn dense round flat size="sm" icon="star" :aria-label="item.title + ' 즐겨찾기 해제'" @click.stop.prevent="togglePinLink(item.link)" />
+              </q-item>
+            </template>
+            <div v-if="!miniDrawer && sortedVisibleMenus.length" class="nav-caption">메뉴</div>
+            <q-separator v-else class="workspace-nav-separator" />
 
             <!-- 모든 메뉴를 sortOrder 순서대로 렌더링 -->
             <template v-for="menu in sortedVisibleMenus" :key="menu.id">
@@ -118,7 +148,7 @@
                 :icon-color="menu.iconColor ?? menu.color ?? '#000000'"
                 :compact="miniDrawer"
                 :badge="pendingCount"
-                :children="menuChildren(menu, '/admin/approvals')"
+                :children="adminMenuChildren(menu)"
                 @expand-sidebar="expandSidebar"
               />
 
@@ -335,7 +365,9 @@ import { useMenuStore } from 'stores/menus'
 import { useThemeStore } from 'stores/theme'
 import { useNotificationStore } from 'stores/notification'
 import EssentialLink, { type EssentialLinkProps } from 'components/EssentialLink.vue'
-import { sidebarIcons } from 'src/utils/sidebarIcons'
+import { sidebarIcons, resolveSidebarIcon } from 'src/utils/sidebarIcons'
+import { isSidebarLinkActive } from 'src/utils/sidebarNavigation'
+import WorkspaceSearch, { type Destination } from 'components/WorkspaceSearch.vue'
 import NotificationBell from 'components/NotificationBell.vue'
 import NoticePopup from 'components/NoticePopup.vue'
 import AiChatPanel from 'components/AiChatPanel.vue'
@@ -343,10 +375,11 @@ import IssueDetailDialog from 'src/pages/pm/components/IssueDetailDialog.vue'
 import { useIssueDialogStore } from 'stores/issueDialog'
 import type { MenuOut } from 'src/services/menus'
 import { useQuasar } from 'quasar'
+import { symOutlinedLeftPanelClose, symOutlinedLeftPanelOpen } from '@quasar/extras/material-symbols-outlined'
 import { fetchLinks, createLink, patchLink, deleteLink, type Link } from 'src/services/links'
 import { SLUG_PERM } from 'src/constants/menuPermissions'
 import { api } from 'boot/axios'
-import { listProjectCatalog } from 'src/services/pm/project'
+import { listProjectCatalog, type Project } from 'src/services/pm/project'
 
 const auth = useAuthStore()
 const menuStore = useMenuStore()
@@ -412,10 +445,7 @@ const sortedVisibleMenus = computed(() =>
       const perm = SLUG_PERM[m.slug ?? '']
       return perm ? hasPerm(perm) : true  // 권한 필요한 슬러그는 hasPerm 체크
     })
-    .filter((m) => {
-      if (isPort9001) return m.slug === 'jira' || m.slug === 'calendar' || m.title === '팀캘린더'
-      return m.slug !== 'jira' && m.slug !== 'calendar' && m.title !== '팀캘린더'
-    })
+    .filter((m) => (m.slug === 'calendar' || m.title === '팀캘린더') === isPort9001)
     .sort((a, b) => (a.sortOrder ?? Infinity) - (b.sortOrder ?? Infinity))
 )
 
@@ -441,6 +471,26 @@ function menuChildren(menu: MenuOut, badgeLink?: string): EssentialLinkProps[] {
       indicator: s.link.split('?')[0] === '/pm/projects' && projectPendingCount.value > 0,
     }))
   return applySubOrder(items, menu)
+}
+
+function adminMenuChildren(menu: MenuOut): EssentialLinkProps[] {
+  const items = menuChildren(menu, '/admin/approvals')
+  const groups = [
+    { title: '회원 관리', icon: 'group', links: ['/admin/approvals', '/admin/users'] },
+    { title: '콘텐츠·메뉴', icon: 'dashboard_customize', links: ['/admin/menus', '/admin/notices'] },
+    { title: '시스템 설정', icon: 'settings', links: ['/admin/env', '/admin/audit-log', '/admin/settings', '/admin/theme'] },
+  ]
+  const groupedLinks = new Set(groups.flatMap(group => group.links))
+  const sections: EssentialLinkProps[] = groups.map(group => ({
+    title: group.title,
+    icon: group.icon,
+    color: menu.color,
+    iconColor: menu.iconColor ?? menu.color,
+    children: items.filter(item => group.links.includes(item.link ?? '')),
+  })).filter(section => section.children?.length)
+  const other = items.filter(item => !groupedLinks.has(item.link ?? ''))
+  if (other.length) sections.push({ title: '기타', icon: 'more_horiz', color: menu.color, children: other })
+  return sections
 }
 
 function boardChildrenOf(menuId: string) {
@@ -483,22 +533,54 @@ const jobMenuItems = computed<EssentialLinkProps[]>(() => {
   return items
 })
 
+// Build search, breadcrumbs and favorites from the same permission-filtered menus as the drawer.
+const destinations = computed(() => {
+  const items: Destination[] = [{ title: '대시보드', group: '', link: '/app', icon: 'grid_view' }]
+  for (const menu of sortedVisibleMenus.value) {
+    const children = menu.slug === 'job' ? jobMenuItems.value
+      : menu.link && menu.slug !== 'admin' ? [menu]
+        : menu.submenus?.length ? menuChildren(menu) : boardChildrenOf(menu.id)
+    for (const item of children) {
+      if (!item.link?.startsWith('/') || item.link.startsWith('//')) continue
+      if (items.some(dest => dest.link === item.link)) continue
+      items.push({
+        title: item.title, link: item.link, icon: item.icon || menu.icon || 'description',
+        group: menu.title === item.title ? '' : menu.title,
+      })
+    }
+  }
+  return items
+})
+const currentDestination = computed(() => {
+  const links = destinations.value.map(item => item.link)
+  return destinations.value.find(item => isSidebarLinkActive(item.link, {
+    path: route.path, query: route.query, activeMenuLink: route.meta.activeMenuLink,
+  }, links))
+})
+const pinKey = computed(() => auth.me?.id ? 'workspace-pins:' + auth.me.id : '')
+const pins = ref<string[]>([])
+watch(pinKey, key => {
+  pins.value = []
+  if (!key) return
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(key) || '[]')
+    if (Array.isArray(saved)) pins.value = [...new Set(saved.filter((link): link is string => typeof link === 'string'))]
+  } catch { /* Invalid or unavailable local storage leaves navigation usable. */ }
+}, { immediate: true })
+const favorites = computed(() => pins.value.flatMap(link => destinations.value.filter(d => d.link === link)))
+const isPinned = computed(() => !!currentDestination.value && pins.value.includes(currentDestination.value.link))
+const pinLabel = computed(() => isPinned.value ? '메뉴 즐겨찾기 해제' : '메뉴 즐겨찾기에 추가')
+function togglePin() {
+  if (currentDestination.value) togglePinLink(currentDestination.value.link)
+}
+function togglePinLink(link: string) {
+  if (!pinKey.value) return
+  pins.value = pins.value.includes(link) ? pins.value.filter(item => item !== link) : [...pins.value, link]
+  try { localStorage.setItem(pinKey.value, JSON.stringify(pins.value)) }
+  catch { $q.notify({ type: 'warning', message: '이 브라우저에 즐겨찾기를 저장할 수 없습니다.' }) }
+}
 const currentPageTitle = computed(() => {
-  if (route.name === 'app-home') return '대시보드'
-  const activePath = typeof route.meta.activeMenuLink === 'string' ? route.meta.activeMenuLink : route.path
-  const destinations = sortedVisibleMenus.value.flatMap((menu) => [
-    { title: menu.title, link: menu.link },
-    ...(menu.slug === 'job' ? jobMenuItems.value : menu.submenus?.length ? menuChildren(menu) : boardChildrenOf(menu.id)),
-  ])
-  const match = destinations
-    .filter((item) => {
-      if (!item.link || item.link === '#' || /^https?:/.test(item.link)) return false
-      const [path = '', query] = item.link.split('?')
-      if (activePath !== path && !activePath.startsWith(`${path}/`)) return false
-      return !query || Array.from(new URLSearchParams(query)).every(([key, value]) => route.query[key] === value)
-    })
-    .sort((a, b) => (b.link?.length ?? 0) - (a.link?.length ?? 0))[0]
-  if (match) return match.title
+  if (currentDestination.value) return currentDestination.value.title
   if (route.path.startsWith('/account')) return '계정 설정'
   if (route.path.startsWith('/notifications')) return '알림'
   return theme.appName
@@ -507,15 +589,22 @@ const currentPageTitle = computed(() => {
 const pendingCount = computed(() => auth.pendingCount)
 let pendingTimer: ReturnType<typeof setInterval> | null = null
 const projectPendingCount = ref(0)
+const accessibleProjects = ref<Project[]>([])
+const searchProjects = computed(() => hasPerm('pm') && destinations.value.some(d => d.link.split('?')[0] === '/pm/projects')
+  ? accessibleProjects.value : [])
+watch(() => auth.me?.id, () => { accessibleProjects.value = [] })
 let projectPendingTimer: ReturnType<typeof setInterval> | null = null
 
 async function refreshProjectPendingCount() {
   if (!auth.isLoggedIn || !hasPerm('pm')) return
+  const userId = auth.me?.id
   try {
     const projects = await listProjectCatalog(true)
-    if (auth.isLoggedIn) projectPendingCount.value = projects.reduce((sum, project) => sum + project.pendingAccessRequestCount, 0)
+    if (!auth.isLoggedIn || auth.me?.id !== userId || !hasPerm('pm')) return
+    accessibleProjects.value = projects.filter(p => p.hasAccess)
+    projectPendingCount.value = projects.reduce((sum, project) => sum + project.pendingAccessRequestCount, 0)
   } catch {
-    // The menu remains usable if the project catalog is temporarily unavailable.
+    accessibleProjects.value = []
   }
 }
 
@@ -532,7 +621,7 @@ function startProjectPendingPolling() {
 const leftDrawerOpen = ref(false)
 const rightDrawerOpen = ref(false)
 const aiChatOpen = ref(false)
-const sidebarMini = ref(localStorage.getItem('sidebar-mini-mode-v2') !== 'false')
+const sidebarMini = ref(localStorage.getItem('sidebar-mini-mode-v2') === 'true')
 const isNarrowLayout = computed(() => $q.screen.width <= 1024)
 const miniDrawer = computed(() => !isNarrowLayout.value && sidebarMini.value)
 
@@ -832,7 +921,7 @@ onMounted(async () => {
 watch(
   () => route.path,
   (newPath, oldPath) => {
-    if ($q.screen.width < 1024) leftDrawerOpen.value = false
+    if (isNarrowLayout.value) leftDrawerOpen.value = false
     if (auth.isLoggedIn && (newPath.startsWith('/pm/projects') || oldPath.startsWith('/pm/projects'))) {
       void refreshProjectPendingCount()
     }
@@ -860,63 +949,69 @@ onBeforeUnmount(() => {
   transition: none;
 }
 
-:deep(.q-drawer--mini .sidebar-menu-list .q-item) {
-  padding-left: 16px;
-  padding-right: 0;
-}
-
-:deep(.q-drawer--mini .sidebar-menu-list .q-item__section--avatar) {
-  width: 56px;
-  min-width: 56px;
-  margin-left: 0;
-  margin-right: 0;
-}
-
-
 #workspace-navigation { font-family: 'Pretendard Variable', var(--bo-font); }
 .workspace-header {
   background: var(--bo-surface);
-  color: var(--bo-text);
+  color: var(--bo-secondary);
   border-bottom: 1px solid var(--bo-border);
 }
-.workspace-toolbar {
-  min-height: 64px;
-  padding: 0 24px;
-  gap: 8px;
-}
+.workspace-toolbar { min-height: 63px; padding: 0 24px; gap: 6px; }
+.workspace-toolbar :deep(.q-btn .q-icon) { font-size: 20px; }
+.workspace-toolbar > .q-btn, .workspace-toolbar > :deep(div > .q-btn) { margin: 0; }
 .workspace-location {
   display: flex;
-  gap: 14px;
+  align-items: center;
+  min-width: 0;
+  gap: 7px;
+  padding: 0 10px 0 6px;
   font-size: 14px;
   font-weight: 600;
+  color: var(--bo-text);
 }
 .workspace-location-team {
-  color: var(--bo-muted);
-  font-weight: 400;
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  max-width: 140px;
+  background: none;
+  border: 0;
+  padding: 4px 0;
+  cursor: pointer;
+  font: inherit;
 }
-.workspace-location-team > span {
-  padding-left: 14px;
-  color: var(--bo-border-strong);
-}
-.workspace-version {
-  color: var(--bo-muted);
-  font-size: 12px;
-  margin-right: 12px;
-}
+.workspace-location-team, .workspace-parent { color: var(--bo-muted); font-weight: 450; }
+.workspace-location-team:hover { color: var(--bo-accent-ink); text-decoration: underline; }
+.crumb-arrow { color: var(--bo-muted); font-size: 16px; }
+.workspace-location .q-btn { color: var(--bo-muted); }
+.workspace-location .q-btn.pinned, .favorite-link .q-btn { color: #af6900; }
+body.body--dark .workspace-location .q-btn.pinned, body.body--dark .favorite-link .q-btn { color: #ffd17a; }
+.workspace-toolbar .utility-divider { margin: 20px 8px; }
 .workspace-brand-row {
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 20px 20px 18px;
-  flex-shrink: 0;
-  min-width: 0;
+  padding: 14px 18px;
   width: 100%;
-  box-sizing: border-box;
+  flex: none;
 }
+.workspace-symbol { width: 34px; height: 34px; flex: none; color: var(--q-primary); }
+body.body--dark .workspace-symbol { color: var(--bo-accent-ink); }
+.nav-caption { padding: 19px 12px 7px; color: var(--bo-muted); font-size: 12px; font-weight: 550; }
+.workspace-navigation .favorite-link { font-size: 13px; min-height: 34px; padding: 3px 8px 3px 12px; }
+.workspace-navigation .favorite-link :deep(.q-item__section--main) { min-width: 0; }
+.compact .workspace-brand-row { justify-content: center; padding-inline: 0; }
+.compact .workspace-brand { justify-content: center; }
+.compact .workspace-navigation { padding-inline: 10px; }
+.compact .workspace-home, .compact :deep(.sidebar-link-item), .compact :deep(.sidebar-group-header) { min-height: 44px; }
+.compact .workspace-account { padding: 12px 0; }
+.compact .workspace-account-link { justify-content: center; padding: 0; }
+.compact .workspace-account-link :deep(.q-item__section--avatar) { min-width: 0; padding: 0; }
+.compact :deep(.sidebar-group--active .sidebar-group-header) { background: var(--bo-accent-soft); color: var(--bo-accent-ink); }
 .workspace-brand {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   flex: 1;
   min-width: 0;
   min-height: 44px;
@@ -934,10 +1029,10 @@ onBeforeUnmount(() => {
 .workspace-brand-team { color: var(--bo-muted); font-size: 12px; line-height: 1.5; }
 .workspace-nav-close { display: none; color: var(--bo-muted); flex-shrink: 0; }
 .workspace-nav-scroll { min-height: 0; min-width: 0; width: 100%; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; }
-.workspace-navigation { width: 100%; box-sizing: border-box; padding: 4px 12px 20px; }
+.workspace-navigation { width: 100%; box-sizing: border-box; padding: 6px 10px 20px; }
 .workspace-home {
-  min-height: 44px;
-  padding: 10px 12px;
+  min-height: 38px;
+  padding: 8px 12px;
   border-radius: 8px;
   color: var(--bo-secondary);
   font-weight: 500;
@@ -947,7 +1042,7 @@ onBeforeUnmount(() => {
 }
 .workspace-home .q-item__section--avatar { min-width: 32px; padding-right: 12px; }
 .workspace-home--active { color: var(--bo-accent-ink); background: var(--bo-accent-soft); font-weight: 600; }
-.workspace-nav-separator { margin: 14px 12px; }
+.workspace-nav-separator { margin: 10px 8px; }
 .workspace-account { display: flex; align-items: center; gap: 2px; width: 100%; min-width: 0; box-sizing: border-box; padding: 12px; border-top: 1px solid var(--bo-border); flex-shrink: 0; }
 .workspace-account-link { flex: 1; min-width: 0; min-height: 56px; padding: 8px; border-radius: 8px; color: var(--bo-text); }
 .workspace-account-link--active { background: var(--bo-accent-soft); }
@@ -975,10 +1070,13 @@ onBeforeUnmount(() => {
   border-radius: 8px;
 }
 .skip-to-content:focus { transform: translateY(0); }
+@media (max-width: 920px) {
+  .workspace-parent, .workspace-parent + .crumb-arrow { display: none; }
+}
 @media (max-width: 599px) {
-  .workspace-toolbar { min-height: 56px; padding: 0 12px; gap: 2px; }
+  .workspace-toolbar { min-height: 55px; padding: 0 8px; gap: 0; }
   .workspace-location { padding: 0 6px; }
-  .workspace-location-team, .workspace-version { display: none; }
+  .workspace-location-team, .workspace-parent, .crumb-arrow, .utility-divider { display: none; }
 }
 @media print {
   .skip-to-content { display: none; }

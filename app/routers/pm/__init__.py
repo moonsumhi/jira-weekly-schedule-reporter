@@ -2,10 +2,11 @@ from fastapi import APIRouter
 from app.routers.pm import (
     organizations, projects, issues, sprints, board,
     dashboard, users, uploads, work_status,
-    weekly_reports, monthly_reports, monthly_feedback, recurring_issues,
+    weekly_reports, monthly_reports, monthly_feedback, recurring_issues, annual_work,
 )
 
 router = APIRouter()
+router.include_router(annual_work.router, prefix="/annual-work", tags=["pm-annual-work"])
 
 router.include_router(organizations.router,   prefix="/organizations",     tags=["pm-organizations"])
 router.include_router(projects.router,        prefix="/projects",          tags=["pm-projects"])

@@ -58,6 +58,23 @@ class MetricTests(unittest.TestCase):
         self.assertEqual(len(rows), 2)
         self.assertEqual([r['cpu']['value'] for r in rows], [90, 0])
 
+    def test_resource_link_matches_unique_short_hostname_to_fqdn(self):
+        rows = svc.resource_rows({'summary': [{'host_name': 'WEB-01', 'ip': '192.0.2.1'}]})
+        asset = {'_id': ObjectId(), 'name': 'web-01.ncdc.example'}
+        svc.connect_resource_assets(rows, [asset])
+        self.assertEqual(rows[0]['mapping_state'], 'automatic')
+        self.assertEqual(rows[0]['asset']['id'], str(asset['_id']))
+
+    def test_resource_link_leaves_ambiguous_short_hostname_unmatched(self):
+        rows = svc.resource_rows({'summary': [{'host_name': 'WEB-01', 'ip': '192.0.2.1'}]})
+        assets = [
+            {'_id': ObjectId(), 'name': 'web-01.ncdc.example'},
+            {'_id': ObjectId(), 'name': 'web-01.backup.example'},
+        ]
+        svc.connect_resource_assets(rows, assets)
+        self.assertEqual(rows[0]['mapping_state'], 'ambiguous')
+        self.assertIsNone(rows[0]['asset'])
+
 
 class ParticipantAssignmentTests(unittest.TestCase):
     def test_only_current_active_tasks_are_assigned_by_user_id(self):
@@ -708,7 +725,7 @@ class ReportTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_work_plan_references_refresh_and_freeze_without_copying_document_body(self):
         tid, eid = ObjectId(), ObjectId()
-        await M.get_form_templates_collection().insert_one({'_id': tid, 'menu': 'job', 'jira_issue_key': 'JOB-PLAN-SERVICE', 'title': '작업계획서(서비스)'})
+        await M.get_form_templates_collection().insert_one({'_id': tid, 'menu': 'job', 'template_key': 'JOB-PLAN-SERVICE', 'title': '작업계획서(서비스)'})
         await M.get_form_entries_collection().insert_one({'_id': eid, 'template_id': str(tid), 'version': 1,
             'data': {'기본 정보': {'작업명': 'Git 이관 계획'}, '문서 본문': [{'내용': '원본 전체 내용'}]}})
         self.user.permissions.append('job')
@@ -972,7 +989,7 @@ class ReportTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_plan_sourced_tasks_without_projects_support_reports_participants_and_shared_results(self):
         tid, eid = ObjectId(), ObjectId()
-        await M.get_form_templates_collection().insert_one({'_id': tid, 'menu': 'Job', 'jira_issue_key': 'JOB-PLAN-SERVICE', 'title': '작업계획서'})
+        await M.get_form_templates_collection().insert_one({'_id': tid, 'menu': 'Job', 'template_key': 'JOB-PLAN-SERVICE', 'title': '작업계획서'})
         await M.get_form_entries_collection().insert_one({'_id': eid, 'template_id': str(tid), 'version': 1,
             'data': {'기본 정보': {'작업명': '독립 계획 작업'}}, 'asset_ids': [str(self.aid)], 'linked_assets': []})
         self.user.permissions = ['server_check', 'job']

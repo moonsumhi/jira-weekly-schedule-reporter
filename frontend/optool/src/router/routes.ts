@@ -71,17 +71,6 @@ const routes: RouteRecordRaw[] = [
         ]
       },
       {
-        path: 'pilot',
-        meta: { requiresAuth: true },
-        children: [
-          {
-            path: 'tasks',
-            meta: { requiresPermission: 'job' },
-            component: () => import('pages/pilot/PilotTasksPage.vue')
-          }
-        ]
-      },
-      {
         path: 'inspection',
         meta: { requiresAuth: true },
         children: [
@@ -118,11 +107,11 @@ const routes: RouteRecordRaw[] = [
         children: [
           {
             path: 'forms',
-            component: () => import('pages/jira/FormTemplatePage.vue')
+            component: () => import('pages/job/FormTemplatePage.vue')
           },
           {
             path: 'forms/:id',
-            component: () => import('pages/jira/FormTemplatePage.vue')
+            component: () => import('pages/job/FormTemplatePage.vue')
           }
         ]
       },
@@ -221,6 +210,10 @@ const routes: RouteRecordRaw[] = [
           {
             path: 'work-status',
             component: () => import('pages/pm/WorkStatusPage.vue')
+          },
+          {
+            path: 'annual-work',
+            component: () => import('pages/pm/AnnualWorkPage.vue')
           },
           {
             path: 'recurring-issues',

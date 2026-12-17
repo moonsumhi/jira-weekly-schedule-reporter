@@ -18,6 +18,7 @@ from app.models.pm.issue import (
 from app.routers.auth import get_current_user
 from app.services.pm.permission import get_issue_or_404, require_pm_member
 from app.services.pm.issue_service import assignee_display_name, attach_linked_sr_info, next_issue_number, record_history, enrich_issue
+from app.services.pm.annual_work import new_link
 from app.services.notification_service import create_notification
 from app.services.mention_service import resolve_mentions, notify_mentions
 from app.models.mention import MentionedUser
@@ -131,7 +132,8 @@ async def create_issue(
         "asset_ids": body.asset_ids,
         "linked_assets": linked_assets,
     }
-    result = await col.insert_one(doc)
+    async with new_link(body.annual_work_id, current_user, "issues", project_id) as link:
+        result = await col.insert_one({**doc, **link})
     created = await col.find_one({"_id": result.inserted_id})
     return await enrich_issue(created)
 

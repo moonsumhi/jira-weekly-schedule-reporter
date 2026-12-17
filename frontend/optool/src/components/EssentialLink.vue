@@ -116,6 +116,7 @@ const isExpanded = ref(false)
 
 function menuColorForMode(value: string | null | undefined): string {
   const hex = value && /^#[0-9a-fA-F]{6}$/.test(value) ? value : '#000000'
+  if (hex === '#000000') return 'var(--bo-secondary)'
   if (theme.appearanceMode !== 'dark') return hex
 
   const channels = [1, 3, 5].map((offset) => Number.parseInt(hex.slice(offset, offset + 2), 16))
@@ -147,12 +148,18 @@ function onExpansionToggle(expanded: boolean) {
   isExpanded.value = expanded
 }
 
-const isGroupActive = computed(() => props.children.some((child) => {
-  if (!child.link || child.link === '#') return false
-  const [path = ''] = child.link.split('?')
+function hasActiveDescendant(children: EssentialLinkProps[], activePath: string): boolean {
+  return children.some((child) => {
+    if (child.children?.length && hasActiveDescendant(child.children, activePath)) return true
+    if (!child.link || child.link === '#') return false
+    const [path = ''] = child.link.split('?')
+    return activePath === path || activePath.startsWith(`${path}/`)
+  })
+}
+const isGroupActive = computed(() => {
   const activePath = route.meta.activeMenuLink ?? route.path
-  return typeof activePath === 'string' && (activePath === path || activePath.startsWith(`${path}/`))
-}))
+  return typeof activePath === 'string' && hasActiveDescendant(props.children, activePath)
+})
 watch(isGroupActive, (active) => { if (active) isExpanded.value = true }, { immediate: true })
 
 function navigate() {
@@ -181,23 +188,23 @@ function navigate() {
 .sidebar-link-item {
   width: 100%;
   box-sizing: border-box;
-  min-height: 44px;
+  min-height: 38px;
   align-items: center;
   border-radius: 8px;
-  padding: 10px 12px;
+  padding: 8px 12px;
   font-size: 14px;
   font-weight: 500;
   line-height: 1.45;
   letter-spacing: -0.01em;
 }
-.sidebar-expansion-item { margin-bottom: 4px; }
-.sidebar-link-item { margin-bottom: 4px; }
+.sidebar-expansion-item { margin-bottom: 2px; }
+.sidebar-link-item { margin-bottom: 2px; }
 .sidebar-expansion-item :deep(.sidebar-group-header) { padding-right: 10px; }
 .sidebar-expansion-item :deep(.q-item__section--avatar),
 .sidebar-link-item :deep(.q-item__section--avatar) { min-width: 32px; padding-right: 12px; }
 .sidebar-expansion-item :deep(.q-expansion-item__toggle-icon) { font-size: 18px; color: var(--bo-muted); }
-.sidebar-children { margin: 4px 0 8px 21px; padding-left: 10px; border-left: 1px solid var(--bo-border); }
-.sidebar-link-item.child-item { min-height: 40px; padding: 9px 10px; margin-bottom: 2px; font-size: 13px; font-weight: 450; }
+.sidebar-children { margin: 2px 0 8px 21px; padding-left: 8px; border-left: 1px solid var(--bo-border); }
+.sidebar-link-item.child-item { min-height: 34px; padding: 7px 10px; margin-bottom: 2px; font-size: 13px; font-weight: 450; }
 .sidebar-link-item.child-item :deep(.q-item__section--avatar) { min-width: 28px; padding-right: 10px; }
 .sidebar-expansion-item :deep(.q-item__section--main),
 .sidebar-link-item :deep(.q-item__section--main) { min-width: 0; overflow-wrap: anywhere; }
@@ -210,7 +217,10 @@ function navigate() {
   color: var(--bo-accent-ink) !important;
 }
 .sidebar-group--active :deep(.sidebar-group-header) {
-  font-weight: 600;
+  font-weight: 650;
+}
+.sidebar-group--active :deep(.sidebar-group-header .q-item__section--main) {
+  color: var(--bo-text);
 }
 .sidebar-expansion-item :deep(.sidebar-group-header:focus-visible),
 .sidebar-link-item:focus-visible { outline-offset: -2px; }
@@ -223,5 +233,9 @@ function navigate() {
 .sidebar-expansion-item :deep(.q-item__label),
 .sidebar-link-title {
   line-height: 1.45;
+}
+@media (pointer: coarse) {
+  .sidebar-expansion-item :deep(.sidebar-group-header),
+  .sidebar-link-item, .sidebar-link-item.child-item { min-height: 44px; }
 }
 </style>

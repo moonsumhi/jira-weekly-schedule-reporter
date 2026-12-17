@@ -10,7 +10,12 @@
         <p class="bo-page-description">한 달의 업무 실적과 주요 현황을 확인합니다.</p>
       </div>
       <div class="monthly-header-actions bo-page-actions">
-        <q-btn outline icon="download" label="목록 Excel" color="blue-grey-8" no-caps @click="downloadList" />
+        <q-btn-dropdown outline icon="download" label="내보내기" color="blue-grey-8" no-caps>
+          <q-list dense>
+            <q-item clickable v-close-popup @click="downloadList"><q-item-section avatar><q-icon name="table_view" /></q-item-section><q-item-section>Excel</q-item-section></q-item>
+            <q-item clickable v-close-popup @click="downloadListMarkdown"><q-item-section avatar><q-icon name="description" /></q-item-section><q-item-section>Markdown</q-item-section></q-item>
+          </q-list>
+        </q-btn-dropdown>
         <q-btn unelevated color="primary" icon="add" label="새 보고서 생성" no-caps @click="openCreate" />
       </div>
     </div>
@@ -85,7 +90,12 @@
             <q-btn v-if="props.row.status !== 'CONFIRMED'" flat dense icon="edit" size="sm" color="grey-7" aria-label="보고서 수정" @click="openEdit(props.row)" />
             <q-btn v-if="props.row.status !== 'CONFIRMED'" flat dense icon="refresh" size="sm" color="teal" title="보고서 새로고침" aria-label="보고서 새로고침"
               :loading="refreshingId === props.row.id" @click="doRefresh(props.row)" />
-            <q-btn flat dense icon="download" size="sm" color="positive" aria-label="보고서 Excel 다운로드" @click="downloadDetail(props.row.id)" />
+            <q-btn-dropdown flat dense icon="download" size="sm" color="blue-grey-7" aria-label="보고서 내보내기">
+              <q-list dense>
+                <q-item clickable v-close-popup @click="downloadDetail(props.row.id)"><q-item-section avatar><q-icon name="table_view" /></q-item-section><q-item-section>Excel</q-item-section></q-item>
+                <q-item clickable v-close-popup @click="downloadDetailMarkdown(props.row)"><q-item-section avatar><q-icon name="description" /></q-item-section><q-item-section>Markdown</q-item-section></q-item>
+              </q-list>
+            </q-btn-dropdown>
             <q-btn v-if="props.row.status !== 'CONFIRMED'" flat dense icon="delete" size="sm" color="negative" aria-label="보고서 삭제" @click="confirmDelete(props.row)" />
           </q-td>
         </template>
@@ -147,7 +157,12 @@
           <div class="monthly-hero-actions bo-page-actions">
             <q-btn v-if="canUseFeedback" outline color="blue-grey-8" icon="forum" :label="`${detailDialog.report.reportMonth}월 피드백 메모`" no-caps @click="feedbackOpen = true" />
             <q-btn v-if="detailDialog.report.status !== 'CONFIRMED'" outline color="blue-grey-8" icon="edit" label="수정" no-caps @click="openEdit(detailDialog.report)" />
-            <q-btn outline color="blue-grey-8" icon="download" label="Excel" no-caps @click="downloadDetail(detailDialog.report.id)" />
+            <q-btn-dropdown outline color="blue-grey-8" icon="download" label="내보내기" no-caps>
+              <q-list dense>
+                <q-item clickable v-close-popup @click="downloadDetail(detailDialog.report.id)"><q-item-section avatar><q-icon name="table_view" /></q-item-section><q-item-section>Excel</q-item-section></q-item>
+                <q-item clickable v-close-popup @click="downloadDetailMarkdown(detailDialog.report)"><q-item-section avatar><q-icon name="description" /></q-item-section><q-item-section>Markdown</q-item-section></q-item>
+              </q-list>
+            </q-btn-dropdown>
             <q-btn v-if="detailDialog.report.status === 'DRAFT'" unelevated color="primary" icon="rate_review" label="검토 완료" no-caps :loading="changingStatus" @click="changeStatus('REVIEWING')" />
             <q-btn v-if="detailDialog.report.status === 'REVIEWING'" unelevated color="primary" icon="check_circle" label="보고 확정" no-caps :loading="changingStatus" @click="changeStatus('CONFIRMED')" />
             <q-btn v-if="detailDialog.report.status === 'CONFIRMED'" outline color="blue-grey-8" icon="lock_open" label="확정 해제" no-caps :loading="changingStatus" @click="changeStatus('REVIEWING')" />
@@ -410,7 +425,7 @@ import {
   listMonthlyReports, getMonthlyReport, createMonthlyReport, updateMonthlyReport,
   deleteMonthlyReport, changeMonthlyReportStatus,
   type MonthlyReport, type MonthlyReportCreate,
-  type ReportStatus, type WorkItem, type ProjectBreakdown, type PersonBreakdown,
+  type ReportStatus, type WorkItem, type ProjectBreakdown, type PersonBreakdown, type ReportStats,
 } from 'src/services/pm/reports'
 import { getErrorMessage } from 'src/utils/http/error'
 import { fmtDateKst, fmtDatetimeKst } from 'src/utils/time/kst'
@@ -743,6 +758,167 @@ function triggerDownload(blob: Blob, filename: string) {
   a.click()
   document.body.removeChild(a)
   URL.revokeObjectURL(url)
+}
+
+function markdownCell(value: unknown): string {
+  if (value === null || value === undefined) return '-'
+  const text = typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
+    ? String(value)
+    : Array.isArray(value) ? value.map(markdownCell).join(', ') : JSON.stringify(value) ?? ''
+  if (!text.trim()) return '-'
+  return text.replace(/\r?\n/g, '<br>').replace(/\|/g, '\\|')
+}
+
+function markdownTable(headers: string[], rows: unknown[][]): string {
+  if (!rows.length) return '_데이터 없음_'
+  return [
+    `| ${headers.map(markdownCell).join(' | ')} |`,
+    `| ${headers.map(() => '---').join(' | ')} |`,
+    ...rows.map(row => `| ${headers.map((_, index) => markdownCell(row[index])).join(' | ')} |`),
+  ].join('\n')
+}
+
+function markdownStats(stats: ReportStats): string {
+  return markdownTable(['전체', '완료', '진행 중', '지연', '예정', '완료율'], [[
+    stats.total, stats.completed, stats.inProgress, stats.delayed, stats.todo, `${stats.completionRate}%`,
+  ]])
+}
+
+function markdownWorkItems(items: WorkItem[]): string {
+  return markdownTable(
+    ['이슈', '프로젝트', '제목', '유형', '상태', '우선순위', '담당자', 'Epic', '시작일', '마감일', '지연', 'Story Point'],
+    items.map(item => [
+      item.issueNumber ? `${item.projectName}-${item.issueNumber}` : '', item.projectName, item.title,
+      item.type, STATUS_KO[item.status] ?? item.status, PRIORITY_KO[item.priority] ?? item.priority,
+      item.assigneeName, item.epicTitle, fmtDateKst(item.startDate), fmtDateKst(item.dueDate),
+      item.isDelayed ? '예' : '아니요', item.storyPoints,
+    ]),
+  )
+}
+
+function markdownBreakdowns<T extends ProjectBreakdown | PersonBreakdown>(
+  title: string,
+  groups: T[],
+  getName: (group: T) => string,
+): string[] {
+  const lines = [`## ${title}`]
+  if (!groups.length) return [...lines, '', '_데이터 없음_']
+  for (const group of groups) {
+    lines.push('', `### ${getName(group)}`, '', markdownStats(group.stats))
+    for (const [section, items] of [
+      ['완료', group.completed], ['진행 중', group.inProgress], ['지연', group.delayed], ['차월 계획', group.upcoming],
+    ] as const) {
+      if (items.length) lines.push('', `#### ${section}`, '', markdownWorkItems(items))
+    }
+  }
+  return lines
+}
+
+function monthlyReportMarkdown(report: MonthlyReport): string {
+  const lines = [
+    `# ${report.title}`, '',
+    `- 보고 기간: ${report.reportYear}년 ${report.reportMonth}월`,
+    `- 부서: ${report.department || '미지정'}`,
+    `- 상태: ${REPORT_STATUS_KO[report.status] ?? report.status}`,
+    `- 작성자: ${report.createdByName || '미지정'}`,
+    `- 마지막 집계: ${report.aggregatedAt ? fmtDatetimeKst(report.aggregatedAt) : '기록 없음'}${report.aggregatedByName ? ` (${report.aggregatedByName})` : ''}`,
+    '', '## 업무 통계', '', markdownStats(report.stats),
+    '', '## 월간 요약', '',
+    markdownTable(['구분', '내용'], [
+      ['주요 성과', report.highlights.accomplishments],
+      ['주의 사항', report.highlights.concerns],
+      ['차월 핵심 계획', report.highlights.nextPlans],
+    ]),
+  ]
+
+  if (report.comparison) {
+    lines.push('', '## 전월 비교', '', `기준 보고서: ${report.comparison.title}`, '', markdownTable(
+      ['항목', '전월', '당월'],
+      [
+        ['완료', report.comparison.stats.completed, report.stats.completed],
+        ['진행 중', report.comparison.stats.inProgress, report.stats.inProgress],
+        ['지연', report.comparison.stats.delayed, report.stats.delayed],
+      ],
+    ))
+  }
+
+  if (report.operationalSummary) {
+    const operational = report.operationalSummary
+    lines.push('', '## 운영 현황', '', `- 집계 기준: ${operational.asOf ? fmtDatetimeKst(operational.asOf) : '기록 없음'}`)
+    if (operational.sr) {
+      lines.push('', '### SR 현황', '', markdownTable(['접수', '완료', '미완료'], [[
+        operational.sr.received, operational.sr.completed, operational.sr.open,
+      ]]))
+    }
+    if (operational.inspectionReports === null) {
+      lines.push('', '서버 점검 현황을 조회할 권한이 없습니다.')
+    } else if (operational.inspectionReports?.length) {
+      for (const inspection of operational.inspectionReports) {
+        lines.push('', `### 서버 점검: ${inspection.title}`, '')
+        if (inspection.issues?.length) {
+          lines.push(markdownTable(['서버', 'IP', '심각도', '확인 항목', '조치 상태', '조치 내용'], inspection.issues.map(issue => [
+            issue.hostName, issue.ip, { danger: '위험', warning: '주의', missing: '측정 확인', action: '조치 확인' }[issue.severity],
+            issue.findings.map(finding => finding.label).join(', '),
+            { resolved: '조치 완료', pending: '조치 중', unregistered: '조치 미등록' }[issue.actionStatus],
+            [issue.sourceNote, issue.actionMemo].filter(Boolean).join(' / '),
+          ])))
+        } else {
+          lines.push('_확인된 서버 점검 이슈 없음_')
+        }
+        if (inspection.incompleteIssues?.length) {
+          lines.push('', '#### 미완료 점검 이슈', '', markdownTable(
+            ['상태', '이슈', '제목', '결과', '사유', '세부 내용', '담당자', '기한'],
+            inspection.incompleteIssues.map(issue => [issue.status, issue.issueKey, issue.title, issue.result, issue.reason, issue.detail, issue.assignee, fmtDateKst(issue.dueDate)]),
+          ))
+        }
+        if (inspection.notes?.length) lines.push('', '#### 점검 메모', '', ...inspection.notes.map(note => `- ${markdownCell(note)}`))
+      }
+    } else {
+      lines.push('', '확정된 서버 점검 결과서가 없습니다.')
+    }
+  }
+
+  if (report.adminComment) lines.push('', '## 관리자 코멘트', '', report.adminComment)
+  lines.push('', '## 주요 안건', '', markdownTable(
+    ['구분', '제목', '내용', '영향', '조치 계획', '담당자', '기한', '예정일', '상태', '출처'],
+    report.insights.map(item => [
+      { MAIN_AGENDA: '주요 안건', ISSUE_RISK: '이슈·리스크', DECISION_REQUIRED: '결정 요청', MILESTONE: '주요 일정' }[item.kind],
+      item.title, item.content, item.impact, item.actionPlan, item.owner,
+      fmtDateKst(item.dueDate), fmtDateKst(item.plannedDate), item.status, item.sourceLabel,
+    ]),
+  ))
+  lines.push('', ...markdownBreakdowns('프로젝트별 현황', report.byProject, group => group.projectName))
+  lines.push('', ...markdownBreakdowns('담당자별 현황', report.byPerson, group => group.userName))
+  lines.push('', '## 전체 업무', '', markdownWorkItems(report.allItems))
+  lines.push('', '## 차월 계획', '', markdownWorkItems(report.upcomingItems))
+  return `${lines.join('\n')}\n`
+}
+
+function downloadMarkdown(content: string, filename: string) {
+  triggerDownload(new Blob(['\uFEFF', content], { type: 'text/markdown;charset=utf-8' }), filename)
+}
+
+function downloadListMarkdown() {
+  const year = filter.value.year ?? '전체'
+  const period = filter.value.month ? `${year}년 ${filter.value.month}월` : `${year}년`
+  const content = [
+    '# 월간 보고 목록', '', `조회 기간: ${period}`, '',
+    markdownTable(
+      ['연도', '월', '부서', '제목', '전체', '완료', '진행 중', '지연', '완료율', '작성자', '상태'],
+      reports.value.map(report => [
+        report.reportYear, report.reportMonth, report.department, report.title,
+        report.stats.total, report.stats.completed, report.stats.inProgress, report.stats.delayed,
+        `${report.stats.completionRate}%`, report.createdByName,
+        REPORT_STATUS_KO[report.status] ?? report.status,
+      ]),
+    ),
+  ].join('\n') + '\n'
+  downloadMarkdown(content, `월간보고목록_${filter.value.year ?? '전체'}년.md`)
+}
+
+function downloadDetailMarkdown(report: MonthlyReport) {
+  const month = String(report.reportMonth).padStart(2, '0')
+  downloadMarkdown(monthlyReportMarkdown(report), `월간보고_${report.reportYear}년_${month}월.md`)
 }
 
 async function downloadList() {

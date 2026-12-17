@@ -60,7 +60,6 @@ class MongoClientManager:
         "VMware":      {"placement_mode": "RACK_U",   "default_u_height": 2},
         "랙":          {"placement_mode": "ROOM"},
     }
-    PILOT_POLL_STATE = "pilot_poll_state"
     DELAYED_DIGEST_STATE = "delayed_digest_state"
     JOB_PLANS = "job_plans"
     JOB_PLANS_HISTORY = "job_plans_history"
@@ -108,6 +107,7 @@ class MongoClientManager:
     PM_PROJECT_FAVORITES = "pm_project_favorites"
     PM_PROJECT_ACCESS_REQUESTS = "pm_project_access_requests"
     PM_ISSUES = "pm_issues"
+    PM_ANNUAL_WORK = "pm_annual_work"
     PM_SPRINTS = "pm_sprints"
     PM_LABELS = "pm_labels"
     PM_ISSUE_COMMENTS = "pm_issue_comments"
@@ -187,10 +187,6 @@ class MongoClientManager:
     @classmethod
     def get_watch_history_collection(cls):
         return cls.get_db()[cls.WATCH_HISTORY]
-
-    @classmethod
-    def get_pilot_poll_state_collection(cls):
-        return cls.get_db()[cls.PILOT_POLL_STATE]
 
     @classmethod
     def get_delayed_digest_state_collection(cls):

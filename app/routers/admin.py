@@ -347,6 +347,7 @@ class AuditLogItem(BaseModel):
     source: Optional[str] = None
     changed_at: datetime
     changed_by: str
+    client_ip: Optional[str] = None
     diff: Optional[list[Any]] = None
 
 
@@ -487,6 +488,12 @@ async def get_audit_log(
             )
         async for doc in col.find(category_query):
             raw_by = doc.get("changed_by", "")
+            client_ip = doc.get("client_ip")
+            if not client_ip and col_name == MongoClientManager.AUTH_LOGS:
+                client_ip = next((
+                    entry.get("after") for entry in doc.get("diff", [])
+                    if entry.get("path") == "IP" and entry.get("after")
+                ), None)
             all_items.append({
                 "id": str(doc["_id"]),
                 "category": doc.get("category", cat_name) if col_name == MongoClientManager.ACTIVITY_LOGS else cat_name,
@@ -495,6 +502,7 @@ async def get_audit_log(
                 "source": doc.get("source"),
                 "changed_at": doc.get("changed_at"),
                 "changed_by": email_to_name.get(raw_by, raw_by),
+                "client_ip": client_ip,
                 "diff": doc.get("diff") or (
                     _diff_from_after(doc.get("after") or {})
                     if doc.get("action") == "CREATE" and doc.get("after")

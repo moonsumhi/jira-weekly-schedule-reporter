@@ -2,7 +2,7 @@
   <div>
     <q-btn
       flat dense round
-      icon="notifications"
+      icon="notifications_none"
       :aria-label="`알림 (${notifStore.unreadCount}개 읽지 않음)`"
     >
       <q-badge
@@ -19,7 +19,7 @@
         anchor="bottom right"
         self="top right"
         :offset="[0, 4]"
-        style="width: 360px; max-height: 480px"
+        style="width: min(360px, calc(100vw - 24px)); max-height: min(480px, 82vh)"
         @before-show="notifStore.loadDropdown()"
       >
         <!-- 헤더 -->

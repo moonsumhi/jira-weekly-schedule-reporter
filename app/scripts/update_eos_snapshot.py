@@ -74,7 +74,7 @@ def fetch_product(slug: str) -> list[dict[str, Any]]:
 
     response = httpx.get(
         f"https://endoflife.date/api/{slug}.json",
-        headers={"User-Agent": "jira-reporter-eos-snapshot/1.0"},
+        headers={"User-Agent": "atom-backoffice-eos-snapshot/1.0"},
         timeout=15,
         verify=SSL_CONTEXT,
     )
