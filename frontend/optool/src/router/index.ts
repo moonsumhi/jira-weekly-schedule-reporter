@@ -9,6 +9,7 @@ import { Notify } from 'quasar'
 import routes from './routes'
 import { useAuthStore } from 'stores/auth'
 import { routeScrollBehavior } from 'src/utils/routeScroll'
+import { api } from 'boot/axios'
 
 export default defineRouter(function () {
   const createHistory = import.meta.env.QUASAR_SERVER
@@ -69,6 +70,12 @@ export default defineRouter(function () {
     }
 
     return true
+  })
+
+  Router.afterEach((to, from, failure) => {
+    if (failure || to.path === from.path || to.path === '/app' || to.path === '/admin/audit-log') return
+    if (!useAuthStore().isLoggedIn) return
+    void api.post('/auth/page-view', { path: to.path }).catch(() => undefined)
   })
 
   return Router

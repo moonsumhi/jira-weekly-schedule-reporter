@@ -47,11 +47,11 @@ class SpacesAuditTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((await client.post("/spaces/people?revision=0", json={})).status_code, 422)
 
         docs = [call.args[0] for call in logs.insert_one.await_args_list]
-        self.assertEqual([doc["action"] for doc in docs], ["VIEW", "CREATE", "UPDATE", "DELETE", "UPDATE", "UPDATE", "UPDATE"])
+        self.assertEqual([doc["action"] for doc in docs], ["CREATE", "UPDATE", "DELETE", "UPDATE", "UPDATE", "UPDATE"])
         self.assertTrue(all(doc["category"] == "인적자원 관리" and doc["changed_by"] == user.email for doc in docs))
-        self.assertEqual([doc["asset_id"] for doc in docs[2:]], ["p1", "p1", "r1", "r1", "s1"])
-        self.assertIn({"path": "입력.name", "before": None, "after": "홍길동"}, docs[1]["diff"])
-        self.assertIn({"path": "쿼리.revision", "before": None, "after": "2"}, docs[3]["diff"])
+        self.assertEqual([doc["asset_id"] for doc in docs[1:]], ["p1", "p1", "r1", "r1", "s1"])
+        self.assertIn({"path": "입력.name", "before": None, "after": "홍길동"}, docs[0]["diff"])
+        self.assertIn({"path": "쿼리.revision", "before": None, "after": "2"}, docs[2]["diff"])
 
     async def test_admin_category_filter_includes_space_logs(self):
         queries = []

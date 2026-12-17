@@ -58,6 +58,23 @@ class MetricTests(unittest.TestCase):
         self.assertEqual(len(rows), 2)
         self.assertEqual([r['cpu']['value'] for r in rows], [90, 0])
 
+    def test_resource_link_matches_unique_short_hostname_to_fqdn(self):
+        rows = svc.resource_rows({'summary': [{'host_name': 'WEB-01', 'ip': '192.0.2.1'}]})
+        asset = {'_id': ObjectId(), 'name': 'web-01.ncdc.example'}
+        svc.connect_resource_assets(rows, [asset])
+        self.assertEqual(rows[0]['mapping_state'], 'automatic')
+        self.assertEqual(rows[0]['asset']['id'], str(asset['_id']))
+
+    def test_resource_link_leaves_ambiguous_short_hostname_unmatched(self):
+        rows = svc.resource_rows({'summary': [{'host_name': 'WEB-01', 'ip': '192.0.2.1'}]})
+        assets = [
+            {'_id': ObjectId(), 'name': 'web-01.ncdc.example'},
+            {'_id': ObjectId(), 'name': 'web-01.backup.example'},
+        ]
+        svc.connect_resource_assets(rows, assets)
+        self.assertEqual(rows[0]['mapping_state'], 'ambiguous')
+        self.assertIsNone(rows[0]['asset'])
+
 
 class ParticipantAssignmentTests(unittest.TestCase):
     def test_only_current_active_tasks_are_assigned_by_user_id(self):

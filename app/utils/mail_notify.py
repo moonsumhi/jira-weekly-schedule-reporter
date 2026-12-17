@@ -14,8 +14,9 @@ import asyncio
 import logging
 import re
 import urllib.parse
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -109,6 +110,25 @@ async def _load_firewall_emails() -> list[str]:
         for i in doc.get("items", [])
         if i.get("is_active", True) and (i.get("value") or i.get("label", "")).strip()
     ]
+
+
+async def _load_vm_emails() -> list[str]:
+    """환경설정의 활성화된 VM 담당자 메일 수신자 목록을 불러온다."""
+    from app.db.mongo import MongoClientManager
+    col = MongoClientManager.get_env_categories_collection()
+    doc = await col.find_one({"key": "vm_notify_emails"})
+    if not doc:
+        return []
+    emails = [
+        (item.get("value") or item.get("label", "")).strip()
+        for item in doc.get("items", [])
+        if item.get("is_active", True) and (item.get("value") or item.get("label", "")).strip()
+    ]
+    unique_emails: dict[str, str] = {}
+    for email in emails:
+        if "@" in email:
+            unique_emails.setdefault(email.casefold(), email)
+    return list(unique_emails.values())
 
 
 _MAX_RETRY_ON_404 = 3
@@ -243,4 +263,59 @@ async def send_sr_notification(doc: dict, event: str) -> None:
     await _post_mail(
         url, recipients, data_map,
         log_prefix=f"SR(sr_no={doc.get('sr_no')}, event={event})",
+    )
+
+
+async def send_vm_task_created_notification(
+    sr: dict, issue_id: str, project_id: str, issue_number: int,
+) -> None:
+    """서버/인프라 SR에서 자동 생성한 VM 일감을 지정된 담당자 메일로 알린다."""
+    if sr.get("request_type") != "SERVER_INFRA":
+        return
+
+    detail = sr.get("type_detail") or {}
+    requests = detail.get("serverInfraRequests", []) if isinstance(detail, dict) else []
+    if not isinstance(requests, list) or not requests:
+        return
+
+    try:
+        recipients = await _load_vm_emails()
+    except Exception as exc:
+        logger.warning("VM 일감 메일 수신자 조회 실패: %s: %s", type(exc).__name__, exc)
+        return
+    if not recipients:
+        logger.info("VM 일감 메일 수신자가 설정되지 않음: sr_no=%s", sr.get("sr_no"))
+        return
+
+    request_lines = []
+    kind_labels = {"new": "신규", "increase": "증설", "extend": "기간연장", "return": "반납"}
+    env_labels = {"production": "운영", "development": "개발", "test": "테스트"}
+    for item in requests:
+        if not isinstance(item, dict):
+            continue
+        request_lines.append(
+            f"{kind_labels.get(item.get('requestKind'), item.get('requestKind', '-'))} / "
+            f"{env_labels.get(item.get('environment'), item.get('environment', '-'))} / "
+            f"{item.get('serviceName') or '-'} / VM: {item.get('targetVm') or '-'} / "
+            f"담당자: {item.get('managerName') or '-'} ({item.get('managerEmail') or '-'})"
+        )
+    if not request_lines:
+        return
+
+    project_url = f"{settings.FRONTEND_BASE_URL}/#/pm/projects/{project_id}/board?issueId={issue_id}"
+    data_map = {
+        "subject": _sanitize_for_mail(f"[VM 일감 생성] {sr.get('sr_no', '')} {sr.get('title') or '-'}"),
+        "description": _mail_description(" / ".join(request_lines) or sr.get("description") or "서버/인프라 일감이 생성되었습니다."),
+        "start_date": _fmt_date(datetime.now(timezone.utc).astimezone(ZoneInfo("Asia/Seoul"))),
+        "adminInfo": sr.get("assignee_name") or "-",
+        "custom_field_values": sr.get("requester_name") or "-",
+        "due_date": _fmt_date(sr.get("planned_due_date") or sr.get("desired_due_date")),
+        "link": project_url,
+        "issue_number": str(issue_number),
+    }
+    await _post_mail(
+        settings.SR_MAIL_ASSIGN_URL,
+        recipients,
+        data_map,
+        log_prefix=f"VM 일감 생성(sr_no={sr.get('sr_no')}, issue={issue_number})",
     )

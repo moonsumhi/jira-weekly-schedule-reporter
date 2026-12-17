@@ -107,7 +107,7 @@
                   </template>
                 </q-field>
               </div>
-              <div class="col-12 col-sm-6">
+              <div v-if="form.requestType !== 'SERVER_INFRA'" class="col-12 col-sm-6">
                 <q-select v-model="form.relatedSystem" :options="systemOptions" label="대상 시스템 *" outlined dense
                   :rules="[v => !!v || '필수 항목입니다.']">
                   <template v-if="!systemOptions.length" #no-option>
@@ -160,7 +160,7 @@
       <q-step :name="3" title="추가 정보" icon="playlist_add" :done="step > 3">
         <div class="step-body">
           <!-- 추가 항목 없는 경우 (ETC 등) -->
-          <div v-if="!currentTypeFields.length" class="no-extra-fields">
+          <div v-if="!currentTypeFields.length && form.requestType !== 'SERVER_INFRA'" class="no-extra-fields">
             <q-icon name="check_circle_outline" size="2.5rem" color="positive" />
             <div class="text-subtitle2 q-mt-sm">추가 입력 항목이 없습니다.</div>
             <div class="text-caption text-grey-5">다음 단계로 진행해주세요.</div>
@@ -192,7 +192,66 @@
                 />
               </template>
             </q-banner>
-            <div class="row q-col-gutter-md">
+            <div v-if="form.requestType === 'SERVER_INFRA'" class="server-infra-requests q-gutter-md">
+              <q-card v-for="(request, index) in serverInfraRequests" :key="index" flat bordered class="server-infra-request-card">
+                <q-card-section class="row items-center q-pb-sm">
+                  <div class="text-subtitle2 text-weight-bold">신청 항목 {{ index + 1 }}</div>
+                  <q-space />
+                  <q-btn v-if="serverInfraRequests.length > 1" flat round dense icon="delete_outline" color="negative" @click="removeServerInfraRequest(index)">
+                    <q-tooltip>이 신청 항목 삭제</q-tooltip>
+                  </q-btn>
+                </q-card-section>
+                <q-card-section class="q-pt-none">
+                  <div class="row q-col-gutter-md">
+                    <div class="col-12 col-sm-6">
+                      <q-select v-model="request.requestKind" :options="serverInfraKindOptions" emit-value map-options label="신청 구분 *" outlined dense @update:model-value="onServerInfraKindChange(request)" />
+                    </div>
+                    <div class="col-12 col-sm-6">
+                      <q-select v-model="request.environment" :options="serverInfraEnvironmentOptions" emit-value map-options label="환경 *" outlined dense @update:model-value="onServerInfraEnvironmentChange(request)" />
+                    </div>
+                    <div class="col-12 col-sm-6"><q-input v-model="request.serviceName" label="서비스명 *" outlined dense /></div>
+                    <div class="col-12 col-sm-6"><q-input v-model="request.department" label="담당 부서 *" outlined dense /></div>
+                    <div class="col-12"><q-input v-model="request.purpose" label="사용목적 *" outlined dense type="textarea" :rows="3" /></div>
+                    <div class="col-12 col-sm-6">
+                      <q-select
+                        :model-value="request.managerId" :options="infraUserOptions"
+                        option-label="name" option-value="id" emit-value map-options use-input fill-input hide-selected
+                        input-debounce="0" label="담당자 *" outlined dense
+                        @filter="filterInfraUsers" @update:model-value="value => setServerInfraUser(request, 'manager', String(value ?? ''))"
+                      >
+                        <template #option="scope"><q-item v-bind="scope.itemProps"><q-item-section><q-item-label>{{ scope.opt.name }}</q-item-label><q-item-label caption>{{ scope.opt.email }}<span v-if="scope.opt.team"> · {{ scope.opt.team }}</span></q-item-label></q-item-section></q-item></template>
+                      </q-select>
+                    </div>
+                    <div class="col-12 col-sm-6">
+                      <q-select
+                        :model-value="request.deputyId || null" :options="infraUserOptions"
+                        option-label="name" option-value="id" emit-value map-options use-input fill-input hide-selected clearable
+                        input-debounce="0" label="부담당자 (선택)" outlined dense
+                        @filter="filterInfraUsers" @update:model-value="value => setServerInfraUser(request, 'deputy', String(value ?? ''))"
+                      >
+                        <template #option="scope"><q-item v-bind="scope.itemProps"><q-item-section><q-item-label>{{ scope.opt.name }}</q-item-label><q-item-label caption>{{ scope.opt.email }}<span v-if="scope.opt.team"> · {{ scope.opt.team }}</span></q-item-label></q-item-section></q-item></template>
+                      </q-select>
+                    </div>
+                    <div v-if="request.requestKind === 'new'" class="col-12 col-sm-6">
+                      <q-select v-model="request.usagePeriod" :options="serverInfraUsageOptions(request)" emit-value map-options label="사용 기간 *" outlined dense />
+                      <div class="text-caption text-grey-6 q-mt-xs">만료일은 요청 처리 완료일을 기준으로 자동 계산됩니다.</div>
+                    </div>
+                    <div v-if="request.requestKind === 'extend'" class="col-12 col-sm-6"><q-select v-model="request.extensionYears" :options="serverInfraExtensionOptions" emit-value map-options label="연장 기간 *" outlined dense /></div>
+                    <div v-if="request.requestKind === 'extend'" class="col-12 col-sm-6"><q-input v-model="request.existingExpiryDate" label="기존 만료일 *" type="date" outlined dense /></div>
+                    <div v-if="needsTargetVm(request)" class="col-12 col-sm-6"><q-input v-model="request.targetVm" label="대상 VM * (VM명 또는 IP)" outlined dense /></div>
+                    <div v-if="request.requestKind === 'new' && request.usagePeriod === 'permanent'" class="col-12">
+                      <q-banner dense rounded class="bg-blue-1 text-blue-9">운영 환경의 상시 사용으로 신청합니다. 만료일은 설정하지 않습니다.</q-banner>
+                    </div>
+                    <div v-if="request.requestKind === 'extend' && calculatedInfraExpiry(request)" class="col-12">
+                      <q-field label="예상 만료일" outlined dense stack-label readonly><template #control><div class="self-center full-width text-body2">{{ calculatedInfraExpiry(request) }} (기존 만료일 기준)</div></template></q-field>
+                    </div>
+                    <div class="col-12"><q-input v-model="request.notes" label="요청 사항 (선택)" outlined dense type="textarea" :rows="2" placeholder="필요 소프트웨어, 성능·용량 등 추가 요청사항" /></div>
+                  </div>
+                </q-card-section>
+              </q-card>
+              <q-btn outline color="primary" icon="add" label="신청 항목 추가" @click="addServerInfraRequest" />
+            </div>
+            <div v-if="currentTypeFields.length" class="row q-col-gutter-md">
               <div
                 v-for="field in currentTypeFields" :key="field.key"
                 :class="field.half ? 'col-12 col-sm-6' : 'col-12'"
@@ -350,7 +409,7 @@
               </div>
               <div class="summary-item">
                 <div class="summary-key">대상 시스템</div>
-                <div class="summary-val">{{ form.relatedSystem || '-' }}</div>
+                <div class="summary-val">{{ form.requestType === 'SERVER_INFRA' ? serverInfraRequests.map(item => item.serviceName).filter(Boolean).join(', ') || '-' : form.relatedSystem || '-' }}</div>
               </div>
               <div class="summary-item">
                 <div class="summary-key">중요도</div>
@@ -397,6 +456,7 @@ import { SR_TYPE_FIELDS, TYPE_CARDS, type SRTypeField } from 'src/services/sr-ty
 import { envCategoryService } from 'src/services/envCategory'
 import { api } from 'src/boot/axios'
 import { listServers } from 'src/services/assets'
+import { listPmUsers, type PmUser } from 'src/services/pm/users'
 import AttachmentPreviewDialog from 'src/components/AttachmentPreviewDialog.vue'
 
 const $q        = useQuasar()
@@ -414,6 +474,8 @@ const drafts           = ref<SRListItem[]>([])
 const draftId          = ref<string | null>(null)
 const draftLoading     = ref<string | null>(null)
 const systemOptions    = ref<string[]>([])
+const allInfraUsers    = ref<PmUser[]>([])
+const infraUserOptions = ref<PmUser[]>([])
 
 const form = ref({
   title:                '',
@@ -433,14 +495,125 @@ const form = ref({
 
 const typeDetail = ref<SRTypeDetail>({})
 
-// 유형이 바뀌면 type_detail 초기화
-watch(() => form.value.requestType, () => { if (!editId.value) typeDetail.value = {} })
-
 // ── computed ─────────────────────────────────────────────────────────
 const typeCards         = TYPE_CARDS
 const priorityOptions   = SR_PRIORITY_OPTIONS
-const currentTypeFields = computed(() => SR_TYPE_FIELDS[form.value.requestType ?? ''] ?? [])
+const currentTypeFields = computed(() => form.value.requestType === 'SERVER_INFRA' ? [] : SR_TYPE_FIELDS[form.value.requestType ?? ''] ?? [])
 const selectedTypeCard  = computed(() => typeCards.find(t => t.value === form.value.requestType))
+
+const serverInfraKindOptions = [
+  { value: 'new', label: '신규' }, { value: 'increase', label: '증설' },
+  { value: 'extend', label: '기간연장' }, { value: 'return', label: '반납' },
+]
+const serverInfraEnvironmentOptions = [
+  { value: 'production', label: '운영' }, { value: 'development', label: '개발' }, { value: 'test', label: '테스트' },
+]
+const serverInfraExtensionOptions = Array.from({ length: 10 }, (_, index) => ({ value: String(index + 1), label: `${index + 1}년` }))
+const serverInfraRequests = computed(() => {
+  const value = typeDetail.value.serverInfraRequests
+  return Array.isArray(value) ? value : []
+})
+
+function createServerInfraRequest(): Record<string, string> {
+  const applicantId = authStore.me?.id != null ? String(authStore.me.id) : ''
+  const applicantName = authStore.me?.fullName || authStore.me?.email || ''
+  return {
+    requestKind: 'new', environment: 'production', serviceName: '', purpose: '',
+    managerId: applicantId, managerName: applicantName, managerEmail: authStore.me?.email || '',
+    deputyId: '', deputyName: '', deputyEmail: '', department: '데이터운영팀',
+    usagePeriod: '3months', extensionYears: '', existingExpiryDate: '', targetVm: '', notes: '', expiryDate: '',
+  }
+}
+
+function addServerInfraRequest() {
+  typeDetail.value.serverInfraRequests = [...serverInfraRequests.value, createServerInfraRequest()]
+}
+
+function removeServerInfraRequest(index: number) {
+  typeDetail.value.serverInfraRequests = serverInfraRequests.value.filter((_, rowIndex) => rowIndex !== index)
+}
+
+function needsTargetVm(request: Record<string, string>): boolean {
+  return ['increase', 'extend', 'return'].includes(request.requestKind ?? '')
+}
+
+function serverInfraUsageOptions(request: Record<string, string>) {
+  return [
+    { value: '3months', label: '3개월' },
+    ...(request.environment === 'production' ? [{ value: 'permanent', label: '상시' }] : []),
+  ]
+}
+
+function onServerInfraEnvironmentChange(request: Record<string, string>) {
+  if (request.environment !== 'production' && request.usagePeriod === 'permanent') request.usagePeriod = '3months'
+}
+
+function onServerInfraKindChange(request: Record<string, string>) {
+  if (request.requestKind !== 'new') request.usagePeriod = ''
+  if (request.requestKind !== 'extend') {
+    request.extensionYears = ''
+    request.existingExpiryDate = ''
+  }
+  if (!needsTargetVm(request)) request.targetVm = ''
+  if (request.requestKind === 'new' && !request.usagePeriod) request.usagePeriod = '3months'
+}
+
+function setServerInfraUser(request: Record<string, string>, role: 'manager' | 'deputy', userId: string) {
+  const user = allInfraUsers.value.find(item => item.id === userId)
+  if (role === 'manager') {
+    request.managerId = user?.id ?? ''
+    request.managerName = user?.name ?? ''
+    request.managerEmail = user?.email ?? ''
+  } else {
+    request.deputyId = user?.id ?? ''
+    request.deputyName = user?.name ?? ''
+    request.deputyEmail = user?.email ?? ''
+  }
+}
+
+function filterInfraUsers(value: string, update: (fn: () => void) => void) {
+  update(() => {
+    const needle = value.trim().toLocaleLowerCase()
+    infraUserOptions.value = needle
+      ? allInfraUsers.value.filter(user => `${user.name} ${user.email} ${user.team ?? ''}`.toLocaleLowerCase().includes(needle))
+      : allInfraUsers.value
+  })
+}
+
+async function loadInfraUsers() {
+  try {
+    allInfraUsers.value = await listPmUsers()
+    infraUserOptions.value = allInfraUsers.value
+    for (const request of serverInfraRequests.value) {
+      if (!request.managerId) continue
+      const user = allInfraUsers.value.find(item => item.id === request.managerId)
+      if (user && !request.managerName) {
+        request.managerName = user.name
+        request.managerEmail = user.email
+      }
+    }
+  } catch {
+    $q.notify({ type: 'warning', message: '사용자 목록을 불러오지 못했습니다. 담당자를 다시 선택해 주세요.', position: 'top' })
+  }
+}
+
+function calculatedInfraExpiry(request: Record<string, string>): string {
+  const [year, month, day] = (request.existingExpiryDate || '').split('-').map(Number)
+  const years = Number(request.extensionYears)
+  if (!year || !month || !day || !years) return ''
+  const date = new Date(year, month - 1 + years * 12, 1)
+  const lastDay = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate()
+  date.setDate(Math.min(day, lastDay))
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
+
+watch(() => form.value.requestType, () => {
+  if (!editId.value) typeDetail.value = {}
+  if (form.value.requestType === 'SERVER_INFRA') {
+    if (!serverInfraRequests.value.length) typeDetail.value.serverInfraRequests = [createServerInfraRequest()]
+    void loadInfraUsers()
+  }
+})
 
 async function loadSystemOptions() {
   try {
@@ -485,7 +658,7 @@ function validateStep2(): boolean {
     step.value = 2
     return false
   }
-  if (!form.value.relatedSystem.trim()) {
+  if (form.value.requestType !== 'SERVER_INFRA' && !form.value.relatedSystem.trim()) {
     $q.notify({ type: 'warning', message: '대상 시스템을 선택해주세요.', position: 'top' })
     step.value = 2
     return false
@@ -499,6 +672,33 @@ function validateStep2(): boolean {
 }
 
 function validateStep3(): boolean {
+  if (form.value.requestType === 'SERVER_INFRA') {
+    if (!serverInfraRequests.value.length) {
+      $q.notify({ type: 'warning', message: '서버/인프라 신청 항목을 한 건 이상 추가해주세요.', position: 'top' })
+      step.value = 3
+      return false
+    }
+    for (const [index, request] of serverInfraRequests.value.entries()) {
+      let missing = ''
+      if (!request.requestKind) missing = '신청 구분'
+      else if (!request.environment) missing = '환경'
+      else if (!(request.serviceName ?? '').trim()) missing = '서비스명'
+      else if (!(request.purpose ?? '').trim()) missing = '사용목적'
+      else if (!request.managerId || !request.managerName) missing = '담당자'
+      else if (!(request.department ?? '').trim()) missing = '담당 부서'
+      else if (request.requestKind === 'new' && !request.usagePeriod) missing = '사용 기간'
+      else if (request.requestKind === 'new' && request.usagePeriod === 'permanent' && request.environment !== 'production') missing = '상시 사용은 운영 환경에서만 신청할 수 있습니다.'
+      else if (request.requestKind === 'extend' && !request.extensionYears) missing = '연장 기간'
+      else if (request.requestKind === 'extend' && !request.existingExpiryDate) missing = '기존 만료일'
+      else if (needsTargetVm(request) && !(request.targetVm ?? '').trim()) missing = '대상 VM'
+      if (missing) {
+        $q.notify({ type: 'warning', message: `${index + 1}번 신청 항목의 '${missing}' 항목을 확인해주세요.`, position: 'top' })
+        step.value = 3
+        return false
+      }
+    }
+    return true
+  }
   const editorField = currentTypeFields.value.find(f => f.type === 'editor')
   if (editorField?.required && !form.value.description.trim()) {
     $q.notify({ type: 'warning', message: `'${editorField.label}' 항목을 입력해주세요.`, position: 'top' })

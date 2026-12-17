@@ -102,6 +102,9 @@ async def auto_create_pm_issue(
         "updated_at": now,
     })
 
+    from app.utils.mail_notify import send_vm_task_created_notification
+    await send_vm_task_created_notification(sr, str(result.inserted_id), str(project_id), number)
+
     return str(result.inserted_id), str(project_id)
 
 

@@ -223,6 +223,7 @@ const props = defineProps<{
   annualWork?: { id: string; name: string } | undefined
   modelValue: boolean
   projectId: string
+  initialEpicId?: string | null
 }>()
 
 const selectBehavior = computed(() => props.embedded ? 'menu' : 'default')
@@ -410,7 +411,7 @@ watch(() => props.modelValue, async (open) => {
       priority: 'MEDIUM',
       status: 'BACKLOG',
       assigneeId: null,
-      epicId: null,
+      epicId: props.initialEpicId ?? null,
       effortValue: null,
       description: '',
       startDate: '',
