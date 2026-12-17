@@ -1,11 +1,12 @@
 """ONLYOFFICE XLSX documents stored with Shared Drive permissions."""
 
 import asyncio
+import csv
 import hashlib
 import os
 from zipfile import BadZipFile, ZipFile
 from datetime import datetime, timedelta, timezone
-from io import BytesIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -29,6 +30,10 @@ OFFICE_URL = os.getenv("DRIVE_ONLYOFFICE_INTERNAL_URL", "http://drive-onlyoffice
 MAX_XLSX_BYTES = 32 * 1024 * 1024
 MAX_XLSX_UNPACKED_BYTES = 256 * 1024 * 1024
 MAX_XLSX_ZIP_ENTRIES = 10000
+MAX_IMPORT_ROWS = 5000
+MAX_IMPORT_COLUMNS = 100
+MAX_IMPORT_CELLS = 100000
+MAX_EXCEL_CELL_CHARS = 32767
 XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
@@ -118,6 +123,34 @@ def _decode_token(token: str, scope: str, document_id: str) -> None:
         raise HTTPException(status_code=403, detail="문서 접근 권한이 없습니다.")
 
 
+def _callback_cache_path(callback_url: str) -> str | None:
+    """Normalize trusted Document Server URLs to an internal cache path."""
+    parsed = urlparse(callback_url)
+    if parsed.scheme != "http":
+        return None
+
+    internal_host = (parsed.hostname == "drive-onlyoffice" and parsed.port in (None, 80)) or (
+        parsed.hostname in {"127.0.0.1", "localhost"} and parsed.port == 9004
+    )
+    if internal_host and parsed.path.startswith("/cache/files/"):
+        return parsed.path
+
+    public = urlparse(PUBLIC_URL)
+    same_public_origin = (
+        parsed.scheme == public.scheme == "http"
+        and parsed.hostname == public.hostname
+        and parsed.port == public.port
+    )
+    if not same_public_origin:
+        return None
+
+    prefix = public.path.rstrip("/")
+    public_path_prefix = f"{prefix}/cache/files/" if prefix else "/cache/files/"
+    if not parsed.path.startswith(public_path_prefix):
+        return None
+    return parsed.path[len(prefix):] if prefix else parsed.path
+
+
 @router.get("/documents/{document_id}/excel/file")
 async def excel_file(document_id: str, token: str):
     _decode_token(token, "read", document_id)
@@ -137,13 +170,19 @@ async def upload_excel(document_id: str, file: UploadFile = File(...),
     doc = await _excel_document(document_id, user)
     if doc.get("owner_id") != str(user.id):
         raise HTTPException(status_code=403, detail="엑셀 파일을 업로드할 권한이 없습니다.")
-    if Path(file.filename or "").suffix.lower() != ".xlsx":
-        raise HTTPException(status_code=400, detail="XLSX 파일만 업로드할 수 있습니다.")
+    extension = Path(file.filename or "").suffix.lower()
+    if extension not in {".xlsx", ".csv"}:
+        raise HTTPException(status_code=400, detail="XLSX 또는 CSV 파일만 업로드할 수 있습니다.")
 
     content = await file.read(MAX_XLSX_BYTES + 1)
     if len(content) > MAX_XLSX_BYTES:
-        raise HTTPException(status_code=413, detail="엑셀 파일은 32MB 이하만 업로드할 수 있습니다.")
-    if not content.startswith(b"PK\x03\x04"):
+        raise HTTPException(status_code=413, detail="엑셀 및 CSV 파일은 32MB 이하만 업로드할 수 있습니다.")
+    if extension == ".csv":
+        try:
+            content = await asyncio.to_thread(_csv_to_xlsx, content)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    elif not content.startswith(b"PK\x03\x04"):
         raise HTTPException(status_code=400, detail="올바른 XLSX 파일이 아닙니다.")
     try:
         search_text = await asyncio.to_thread(_workbook_search_text, content)
@@ -161,6 +200,44 @@ async def upload_excel(document_id: str, file: UploadFile = File(...),
                   "updated_at": datetime.now(timezone.utc)}},
     )
     return {"uploaded": True}
+
+
+def _csv_to_xlsx(content: bytes) -> bytes:
+    try:
+        text = content.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        try:
+            text = content.decode("cp949")
+        except UnicodeDecodeError as exc:
+            raise ValueError("CSV 인코딩을 읽을 수 없습니다. UTF-8 또는 CP949 파일을 사용해 주세요.") from exc
+
+    workbook = Workbook()
+    sheet = workbook.active
+    cells = 0
+    try:
+        for row_number, row in enumerate(csv.reader(StringIO(text, newline=""), strict=True), start=1):
+            if row_number > MAX_IMPORT_ROWS:
+                raise ValueError(f"CSV는 최대 {MAX_IMPORT_ROWS:,}행까지 엑셀로 변환할 수 있습니다.")
+            if len(row) > MAX_IMPORT_COLUMNS:
+                raise ValueError(f"CSV는 최대 {MAX_IMPORT_COLUMNS}열까지 엑셀로 변환할 수 있습니다.")
+            cells += len(row)
+            if cells > MAX_IMPORT_CELLS:
+                raise ValueError(f"CSV는 최대 {MAX_IMPORT_CELLS:,}개 셀까지 엑셀로 변환할 수 있습니다.")
+            for column_number, value in enumerate(row, start=1):
+                if len(value) > MAX_EXCEL_CELL_CHARS:
+                    raise ValueError(f"CSV 셀 내용은 최대 {MAX_EXCEL_CELL_CHARS:,}자까지 지원합니다.")
+                if any(ord(char) < 32 and char not in "\t\n\r" for char in value):
+                    raise ValueError("CSV에 엑셀에서 지원하지 않는 제어 문자가 포함되어 있습니다.")
+                cell = sheet.cell(row=row_number, column=column_number, value=value)
+                # CSV is untrusted input; keep formula-looking values as literal text.
+                cell.data_type = "s"
+    except csv.Error as exc:
+        raise ValueError("CSV 형식이 올바르지 않거나 셀 값이 너무 큽니다.") from exc
+
+    stream = BytesIO()
+    workbook.save(stream)
+    workbook.close()
+    return stream.getvalue()
 
 
 def _workbook_search_text(content: bytes) -> str:
@@ -216,14 +293,12 @@ async def excel_callback(document_id: str, request: Request, token: str,
     doc = await MongoClientManager.get_db()["drive_documents"].find_one({"_id": parse_oid(document_id)})
     if not doc or doc.get("kind") != "excel":
         raise HTTPException(status_code=404, detail="엑셀 문서를 찾을 수 없습니다.")
-    parsed = urlparse(payload.get("url", ""))
-    trusted_host = (parsed.hostname == "drive-onlyoffice" and parsed.port in (None, 80)) or (
-        parsed.hostname in {"127.0.0.1", "localhost"} and parsed.port == 9004
-    )
-    if (parsed.scheme != "http" or not trusted_host
-            or not parsed.path.startswith("/cache/files/")):
+    callback_url = payload.get("url", "")
+    parsed = urlparse(callback_url)
+    cache_path = _callback_cache_path(callback_url)
+    if not cache_path:
         raise HTTPException(status_code=400, detail="문서 서버 주소가 유효하지 않습니다.")
-    download_url = f"{OFFICE_URL}{parsed.path}"
+    download_url = f"{OFFICE_URL}{cache_path}"
     if parsed.query:
         download_url += f"?{parsed.query}"
     async with httpx.AsyncClient(timeout=60, follow_redirects=False) as client:

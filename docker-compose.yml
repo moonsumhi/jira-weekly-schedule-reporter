@@ -2,7 +2,7 @@ name: jira-reporter
 
 services:
   backend:
-    image: ${HARBOR_URL:-x.x.x.x(HARBOR_URL)}/dev/jira-reporter-backend:${TAG:-latest}
+    image: ${HARBOR_URL:-x.x.x.x(HARBOR_URL)}/backoffice/${BRANCH:-main}/jira-reporter-backend:${TAG:-latest}
     build:
       context: .
       dockerfile: Dockerfile
@@ -27,7 +27,7 @@ services:
       - ./data/uploads:/app/uploads
 
   frontend:
-    image: ${HARBOR_URL:-x.x.x.x(HARBOR_URL)}/dev/jira-reporter-frontend:${TAG:-latest}
+    image: ${HARBOR_URL:-x.x.x.x(HARBOR_URL)}/backoffice/${BRANCH:-main}/jira-reporter-frontend:${TAG:-latest}
     build:
       context: .
       dockerfile: frontend/optool/Dockerfile
@@ -43,6 +43,7 @@ services:
       - "9002:80"
     depends_on:
       - backend
+      - drive-onlyoffice
 
   drive-onlyoffice:
     image: onlyoffice/documentserver:latest
@@ -106,7 +107,7 @@ services:
       # - ${SSH_KEY_PATH:-~/.ssh}:/home/pilot/.ssh:ro  # SSH keys for git push
 
   mcp:
-    image: ${HARBOR_URL:-x.x.x.x(HARBOR_URL)}/dev/jira-reporter-mcp:${TAG:-latest}
+    image: ${HARBOR_URL:-x.x.x.x(HARBOR_URL)}/backoffice/${BRANCH:-main}/jira-reporter-mcp:${TAG:-latest}
     build:
       context: .
       dockerfile: mcp-server/Dockerfile

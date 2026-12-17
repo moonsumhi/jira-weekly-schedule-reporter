@@ -94,8 +94,6 @@ async def create_indexes() -> None:
     await drive_docs_col.create_index([("folder_id", 1), ("updated_at", -1)])
     await db["drive_folders"].create_index([("owner_id", 1), ("updated_at", -1)])
     await db["drive_folders"].create_index([("editor_ids", 1), ("updated_at", -1)])
-    await db["drive_deletion_requests"].create_index([("status", 1), ("created_at", -1)])
-    await db["drive_deletion_requests"].create_index([("requester_id", 1), ("created_at", -1)])
     await db["board_post_presets"].create_index([("owner_id", 1), ("created_at", -1)])
 
     notices_col = MongoClientManager.get_notices_collection()
