@@ -69,6 +69,27 @@
               <div class="type-card__desc">{{ t.desc }}</div>
             </div>
           </div>
+          <div v-if="form.requestType === 'SERVER_INFRA'" class="server-infra-mode q-mt-lg">
+            <div class="section-label q-mb-sm">서버/인프라 신청 방식</div>
+            <div class="row q-col-gutter-md">
+              <div v-for="option in serverInfraApplicationOptions" :key="option.value" class="col-12 col-sm-6">
+                <q-card
+                  flat bordered
+                  class="server-infra-mode-card cursor-pointer"
+                  :class="{ 'server-infra-mode-card--selected': serverInfraApplicationType === option.value }"
+                  @click="serverInfraApplicationType = option.value"
+                >
+                  <q-card-section class="row items-start no-wrap q-gutter-sm">
+                    <q-radio v-model="serverInfraApplicationType" :val="option.value" color="primary" />
+                    <div>
+                      <div class="text-subtitle2 text-weight-bold">{{ option.label }}</div>
+                      <div class="text-caption text-grey-7 q-mt-xs">{{ option.description }}</div>
+                    </div>
+                  </q-card-section>
+                </q-card>
+              </div>
+            </div>
+          </div>
         </div>
         <q-stepper-navigation>
           <q-btn unelevated color="primary" label="다음 단계" icon-right="chevron_right" @click="goToStep2" />
@@ -192,7 +213,7 @@
                 />
               </template>
             </q-banner>
-            <div v-if="form.requestType === 'SERVER_INFRA'" class="server-infra-requests q-gutter-md">
+            <div v-if="form.requestType === 'SERVER_INFRA' && !isLegacyServerInfra" class="server-infra-requests q-gutter-md">
               <q-card v-for="(request, index) in serverInfraRequests" :key="index" flat bordered class="server-infra-request-card">
                 <q-card-section class="row items-center q-pb-sm">
                   <div class="text-subtitle2 text-weight-bold">신청 항목 {{ index + 1 }}</div>
@@ -409,7 +430,7 @@
               </div>
               <div class="summary-item">
                 <div class="summary-key">대상 시스템</div>
-                <div class="summary-val">{{ form.requestType === 'SERVER_INFRA' ? serverInfraRequests.map(item => item.serviceName).filter(Boolean).join(', ') || '-' : form.relatedSystem || '-' }}</div>
+                <div class="summary-val">{{ form.requestType === 'SERVER_INFRA' ? serverInfraSummaryTarget : form.relatedSystem || '-' }}</div>
               </div>
               <div class="summary-item">
                 <div class="summary-key">중요도</div>
@@ -498,8 +519,30 @@ const typeDetail = ref<SRTypeDetail>({})
 // ── computed ─────────────────────────────────────────────────────────
 const typeCards         = TYPE_CARDS
 const priorityOptions   = SR_PRIORITY_OPTIONS
-const currentTypeFields = computed(() => form.value.requestType === 'SERVER_INFRA' ? [] : SR_TYPE_FIELDS[form.value.requestType ?? ''] ?? [])
+const serverInfraApplicationOptions = [
+  { value: 'VM', label: 'VM 신청', description: '신규·증설·기간 연장·반납 신청을 목록으로 작성합니다.' },
+  { value: 'LEGACY', label: '서버/인프라 신청', description: '기존 방식으로 서버 작업과 작업 희망 일시, 서비스 영향 등을 신청합니다.' },
+] as const
+const legacyServerInfraFields = SR_TYPE_FIELDS.SERVER_INFRA ?? []
+const legacyServerInfraKeys = legacyServerInfraFields.map(field => field.key)
+const serverInfraApplicationType = computed({
+  get: (): 'VM' | 'LEGACY' => {
+    const explicit = typeDetail.value.serverInfraApplicationType
+    if (explicit === 'VM' || explicit === 'LEGACY') return explicit
+    if (Array.isArray(typeDetail.value.serverInfraRequests)) return 'VM'
+    return legacyServerInfraKeys.some(key => typeDetail.value[key] != null) ? 'LEGACY' : 'VM'
+  },
+  set: (mode: 'VM' | 'LEGACY') => setServerInfraApplicationType(mode),
+})
+const isLegacyServerInfra = computed(() => serverInfraApplicationType.value === 'LEGACY')
+const currentTypeFields = computed<SRTypeField[]>(() => {
+  if (form.value.requestType === 'SERVER_INFRA') return isLegacyServerInfra.value ? legacyServerInfraFields : []
+  return SR_TYPE_FIELDS[form.value.requestType ?? ''] ?? []
+})
 const selectedTypeCard  = computed(() => typeCards.find(t => t.value === form.value.requestType))
+const serverInfraSummaryTarget = computed(() => isLegacyServerInfra.value
+  ? (typeof typeDetail.value.targetServer === 'string' ? typeDetail.value.targetServer : '') || '-'
+  : serverInfraRequests.value.map(item => item.serviceName).filter(Boolean).join(', ') || '-')
 
 const serverInfraKindOptions = [
   { value: 'new', label: '신규' }, { value: 'increase', label: '증설' },
@@ -527,6 +570,18 @@ function createServerInfraRequest(): Record<string, string> {
 
 function addServerInfraRequest() {
   typeDetail.value.serverInfraRequests = [...serverInfraRequests.value, createServerInfraRequest()]
+}
+
+function setServerInfraApplicationType(mode: 'VM' | 'LEGACY') {
+  if (serverInfraApplicationType.value === mode) return
+  const next: SRTypeDetail = { ...typeDetail.value, serverInfraApplicationType: mode }
+  if (mode === 'VM') {
+    for (const key of legacyServerInfraKeys) delete next[key]
+    if (!Array.isArray(next.serverInfraRequests)) next.serverInfraRequests = [createServerInfraRequest()]
+  } else {
+    delete next.serverInfraRequests
+  }
+  typeDetail.value = next
 }
 
 function removeServerInfraRequest(index: number) {
@@ -610,8 +665,11 @@ function calculatedInfraExpiry(request: Record<string, string>): string {
 watch(() => form.value.requestType, () => {
   if (!editId.value) typeDetail.value = {}
   if (form.value.requestType === 'SERVER_INFRA') {
-    if (!serverInfraRequests.value.length) typeDetail.value.serverInfraRequests = [createServerInfraRequest()]
-    void loadInfraUsers()
+    if (!typeDetail.value.serverInfraApplicationType) {
+      typeDetail.value.serverInfraApplicationType = serverInfraApplicationType.value
+    }
+    if (!isLegacyServerInfra.value && !serverInfraRequests.value.length) typeDetail.value.serverInfraRequests = [createServerInfraRequest()]
+    if (!isLegacyServerInfra.value) void loadInfraUsers()
   }
 })
 
@@ -672,7 +730,7 @@ function validateStep2(): boolean {
 }
 
 function validateStep3(): boolean {
-  if (form.value.requestType === 'SERVER_INFRA') {
+  if (form.value.requestType === 'SERVER_INFRA' && !isLegacyServerInfra.value) {
     if (!serverInfraRequests.value.length) {
       $q.notify({ type: 'warning', message: '서버/인프라 신청 항목을 한 건 이상 추가해주세요.', position: 'top' })
       step.value = 3
@@ -1100,6 +1158,17 @@ async function save(submit: boolean) {
 }
 .type-card__name { font-size: 14px; font-weight: 600; color: var(--bo-text); }
 .type-card__desc { font-size: 12px; color: var(--bo-muted); line-height: 1.5; }
+
+.server-infra-mode-card {
+  height: 100%;
+  background: var(--bo-surface);
+  transition: border-color 160ms ease-out, background-color 160ms ease-out;
+}
+.server-infra-mode-card:hover,
+.server-infra-mode-card--selected {
+  border-color: var(--q-primary);
+  background: var(--bo-accent-soft);
+}
 
 /* ── 선택된 유형 뱃지 ── */
 .selected-type-badge {

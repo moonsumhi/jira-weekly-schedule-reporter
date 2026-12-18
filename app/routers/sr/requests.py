@@ -28,10 +28,35 @@ def _user_label(user: UserPublic) -> str:
     return user.full_name or user.email
 
 
-def _validate_server_infra_detail(request_type: str, detail: dict | None, submit: bool) -> None:
-    """신규 서버/인프라 반복 입력값의 필수 조건을 API에서도 확인한다."""
-    if not submit or request_type != "SERVER_INFRA" or not detail or "serverInfraRequests" not in detail:
-        return  # 레거시 요청은 기존 형식으로 계속 조회/수정할 수 있다.
+def _validate_server_infra_detail(
+    request_type: str,
+    detail: dict | None,
+    submit: bool,
+    description: str | None = None,
+) -> None:
+    """VM 신청과 기존 서버/인프라 신청의 필수 조건을 API에서도 확인한다."""
+    if not submit or request_type != "SERVER_INFRA" or not detail:
+        return
+    if detail.get("serverInfraApplicationType") == "LEGACY":
+        required_fields = (
+            ("targetServer", "대상 서버 / 시스템"),
+            ("workType", "요청 작업 유형"),
+            ("workDatetime", "작업 희망 일시"),
+            ("serviceImpact", "서비스 영향 여부"),
+        )
+        for key, label in required_fields:
+            if not str(detail.get(key) or "").strip():
+                raise HTTPException(status_code=400, detail=f"{label}을(를) 입력해야 합니다.")
+        if not str(description or "").strip():
+            raise HTTPException(status_code=400, detail="요청 상세를 입력해야 합니다.")
+        allowed_work_types = {"create", "restart", "disk", "firewall", "ssl", "deploy", "db", "log", "other"}
+        if detail.get("workType") not in allowed_work_types:
+            raise HTTPException(status_code=400, detail="요청 작업 유형을 선택해야 합니다.")
+        if detail.get("serviceImpact") not in {"stop", "delay", "none"}:
+            raise HTTPException(status_code=400, detail="서비스 영향 여부를 선택해야 합니다.")
+        return
+    if "serverInfraRequests" not in detail:
+        return  # 마커가 없는 과거 요청도 기존 형식으로 계속 조회·수정할 수 있다.
     items = detail.get("serverInfraRequests")
     if not isinstance(items, list) or not items:
         raise HTTPException(status_code=400, detail="서버/인프라 신청 항목을 한 건 이상 입력해야 합니다.")
@@ -74,7 +99,7 @@ async def create_sr(
     body: SRCreate,
     current_user: UserPublic = Depends(get_current_user),
 ):
-    _validate_server_infra_detail(body.request_type, body.type_detail, body.submit)
+    _validate_server_infra_detail(body.request_type, body.type_detail, body.submit, body.description)
     if body.is_urgent and not body.urgent_reason:
         raise HTTPException(status_code=400, detail="긴급 요청은 긴급 사유를 입력해야 합니다.")
 
@@ -276,6 +301,7 @@ async def update_sr(
         patch_data.get("request_type", doc.get("request_type")),
         patch_data.get("type_detail", doc.get("type_detail")),
         bool(do_submit),
+        patch_data.get("description", doc.get("description")),
     )
 
     for field, value in patch_data.items():
