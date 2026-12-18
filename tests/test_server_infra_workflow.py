@@ -30,6 +30,37 @@ def _request(**overrides):
 
 
 class ServerInfraWorkflowTests(unittest.TestCase):
+    def test_legacy_server_infra_request_is_validated(self):
+        _validate_server_infra_detail(
+            "SERVER_INFRA",
+            {
+                "serverInfraApplicationType": "LEGACY",
+                "targetServer": "app-01",
+                "workType": "restart",
+                "workDatetime": "2026-12-20T10:00",
+                "serviceImpact": "none",
+            },
+            submit=True,
+            description="운영 점검 후 서버 재기동",
+        )
+
+    def test_legacy_server_infra_request_requires_work_details(self):
+        with self.assertRaises(HTTPException) as raised:
+            _validate_server_infra_detail(
+                "SERVER_INFRA",
+                {"serverInfraApplicationType": "LEGACY", "targetServer": "app-01"},
+                submit=True,
+                description="",
+            )
+        self.assertIn("요청 작업 유형", raised.exception.detail)
+
+    def test_unmarked_historical_server_infra_request_remains_accepted(self):
+        _validate_server_infra_detail(
+            "SERVER_INFRA",
+            {"targetServer": "legacy-server", "workType": "restart"},
+            submit=True,
+        )
+
     def test_server_infra_submission_accepts_multiple_request_rows(self):
         _validate_server_infra_detail(
             "SERVER_INFRA",

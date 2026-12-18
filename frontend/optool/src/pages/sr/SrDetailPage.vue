@@ -337,6 +337,10 @@
                   <!-- SERVER_INFRA -->
                   <template v-else-if="sr.requestType === 'SERVER_INFRA'">
                     <div v-if="serverInfraDetailRows.length" class="q-gutter-sm type-detail-body">
+                      <div class="row items-center q-gutter-sm">
+                        <div class="content-label q-mb-none">신청 방식</div>
+                        <q-chip dense size="sm" color="indigo-1" text-color="indigo-9" class="q-ml-none q-my-none">VM 신청</q-chip>
+                      </div>
                       <q-card v-for="(request, index) in serverInfraDetailRows" :key="index" flat bordered class="q-mb-sm">
                         <q-card-section class="q-pa-sm">
                           <div class="text-subtitle2 text-weight-bold q-mb-sm">신청 항목 {{ index + 1 }} · {{ serverInfraRequestKindLabel(request.requestKind) }}</div>
@@ -355,6 +359,10 @@
                       </q-card>
                     </div>
                     <div v-else class="q-gutter-sm type-detail-body">
+                      <div class="row items-center q-gutter-sm">
+                        <div class="content-label q-mb-none">신청 방식</div>
+                        <q-chip dense size="sm" color="indigo-1" text-color="indigo-9" class="q-ml-none q-my-none">서버/인프라 신청</q-chip>
+                      </div>
                       <div class="row q-col-gutter-md q-pl-sm">
                         <div class="col-12 col-sm-6">
                           <div class="content-label">대상 서버/시스템</div>
