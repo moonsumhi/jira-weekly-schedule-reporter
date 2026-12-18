@@ -267,8 +267,9 @@ async def available(query='', review=False, offset=0):
             {'deployed': True, 'deployed_at': None},
             {'deployed': {'$ne': True}, 'deployed_at': {'$ne': None}}]
     if keyword:
-        q['$and'] = [{'$or': [{k: {'$regex': re.escape(keyword), '$options': 'i'}}
-                               for k in ('sr_no', 'title')]}]
+        pattern = re.escape(keyword)
+        fields = ('sr_no', 'title', 'requester_name', 'assignee_name')
+        q['$and'] = [{'$or': [{field: {'$regex': pattern, '$options': 'i'}} for field in fields]}]
     cursor = requests().find(q, SR_FIELDS).sort('sr_no', -1).skip(offset).limit(51)
     matches = [sr async for sr in cursor]
     rows = [{**brief(sr), 'blocked': blocked(sr)} for sr in matches[:50]]
@@ -409,7 +410,6 @@ async def add(doc, body, user):
         sr = data.get(sid)
         reason = blocked(sr)
         check(not reason, f"{(sr or {}).get('sr_no', 'SR')} · {reason}")
-        allow(controls(doc, user) or str(sr.get('assignee_id')) == str(user.id))
         old = find(doc, sid)
         check(not old or old.get('removed'), f"{sr['sr_no']}은 이미 {doc['_id']}에 있습니다.", 409)
         if old:
@@ -547,9 +547,12 @@ async def history_for_sr(sid, user):
         if not row or not included(row):
             continue
         if internal:
-            result.append({'id': doc['_id'], 'phase': round_phase(doc), 'scheduled': row['scheduled'] or report_times(doc, 'PLAN')['start'] or deployment_date(doc).isoformat(),
-                           'result': row['result'], 'removed': bool(row.get('removed')),
-                           'to': row.get('to'), 'reports': summary(doc)['reports']})
+            result.append({
+                'id': doc['_id'], 'phase': round_phase(doc),
+                'scheduled': row['scheduled'] or report_times(doc, 'PLAN')['start'] or deployment_date(doc).isoformat(),
+                'removed': bool(row.get('removed')), 'to': row.get('to'),
+                'reports': summary(doc)['reports'],
+            })
         elif doc['phase'] not in ('DRAFT', 'CANCELLED') and not row.get('to'):
             plan = next((r for r in reversed(doc['reports']) if r['kind'] == 'PLAN' and r['final']), None)
             if plan:
