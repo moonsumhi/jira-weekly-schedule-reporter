@@ -1,14 +1,13 @@
 <template>
   <PmConfirmPanel v-if="pending" title="연결 해제" :message="pending.message" action="해제"
     :busy="unlinking" @cancel="cancel" @confirm="confirmUnlink" />
-  <q-card v-else class="annual-detail" :class="{ compact: !row.linked }">
+  <q-card v-else class="annual-detail" :class="{ compact: !row.linked, created }">
     <q-card-section class="bo-dialog-heading">
       <div class="row items-center no-wrap">
         <div class="col row items-center">
           <span class="category">{{ row.year }}년 · {{ row.category }}</span>
           <span v-if="created && !row.linked" class="saved" role="status"><q-icon name="check_circle" /> 업무 등록 완료</span>
           <q-badge v-else :color="stateColors[row.state]">{{ workLabel(row.state) }}</q-badge>
-          <q-badge v-if="!row.active" color="grey-5">미사용</q-badge>
         </div>
         <q-btn v-if="row.editable" dense flat class="edit-work" icon="edit" label="업무 수정" @click="emit('edit')" />
         <q-btn round dense flat icon="close" @click="cancel" aria-label="닫기" />
@@ -23,7 +22,7 @@
     <q-card-section class="scroll detail-body">
       <p v-if="row.description" class="description">{{ row.description }}</p>
       <p v-if="row.restricted" class="muted">프로젝트 접근 권한이 있는 일정만 표시합니다.</p>
-      <div v-if="!row.linked && row.editable && row.active" class="choices">
+      <div v-if="!row.linked && row.editable" class="choices">
         <h3>어떤 일정인가요?</h3>
         <button v-for="choice in choices" :key="choice.kind" class="choice" type="button"
           :aria-labelledby="'choice-' + choice.kind" :aria-describedby="'hint-' + choice.kind" @click="emit('add', choice.kind)">
@@ -37,7 +36,7 @@
         <q-btn v-if="created" flat label="나중에 정하기" @click="cancel" />
       </div>
       <p v-else-if="!row.linked" class="q-ma-none muted">
-        {{ !row.active ? '미사용 업무에는 일정을 추가할 수 없습니다.' : '아직 일정이 없습니다. 등록자나 관리 담당자에게 일정 등록을 요청하세요.' }}
+        아직 일정이 없습니다. 등록자나 관리 담당자에게 일정 등록을 요청하세요.
       </p>
       <template v-else>
         <div v-if="row.rules.length" class="section-heading">
@@ -91,7 +90,7 @@
         <div v-else class="muted">아직 생성된 스케줄이 없습니다.</div>
       </template>
     </q-card-section>
-    <q-card-actions v-if="row.linked && row.editable && row.active" align="right">
+    <q-card-actions v-if="row.linked && row.editable" align="right">
       <q-btn outline color="primary" icon="repeat" label="반복업무 연결" @click="emit('add', 'templates')" />
       <q-btn unelevated color="primary" icon="add" label="스케줄 추가" @click="emit('add', 'issues')" />
     </q-card-actions>
@@ -155,6 +154,7 @@ defineExpose({ cancel })
   font-variant-numeric: tabular-nums;
 }
 .annual-detail.compact { width: 640px; }
+.annual-detail.compact.created { width: 560px; max-width: 94vw; }
 .bo-dialog-heading, .detail-body { padding: 20px 24px; }
 .bo-dialog-heading, .q-card__actions { flex: none; }
 .bo-dialog-heading { max-height: 48dvh; overflow: auto; }

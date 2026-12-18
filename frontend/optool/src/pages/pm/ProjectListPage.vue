@@ -124,8 +124,17 @@
       :project-id="detailIssue.projectId"
       :project-key="detailIssue.projectKey ?? ''"
       :issue="detailIssue"
+      @add-child="openEpicChildIssue"
       @updated="issueSearchDirty = true"
       @deleted="issueSearchDirty = true"
+    />
+
+    <IssueFormDialog
+      v-model="childIssueDialog.open"
+      :project-id="detailIssue?.projectId ?? ''"
+      :initial-epic-id="childIssueDialog.epicId"
+      @created="issueSearchDirty = true"
+      @updated="issueSearchDirty = true"
     />
 
     <q-dialog v-model="accessDialog.open" persistent>
@@ -184,7 +193,7 @@
 
 <script setup lang="ts">
 import ProjectEntry from './components/ProjectEntry.vue'
-import { ref, onMounted, onBeforeUnmount, computed, watch, defineAsyncComponent } from 'vue'
+import { ref, onMounted, onBeforeUnmount, computed, watch, defineAsyncComponent, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { Notify, Dialog } from 'quasar'
 import ProjectSearchInput from './components/ProjectSearchInput.vue'
@@ -198,6 +207,7 @@ import { listOrganizations, type Organization } from 'src/services/pm/organizati
 import { usePmStore } from 'src/stores/pm'
 import { getErrorMessage } from 'src/utils/http/error'
 import { preserveSearchResultClick } from 'src/utils/searchResultClick'
+import IssueFormDialog from './components/IssueFormDialog.vue'
 
 const router = useRouter()
 const pmStore = usePmStore()
@@ -226,6 +236,7 @@ let issueSearchController: AbortController | undefined
 let issueSearchRequest = 0
 const detailIssue = ref<Issue | null>(null)
 const detailDialogOpen = ref(false)
+const childIssueDialog = ref<{ open: boolean; epicId: string | null }>({ open: false, epicId: null })
 const loadingIssueId = ref('')
 const issueSearchDirty = ref(false)
 let issueDetailRequest = 0
@@ -294,7 +305,20 @@ async function openSearchIssue(issue: ProjectIssueSearchItem) {
   }
 }
 
+function openEpicChildIssue(epicId: string) {
+  detailDialogOpen.value = false
+  childIssueDialog.value = { open: false, epicId }
+  void nextTick(() => { childIssueDialog.value.open = true })
+}
+
 watch(detailDialogOpen, open => {
+  if (!open && issueSearchDirty.value) {
+    issueSearchDirty.value = false
+    if (search.value.trim()) void fetchIssueMatches()
+  }
+})
+
+watch(() => childIssueDialog.value.open, open => {
   if (!open && issueSearchDirty.value) {
     issueSearchDirty.value = false
     if (search.value.trim()) void fetchIssueMatches()

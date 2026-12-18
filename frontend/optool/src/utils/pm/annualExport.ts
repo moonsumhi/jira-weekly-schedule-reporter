@@ -14,7 +14,7 @@ export async function exportAnnual(rows: WorkRow[], year: number, today: number)
   }
   const base = (r: WorkRow) => ({ 연도: year, 분류: r.category, 업무명: r.name, '관리 담당자': r.owner, '계획 월': formatPlannedMonths(r.plannedMonths) })
   sheet('연간 업무', rows.map(r => ({
-    ...base(r), 사용: r.active ? '사용' : '미사용', 상태: workLabel(r.state), 연결: workLabel(r.type), 조회범위: r.restricted ? '일부 비공개' : '전체',
+    ...base(r), 상태: workLabel(r.state), 연결: workLabel(r.type), 조회범위: r.restricted ? '일부 비공개' : '전체',
     등록: r.total, 미완료: r.open, '진행 중': r.working,
     예정: r.planned, '미완료 중 지연': r.delayed,
     '다음 마감일': r.next?.due ?? '', 설명: r.description,

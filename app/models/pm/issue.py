@@ -56,7 +56,14 @@ class IssueCreate(AssetSelection):
         return canonical_issue_status(value)
 
 
+class InspectionCompletion(BaseModel):
+    source_month: str = Field(pattern=r"^20\d{2}-(0[1-9]|1[0-2])$")
+    month: str = Field(pattern=r"^20\d{2}-(0[1-9]|1[0-2])$")
+    version: int = Field(ge=1)
+
+
 class IssuePatch(AssetSelection):
+    inspection_completion: Optional[InspectionCompletion] = None
     title: Optional[str] = Field(None, min_length=1, max_length=255)
     description: Optional[str] = None
     type: Optional[IssueType] = None

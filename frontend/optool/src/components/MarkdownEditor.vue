@@ -43,7 +43,7 @@ import Editor from '@toast-ui/editor'
 import '@toast-ui/editor/dist/toastui-editor.css'
 import '@toast-ui/editor/dist/theme/toastui-editor-dark.css'
 import { useQuasar } from 'quasar'
-import { api } from 'boot/axios'
+import { useEditorImageUploads, dataUrlToBlob, htmlImageSources, usableImageSource } from 'src/composables/useEditorImageUploads'
 import { searchMentionUsers, type MentionUser } from 'src/services/mention'
 import { createEditorModelSync } from 'src/utils/editorModelSync'
 
@@ -53,6 +53,10 @@ const props = defineProps<{
   rows?:        number | undefined
   required?:    boolean | undefined
   placeholder?: string | undefined
+  textOnly?: boolean
+  externalMode?: 'markdown' | 'wysiwyg'
+  plugins?: (() => object)[] | undefined
+  ariaLabel?: string
   hint?:        string | undefined
   uploadUrl?:   string | undefined
   slashCommands?: boolean | undefined
@@ -68,6 +72,7 @@ type EditorPosition = number | [number, number]
 type EditorSelection = [number, number] | [[number, number], [number, number]]
 interface ToastEditorApi {
   exec(name: string, payload?: Record<string, unknown>): void
+  changeMode(mode: 'markdown' | 'wysiwyg', withoutFocus?: boolean): void
   focus(): void
   getMarkdown(): string
   getSelection(): EditorSelection
@@ -382,61 +387,7 @@ function scheduleEditorPlaceholderUpdate() {
   queueMicrotask(updateEditorPlaceholder)
 }
 
-async function uploadImageBlob(blob: Blob | File): Promise<string | null> {
-  try {
-    const fd = new FormData()
-    fd.append('file', blob, blob instanceof File ? blob.name : 'image.png')
-    const { data } = await api.post<{ url: string }>(props.uploadUrl ?? '/pm/uploads', fd)
-    return data.url
-  } catch {
-    return null
-  }
-}
-
-// 이미지 업로드를 전부 이 큐를 통해 직렬화한다. 같은 이미지를 빠르게 연속으로
-// 붙여넣으면(Ctrl+V 반복) addImageBlobHook 호출이 서로 겹치면서 일부가 빈 링크로
-// 삽입되는 문제가 있었는데, 붙여넣기 방식(단일/다중, hook/직접삽입)과 무관하게
-// 모든 업로드를 하나의 체인으로 묶어 항상 이전 업로드가 끝난 뒤 다음이 시작되도록 한다.
-let uploadChain: Promise<unknown> = Promise.resolve()
-let pendingUploads = 0
-function queueUpload(blob: Blob | File): Promise<string | null> {
-  pendingUploads += 1
-  emit('uploading', true)
-  const run = uploadChain.then(() => uploadImageBlob(blob))
-  uploadChain = run.then(() => undefined, () => undefined)
-  return run.finally(() => {
-    pendingUploads -= 1
-    // Keep saving disabled until the consumer has inserted the returned image.
-    setTimeout(() => emit('uploading', pendingUploads > 0), 0)
-  })
-}
-
-function dataUrlToBlob(dataUrl: string): Blob {
-  const sepIdx = dataUrl.indexOf(',')
-  const header = dataUrl.slice(0, sepIdx)
-  const b64    = dataUrl.slice(sepIdx + 1)
-  const mime   = header.match(/data:([^;]+)/)?.[1] ?? 'image/png'
-  const bytes  = new Uint8Array([...atob(b64)].map(c => c.charCodeAt(0)))
-  return new Blob([bytes], { type: mime })
-}
-
-function usableImageSource(source: string): boolean {
-  try {
-    const url = new URL(source, window.location.origin)
-    return ['http:', 'https:'].includes(url.protocol)
-      || /^data:image\/[a-z0-9.+-]+;base64,/i.test(source)
-  } catch {
-    return false
-  }
-}
-
-function htmlImageSources(html: string): string[] {
-  if (!html || !/<img\b/i.test(html)) return []
-  const parsed = new DOMParser().parseFromString(html, 'text/html')
-  return Array.from(parsed.images)
-    .map(image => image.getAttribute('src')?.trim() ?? '')
-    .filter((source, index, sources) => usableImageSource(source) && sources.indexOf(source) === index)
-}
+const queueUpload = useEditorImageUploads(value => emit('uploading', value), () => props.uploadUrl)
 
 function insertImageSource(source: string) {
   if (!editor || !usableImageSource(source)) return
@@ -452,6 +403,15 @@ function insertImageSource(source: string) {
 function handlePaste(e: Event) {
   const ce = e as ClipboardEvent
   if (!ce.clipboardData) return
+  if (props.textOnly) {
+    if (ce.clipboardData.files.length || /<img\b/i.test(ce.clipboardData.getData('text/html'))) {
+      ce.preventDefault()
+      ce.stopImmediatePropagation()
+      const text = ce.clipboardData.getData('text/plain')
+      if (text) editor?.replaceSelection(text)
+    }
+    return
+  }
 
   const items = Array.from(ce.clipboardData.items)
 
@@ -515,15 +475,20 @@ onMounted(() => {
   editor = new Editor({
     el:              editorEl.value,
     height:          'auto',
-    minHeight:       editorMinHeight,
+    minHeight:       props.externalMode ? '0px' : props.textOnly ? '88px' : editorMinHeight,
+    ...(props.textOnly ? { autofocus: false, usageStatistics: false } : {}),
+    ...(props.externalMode ? { hideModeSwitch: true } : {}),
     initialValue:    props.modelValue ?? '',
-    initialEditType: 'wysiwyg',
+    initialEditType: props.externalMode ?? 'wysiwyg',
+    ...(props.plugins ? { plugins: props.plugins } : {}),
     previewStyle:    'tab',
     // Toast UI's placeholder is a widget inside contenteditable. Removing it
     // on the first keystroke interrupts native Korean composition in Chrome.
     // Render the hint with CSS instead, without adding/removing document nodes.
     placeholder:     '',
-    toolbarItems: [
+    toolbarItems: props.externalMode ? [] : props.textOnly ? [
+      ['bold', 'italic', 'strike'], ['ul', 'ol'], ['quote', 'code'],
+    ] : [
       ['heading', 'bold', 'italic', 'strike'],
       ['hr', 'quote'],
       ['ul', 'ol', 'task'],
@@ -533,6 +498,7 @@ onMounted(() => {
     ],
     hooks: {
       addImageBlobHook: (blob, callback) => {
+        if (props.textOnly) return
         void queueUpload(blob).then(url => {
           callback(url ?? '', url ? '' : '업로드 실패')
         })
@@ -547,6 +513,13 @@ onMounted(() => {
       changeMode: scheduleEditorPlaceholderUpdate,
     },
   }) as unknown as ToastEditorApi
+  if (props.ariaLabel) {
+    for (const root of editorEl.value.querySelectorAll('.ProseMirror')) {
+      root.setAttribute('role', 'textbox')
+      root.setAttribute('aria-multiline', 'true')
+      root.setAttribute('aria-label', props.ariaLabel)
+    }
+  }
   editorEl.value.querySelector<HTMLElement>('.toastui-editor-defaultUI')
     ?.classList.toggle('toastui-editor-dark', $q.dark.isActive)
   // capture phase so we intercept before ProseMirror embeds image as base64
@@ -562,6 +535,22 @@ onMounted(() => {
 })
 
 watch(() => props.placeholder, updateEditorPlaceholder)
+
+watch(() => props.externalMode, (mode) => {
+  if (mode) editor?.changeMode(mode, true)
+})
+
+defineExpose({
+  focus() { editor?.focus() },
+  insertImage(url: string) {
+    editor?.exec('addImage', { imageUrl: url, altText: '' })
+    modelSync.publish()
+  },
+  format(command: string) {
+    editor?.focus()
+    editor?.exec(command)
+  },
+})
 
 watch(() => $q.dark.isActive, (isDark) => {
   const editorUI = editorEl.value?.querySelector<HTMLElement>('.toastui-editor-defaultUI')

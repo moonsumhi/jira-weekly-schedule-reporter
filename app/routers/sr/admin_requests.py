@@ -104,7 +104,8 @@ async def _attach_comment_counts(items: list[dict]) -> None:
 
 # ── 전체 SR 목록 ──────────────────────────────────────────────────────
 
-def _sr_query(
+async def _sr_query(
+    deployment: Optional[str] = Query(None, max_length=32),
     status: Optional[str] = Query(None),
     search: Optional[str] = Query(None),
     request_type: Optional[str] = Query(None),
@@ -229,6 +230,16 @@ def _sr_query(
             pf["$lte"] = _dt(planned_due_to)
         q["planned_due_date"] = pf
 
+    if deployment:
+        from app.services.sr import deployments as releases
+        releases.allow(releases.can_read(current_user))
+        if deployment == 'needed':
+            q['deployment_required'] = True
+        elif deployment == 'unassigned':
+            q.setdefault('$and', []).append(await releases.unassigned_query())
+        else:
+            doc = await releases.get(deployment)
+            q['_id'] = {'$in': [ObjectId(i['sr_id']) for i in doc['items'] if releases.included(i)]}
     return q
 
 
@@ -704,6 +715,8 @@ async def change_status(
 
     if body.process_result:
         updates["process_result"] = body.process_result
+    if doc.get("deployment_item") and (body.deployed is not None or body.deployed_at):
+        raise HTTPException(409, "연결된 배포 회차에서 배포 정보를 확인해 주세요.")
     if body.deployed is not None:
         updates["deployed"] = body.deployed
     if body.deployed_at:
@@ -730,6 +743,11 @@ async def change_status(
 
     await complete_linked_issues(linked_issues, current_user)
 
+    await notify_sr_status(doc, updated, sr_id, old_status, new_status, current_user)
+    return SROut(**sr_to_out(updated))
+
+
+async def notify_sr_status(doc, updated, sr_id, old_status, new_status, current_user):
     # Redmine과 동일하게 "완료" 상태로 처음 바뀔 때만 처리완료 메일 발송.
     # old_status != COMPLETED 체크로, 이미 완료된 SR을 재수정(배포여부/처리결과 등)
     # 하느라 이 엔드포인트가 다시 호출돼도 완료 메일이 중복 발송되지 않게 한다.
@@ -763,8 +781,6 @@ async def change_status(
             target_id=sr_id,
             target_url=target_url,
         )
-
-    return SROut(**sr_to_out(updated))
 
 
 # ── 완료목표일 변경 (manager 이상) ─────────────────────────────────────
