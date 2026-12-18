@@ -114,6 +114,7 @@ class MongoClientManager:
     PM_ISSUE_HISTORY = "pm_issue_history"
     PM_WEEKLY_REPORTS = "pm_weekly_reports"
     PM_MONTHLY_REPORTS = "pm_monthly_reports"
+    DEPARTED_USERS = "departed_users"
 
 
 
@@ -328,6 +329,14 @@ class MongoClientManager:
     @classmethod
     def get_pm_weekly_reports_collection(cls):
         return cls.get_db()[cls.PM_WEEKLY_REPORTS]
+
+    @classmethod
+    def get_departed_users_collection(cls):
+        return cls.get_db()[cls.DEPARTED_USERS]
+
+    @classmethod
+    def get_pm_annual_work_collection(cls):
+        return cls.get_db()[cls.PM_ANNUAL_WORK]
 
     @classmethod
     def get_pm_monthly_reports_collection(cls):

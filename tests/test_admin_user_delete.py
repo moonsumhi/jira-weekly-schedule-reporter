@@ -1,4 +1,5 @@
 import unittest
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -48,9 +49,21 @@ class DeleteUserTests(unittest.IsolatedAsyncioTestCase):
         )
         history = SimpleNamespace(update_many=AsyncMock())
         members = SimpleNamespace(delete_many=AsyncMock())
+        personal_board_id = ObjectId()
+        personal_boards = SimpleNamespace(
+            find_one=AsyncMock(return_value={"_id": personal_board_id}),
+            update_one=AsyncMock(),
+        )
+        personal_board_posts = SimpleNamespace(find=lambda *_args: SimpleNamespace(to_list=AsyncMock(return_value=[])))
+        personal_board_history = SimpleNamespace(update_many=AsyncMock())
+        departed_users = SimpleNamespace(update_one=AsyncMock())
 
         with (
             patch.object(MongoClientManager, "get_users_collection", return_value=users),
+            patch.object(MongoClientManager, "get_boards_collection", return_value=personal_boards),
+            patch.object(MongoClientManager, "get_board_posts_collection", return_value=personal_board_posts),
+            patch.object(MongoClientManager, "get_board_post_histories_collection", return_value=personal_board_history),
+            patch.object(MongoClientManager, "get_departed_users_collection", return_value=departed_users),
             patch.object(MongoClientManager, "get_pm_issues_collection", return_value=issues),
             patch.object(MongoClientManager, "get_pm_issue_history_collection", return_value=history),
             patch.object(MongoClientManager, "get_pm_org_members_collection", return_value=members),
@@ -58,6 +71,8 @@ class DeleteUserTests(unittest.IsolatedAsyncioTestCase):
             patch.object(MongoClientManager, "get_db", return_value={MongoClientManager.SERVICE_REQUESTS: srs}),
             patch("app.services.pm.issue_service.record_history", new_callable=AsyncMock) as pm_history,
             patch("app.services.sr.sr_service.record_sr_history", new_callable=AsyncMock) as sr_history,
+            patch("app.services.departed_user_handover.capture_departure", new_callable=AsyncMock,
+                  return_value={"former_user_id": str(user_id), "items": []}) as capture,
         ):
             await delete_user(str(user_id), admin)
 
@@ -67,6 +82,24 @@ class DeleteUserTests(unittest.IsolatedAsyncioTestCase):
         pm_history.assert_awaited_once_with(issue_id, admin_id, "assignee_id", "김담당", "김담당 (삭제된 회원)")
         sr_history.assert_awaited_once_with(str(sr_id), "ASSIGNEE_CHANGE", "김담당", "김담당 (삭제된 회원)", "관리자")
         history.update_many.assert_awaited_once()
+        capture.assert_awaited_once()
+        self.assertEqual(
+            departed_users.update_one.await_args_list[0].args[0],
+            {"former_user_id": str(user_id)},
+        )
+        self.assertTrue(departed_users.update_one.await_args_list[0].kwargs["upsert"])
+        self.assertEqual(departed_users.update_one.await_args_list[-1].args[1], {"$set": {"status": "COMPLETE"}})
+        board_filter, board_update = personal_boards.update_one.await_args.args
+        self.assertEqual(board_filter, {
+            "_id": personal_board_id,
+            "is_personal": True,
+            "owner_id": str(user_id),
+            "owner_deleted_at": {"$exists": False},
+        })
+        self.assertEqual(
+            board_update["$set"]["purge_after"] - board_update["$set"]["owner_deleted_at"],
+            timedelta(days=30),
+        )
         users.delete_one.assert_awaited_once_with({"_id": user_id})
 
     def test_deleted_assignee_uses_snapshot_without_selecting_another_user(self):
