@@ -53,11 +53,9 @@ async def editable(work_id, user):
 
 
 async def attach(work, kind: LinkKind, item_id, project_id):
-    if not work["active"]:
-        raise HTTPException(409, "미사용 업무입니다. 사용으로 변경한 뒤 연결하세요.")
     try:
         result = await collection().update_one(
-            {"_id": work["_id"], "active": True, "year": work["year"], f"{kind}.id": {"$ne": item_id}},
+            {"_id": work["_id"], "year": work["year"], f"{kind}.id": {"$ne": item_id}},
             {"$push": {kind: {"id": item_id, "project_id": project_id}}},
         )
     except DuplicateKeyError:
@@ -111,9 +109,9 @@ async def copy_previous_year(year: int, user=None):
     automatic = user is None
     query = {"year": year - 1}
     if automatic:
-        query.update({"active": True, "templates.0": {"$exists": True}, "carried_to": {"$ne": year}})
+        query.update({"templates.0": {"$exists": True}, "carried_to": {"$ne": year}})
     source = await collection().find(query).to_list(None)
-    ids = [link["id"] for work in source if work["active"] for link in work.get("templates", [])]
+    ids = [link["id"] for work in source for link in work.get("templates", [])]
     available = set()
     if ids:
         templates = await DB.get_recurring_issue_templates_collection().find(
@@ -128,17 +126,17 @@ async def copy_previous_year(year: int, user=None):
     copied = 0
     for work in source:
         active_links = [link for link in work.get("templates", [])
-                        if work["active"] and (link["id"], link["project_id"]) in available]
+                        if (link["id"], link["project_id"]) in available]
         links = [link for link in active_links if link["id"] not in occupied]
         if not links and (automatic or active_links):
             continue
         if not automatic and any(link["project_id"] not in allowed for link in links):
             continue
         now = datetime.now(timezone.utc)
-        fields = {k: work.get(k) for k in ("name", "category", "description", "owner_id", "active")}
+        fields = {k: work.get(k) for k in ("name", "category", "description", "owner_id")}
         fields["planned_months"] = planned_months(work)
         # 기존 회차와 완료 내역은 복제하지 않는다. 등록자 권한도 자동 이월에 그대로 유지한다.
-        fields.update(year=year, created_at=now, updated_at=now, templates=links,
+        fields.update(year=year, active=True, created_at=now, updated_at=now, templates=links,
                       created_by=work["created_by"] if links else oid(user.id))
         try:
             await collection().insert_one(fields)
@@ -254,7 +252,7 @@ async def overview(year, user):
             "id": str(work["_id"]), "year": year, "name": work["name"], "category": work["category"],
             "description": work["description"], "owner_id": str(work["owner_id"]),
             "owner": owner.get("full_name") or owner.get("email") or "삭제된 회원",
-            "active": work["active"], "manual_target": work.get("manual_target"),
+            "active": True, "manual_target": work.get("manual_target"),
             "planned_months": months, "planned_month": months[0] if months else None,
             "editable": can_edit(work, user), "restricted": not _visible(work, projects),
             "templates": [_rule_info(link, templates.get(link["id"]), year, today, generated[link["id"]])

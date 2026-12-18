@@ -1574,6 +1574,15 @@ async def work_documents_for_asset(asset_id: str, offset: int = Query(0, ge=0), 
     return await work_document_assets.asset_history(asset_id, offset, limit)
 
 
+async def _require_entry_access(template_id, user: UserPublic):
+    if user.is_admin or 'job' in (user.permissions or []) or not ObjectId.is_valid(template_id):
+        return
+    template = await MongoClientManager.get_form_templates_collection().find_one(
+        {'_id': ObjectId(template_id)}, {'menu': 1})
+    if template and work_document_assets.is_work_document(template):
+        work_document_assets.require_job(user)
+
+
 @router.get("", response_model=list[FormEntryOut])
 async def list_entries(
     template_id: str = Query(...),
@@ -1581,6 +1590,7 @@ async def list_entries(
     current_user: UserPublic = Depends(get_current_user),
 ):
     col = MongoClientManager.get_form_entries_collection()
+    await _require_entry_access(template_id, current_user)
     query: dict = {"template_id": template_id}
     if not include_deleted:
         query["is_deleted"] = {"$ne": True}
@@ -1746,6 +1756,7 @@ async def get_entry(
     if not doc:
         raise HTTPException(status_code=404, detail="찾을 수 없습니다.")
 
+    await _require_entry_access(doc.get("template_id"), current_user)
     name_map = await _email_to_name_map()
     doc["created_by"] = name_map.get(doc.get("created_by", ""), doc.get("created_by"))
     doc["updated_by"] = name_map.get(doc.get("updated_by", ""), doc.get("updated_by"))
@@ -1761,9 +1772,10 @@ async def get_entry_revision(
     current_user: UserPublic = Depends(get_current_user),
 ):
     entry_oid = parse_oid(entry_id)
-    entry = await MongoClientManager.get_form_entries_collection().find_one({"_id": entry_oid}, {"_id": 1})
+    entry = await MongoClientManager.get_form_entries_collection().find_one({"_id": entry_oid}, {"template_id": 1})
     if not entry:
         raise HTTPException(status_code=404, detail="작업 문서를 찾을 수 없습니다.")
+    await _require_entry_access(entry.get("template_id"), current_user)
     revision = await MongoClientManager.get_form_entry_revisions_collection().find_one(
         {"entry_id": str(entry_oid), "version": version}
     )
@@ -1791,11 +1803,12 @@ async def get_entry_export_history(
 ):
     entry_oid = parse_oid(entry_id, "잘못된 작업 문서 ID입니다.")
     entry = await MongoClientManager.get_form_entries_collection().find_one(
-        {"_id": entry_oid}, {"_id": 1}
+        {"_id": entry_oid}, {"template_id": 1}
     )
     if not entry:
         raise HTTPException(status_code=404, detail="작업 문서를 찾을 수 없습니다.")
 
+    await _require_entry_access(entry.get("template_id"), current_user)
     name_map = await _email_to_name_map()
     history = MongoClientManager.get_form_entry_export_history_collection()
     records = history.find({"entry_id": str(entry_oid)}).sort("exported_at", -1).limit(500)

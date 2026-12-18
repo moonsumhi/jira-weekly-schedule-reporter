@@ -91,6 +91,15 @@ export const IMPACT_SCOPE_OPTIONS = Object.entries(IMPACT_SCOPE_LABEL).map(([val
 export const SR_PRIORITY_OPTIONS  = Object.entries(SR_PRIORITY_LABEL).map(([value, label]) => ({ value, label }))
 export const SR_STATUS_OPTIONS    = Object.entries(SR_STATUS_LABEL).map(([value, label]) => ({ value, label }))
 
+export const SR_STATUS_CHANGE_OPTIONS = ([
+  'SUBMITTED', 'REVIEWING', 'PENDING_INFO', 'APPROVED', 'ASSIGNED', 'IN_PROGRESS',
+  'COMPLETED', 'CONFIRMING', 'CLOSED', 'ON_HOLD', 'REJECTED', 'CANCELLED',
+] as const).map(value => ({ value, label: SR_STATUS_LABEL[value] }))
+
+export function needsSrStatusInput(status: SRStatus) {
+  return ['REJECTED', 'ON_HOLD', 'CANCELLED', 'COMPLETED'].includes(status)
+}
+
 // ── 모델 타입 ────────────────────────────────────────────────────────
 
 export type SRAttachment = {
@@ -158,6 +167,7 @@ export type SR = {
   actualCompletedAt: string | null
   isDelayed: boolean
   processResult: string | null
+  deploymentManaged?: boolean
   deployed: boolean
   deployedAt: string | null
   requesterConfirmed: boolean

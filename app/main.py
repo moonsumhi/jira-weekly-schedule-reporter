@@ -1,7 +1,8 @@
+import asyncio
 import logging
 import os
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 logging.basicConfig(level=logging.INFO)
 
@@ -39,6 +40,7 @@ from app.routers import inspection_tasks, monthly_inspection_reports
 from app.services.inspection_scheduler import InspectionScheduler
 from app.services.monthly_report_scheduler import MonthlyReportScheduler
 from app.middleware.activity_logger import ActivityLoggerMiddleware
+from app.services.sr.deployment_results import retry_pending
 
 
 @asynccontextmanager
@@ -59,6 +61,7 @@ async def lifespan(app: FastAPI):
     inspection_scheduler.start()
     monthly_report_scheduler = MonthlyReportScheduler()
     monthly_report_scheduler.start()
+    deployment_retries = asyncio.create_task(retry_pending())
 
     yield
 
@@ -68,6 +71,9 @@ async def lifespan(app: FastAPI):
     recurring_scheduler.stop()
     inspection_scheduler.stop()
     monthly_report_scheduler.stop()
+    deployment_retries.cancel()
+    with suppress(asyncio.CancelledError):
+        await deployment_retries
     await MongoClientManager.close_client()
 
 

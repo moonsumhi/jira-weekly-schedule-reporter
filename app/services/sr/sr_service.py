@@ -174,6 +174,8 @@ def sr_to_out(doc: dict, hide_internal: bool = False) -> dict:
     d = dict(doc)
     d["id"] = str(d.pop("_id"))
     d["is_delayed"] = compute_is_delayed(doc)
+    d["deployment_managed"] = bool(d.pop("deployment_item", None))
+    d.pop("deployment_notified", None)
     # ObjectId 필드 문자열 변환
     for field in ("requester_id", "assignee_id", "reviewer_id",
                   "related_project_id", "related_issue_id",

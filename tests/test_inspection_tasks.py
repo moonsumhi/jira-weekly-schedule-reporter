@@ -203,6 +203,147 @@ class InspectionIntegrationTests(unittest.IsolatedAsyncioTestCase):
         old = await self.rows('2026-08')
         self.assertEqual(old[0]['state'], 'ACTIVE')
 
+    async def monthly_issue(self, *months):
+        self.month_patch.stop()
+        self.month_patch = patch.object(svc, 'current_month', return_value='2026-12')
+        self.month_patch.start()
+        r = await self.client.post(f'/pm/projects/{self.pid}/issues', json={
+            'title': '인증서 점검', 'status': 'IN_PROGRESS', 'assignee_id': str(self.uid),
+            'due_date': '2026-10-15T00:00:00+09:00'})
+        self.assertEqual(r.status_code, 201, r.text)
+        self.iid = ObjectId(r.json()['id'])
+        for month in months:
+            await self.register(month)
+
+    async def finish(self, source, month='2026-12', version=None):
+        if version is None:
+            version = (await svc.collection().find_one({'_id': self.iid}))['version']
+        return await self.client.patch(f'/pm/projects/{self.pid}/issues/{self.iid}', json={
+            'status': 'DONE', 'inspection_completion': {
+                'source_month': source, 'month': month, 'version': version}})
+
+    async def test_finish_overdue_in_displayed_month(self):
+        await self.monthly_issue('2026-10', '2026-11', '2027-01')
+        before = await self.rows('2026-12')
+        self.assertTrue(all(t['overdue'] for t in before))
+        r = await self.finish('2026-11')
+        self.assertEqual(r.status_code, 200, r.text)
+        rows = await self.rows('2026-12', all_months=True, issue_id=str(self.iid))
+        by_month = {t['month']: t for t in rows}
+        self.assertEqual(set(by_month), {'2026-10', '2026-11', '2026-12', '2027-01'})
+        for src, dst in [('2026-10', '2026-11'), ('2026-11', '2026-12')]:
+            old = by_month[src]
+            self.assertEqual((old['state'], old['to_month'], old['issue']['status']),
+                             ('ROLLED', dst, 'IN_PROGRESS'))
+            self.assertNotIn('completed_snapshot', old)
+        current, = await self.rows('2026-12')
+        self.assertEqual((current['month'], current['from_month'], current['issue']['status']),
+                         ('2026-12', '2026-11', 'DONE'))
+        self.assertEqual(current['assets'][0]['id'], str(self.aid))
+        self.assertFalse(current['overdue'])
+        self.assertEqual(by_month['2027-01']['issue']['status'], 'IN_PROGRESS')
+        self.assertNotIn('completed_snapshot', by_month['2027-01'])
+        issue = await M.get_pm_issues_collection().find_one({'_id': self.iid})
+        self.assertEqual(issue['status'], 'DONE')
+        self.assertNotIn('inspection_completion', issue)
+        self.assertEqual(issue['due_date'].month, 10)
+        self.assertEqual(await M.get_pm_issue_history_collection().count_documents(
+            {'issue_id': self.iid, 'field': 'status'}), 1)
+
+    async def test_finish_after_manual_rollover_and_reopen(self):
+        await self.monthly_issue('2026-10')
+        with patch.object(svc, 'current_month', return_value='2026-10'):
+            r = await self.client.patch(f'/inspection-tasks/{self.iid}/2026-10',
+                                        json={'action': 'rollover', 'reason': '11월에 진행'})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual((await self.finish('2026-11')).status_code, 200)
+        old, = await self.rows('2026-10')
+        self.assertEqual((old['state'], old['reason'], old['to_month']), ('ROLLED', '11월에 진행', '2026-11'))
+        nov, = await self.rows('2026-11')
+        self.assertEqual(nov['state'], 'ROLLED')
+        self.assertEqual(nov['to_month'], '2026-12')
+        r = await self.client.patch(f'/pm/projects/{self.pid}/issues/{self.iid}', json={'status': 'IN_PROGRESS'})
+        self.assertEqual(r.status_code, 200)
+        row, = await self.rows('2026-12')
+        self.assertEqual((row['month'], row['issue']['status']), ('2026-12', 'IN_PROGRESS'))
+
+    async def test_finish_respects_existing_destination_and_version(self):
+        await self.monthly_issue('2026-10', '2026-11')
+        await self.client.post('/inspection-tasks', json={
+            'month': '2026-12', 'issue_id': str(self.iid), 'common': True})
+        self.assertEqual((await self.finish('2026-11', version=2)).status_code, 409)
+        self.assertEqual((await self.finish('2026-09')).status_code, 409)
+        self.assertEqual((await self.finish('2026-11', '2026-10')).status_code, 422)
+        self.assertEqual((await M.get_pm_issues_collection().find_one({'_id': self.iid}))['status'], 'IN_PROGRESS')
+        self.assertEqual((await self.finish('2026-12')).status_code, 200)
+        current, = await self.rows('2026-12')
+        self.assertTrue(current['common'])
+        self.assertEqual(current['issue']['status'], 'DONE')
+        self.assertEqual((await self.rows('2026-11'))[0]['state'], 'ROLLED')
+
+    async def test_finish_cannot_revive_excluded_or_use_missing_permission(self):
+        await self.monthly_issue('2026-11', '2026-12')
+        await self.client.patch(f'/inspection-tasks/{self.iid}/2026-12',
+                                json={'action': 'exclude', 'reason': '점검 대상 아님'})
+        self.assertEqual((await self.finish('2026-11')).status_code, 409)
+        self.user = self.user.model_copy(update={'permissions': []})
+        self.assertEqual((await self.finish('2026-11')).status_code, 403)
+        self.assertEqual((await M.get_pm_issues_collection().find_one({'_id': self.iid}))['status'], 'IN_PROGRESS')
+
+    async def test_pm_done_does_not_finish_every_month(self):
+        await self.monthly_issue('2026-11', '2026-12', '2027-01')
+        url = f'/pm/projects/{self.pid}/issues/{self.iid}'
+        for _ in range(2):
+            response = await self.client.patch(url, json={'status': 'DONE'})
+            self.assertEqual(response.status_code, 200, response.text)
+        rows = await self.rows('2026-12', all_months=True)
+        self.assertEqual([r['month'] for r in rows if r.get('completed_snapshot')], ['2026-12'])
+        self.assertEqual([r['month'] for r in rows if r['issue']['status'] == 'DONE'], ['2026-12'])
+
+    async def test_later_rollover_keeps_its_own_pending_status(self):
+        await self.monthly_issue('2026-11', '2027-01')
+        self.assertEqual((await self.finish('2026-11')).status_code, 200)
+        r = await self.client.patch(f'/inspection-tasks/{self.iid}/2027-01',
+                                    json={'action': 'rollover', 'reason': '2월에 점검'})
+        self.assertEqual(r.status_code, 200, r.text)
+        feb, = await self.rows('2027-02')
+        self.assertEqual((feb['from_month'], feb['issue']['status']), ('2027-01', 'IN_PROGRESS'))
+        self.assertEqual((await self.finish('2027-02', '2027-02')).status_code, 200)
+        self.assertEqual((await self.rows('2027-02'))[0]['issue']['status'], 'DONE')
+        self.assertEqual((await self.rows('2026-12'))[0]['issue']['status'], 'DONE')
+
+    async def test_finish_preserves_an_already_completed_month(self):
+        await self.monthly_issue('2026-10', '2026-11')
+        self.assertEqual((await self.finish('2026-10', '2026-10')).status_code, 200)
+        r = await self.client.patch(f'/pm/projects/{self.pid}/issues/{self.iid}', json={'status': 'TODO'})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual((await self.finish('2026-11')).status_code, 200)
+        oct_row, = await self.rows('2026-10')
+        self.assertEqual((oct_row['state'], oct_row['issue']['status']), ('ACTIVE', 'DONE'))
+        self.assertEqual((await self.rows('2026-11'))[0]['state'], 'ROLLED')
+        self.assertEqual((await self.rows('2026-12'))[0]['issue']['status'], 'DONE')
+
+    async def test_concurrent_finish_and_result_preservation(self):
+        await self.monthly_issue('2026-11')
+        result = {'content': '11월 준비 작업', 'version': 1}
+        await svc.collection().update_one({'_id': self.iid}, {'$set': {'occurrences.0.result': result}})
+        responses = await asyncio.gather(*(self.finish('2026-11', version=1) for _ in range(2)))
+        self.assertEqual(sorted(r.status_code for r in responses), [200, 409])
+        rows = await self.rows('2026-12', all_months=True)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]['result']['content'], result['content'])
+        self.assertFalse(rows[1].get('result'))
+
+    async def test_pm_conflict_restores_the_original_inspection(self):
+        await self.monthly_issue('2026-11')
+        old = await M.get_pm_issues_collection().find_one({'_id': self.iid})
+        await M.get_pm_issues_collection().update_one({'_id': self.iid}, {'$set': {'status': 'TODO'}})
+        with patch('app.routers.pm.issues.get_issue_or_404', return_value=old):
+            response = await self.finish('2026-11')
+        self.assertEqual(response.status_code, 409)
+        row, = await self.rows('2026-12', all_months=True)
+        self.assertEqual((row['month'], row['state'], row['issue']['status']), ('2026-11', 'ACTIVE', 'TODO'))
+
     async def test_completed_history_survives_reopening(self):
         await self.register('2026-08')
         done = {**self.issue, 'status': 'DONE'}

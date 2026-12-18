@@ -64,6 +64,7 @@ def _navigation_menu(page_path: str) -> str:
         "/pm/recurring-issues": "반복 일감", "/pm/weekly-report": "주간 보고서",
         "/pm/monthly-report": "월간 보고서", "/pm/schedule/guide": "사용 안내",
         "/pm/sr/new": "SR 신청", "/pm/sr/my": "내 SR 목록",
+        "/pm/sr/deployments": "배포 관리",
         "/pm/sr/manage": "SR 관리", "/pm/sr/guide": "SR 사용 안내",
         "/job/forms": "작업 문서", "/pilot/tasks": "작업 목록",
         "/watch/timetable": "당직 일정표", "/asset/list": "자산 목록",
@@ -85,6 +86,7 @@ def _navigation_menu(page_path: str) -> str:
         (r"/pm/projects/[^/]+", "프로젝트 상세"),
         (r"/pm/organizations/[^/]+", "조직 상세"),
         (r"/pm/(weekly-report|monthly-report)/[^/]+", "보고서 상세"),
+        (r"/pm/sr/deployments/[^/]+", "배포 관리 > 회차 상세"),
         (r"/pm/sr/[^/]+/edit", "SR 수정"),
         (r"/pm/sr/[^/]+", "SR 상세"),
         (r"/job/forms/[^/]+", "작업 문서 상세"),
@@ -129,7 +131,7 @@ async def record_navigation(page_path: str, email: str, client_ip: str) -> bool:
 def _business_category(path: str) -> Optional[str]:
     if re.match(r"^/drive(?:/|$)", path):
         return "협업관리"
-    if re.match(r"^/(?:admin/)?schedule/service-requests(?:/|$)", path):
+    if re.match(r"^/(?:(?:admin/)?schedule/service-requests|sr-deployments)(?:/|$)", path):
         return "SR"
     if re.match(r"^/pm(?:/|$)", path):
         return "스케줄 관리"

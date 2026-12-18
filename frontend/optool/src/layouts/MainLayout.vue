@@ -460,6 +460,7 @@ function applySubOrder<T extends { link: string }>(items: T[], menu: { subOrder?
 
 function menuChildren(menu: MenuOut, badgeLink?: string): EssentialLinkProps[] {
   const items = (menu.submenus ?? [])
+    .filter((s) => s.link !== '/pm/sr/deployments' || hasPerm('sr_operator') || hasPerm('sr_manager'))
     .filter((s) => !s.requireAdmin || !!auth.me?.isAdmin)
     .map((s) => ({
       title: s.title,
