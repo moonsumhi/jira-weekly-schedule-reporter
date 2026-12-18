@@ -286,14 +286,8 @@
         />
       </q-list>
       <q-card-actions align="right">
-        <div class="picker-count">
-          <span
-            >{{ ids.length }}건 선택 · 대상 {{ round.count }} →
-            {{ round.count + ids.length }}건</span
-          >
-          <q-btn v-if="ids.length" flat dense label="선택 해제" @click="ids = []" />
-        </div>
-        <q-space /><q-btn flat label="닫기" v-close-popup /><q-btn
+        <q-btn flat label="닫기" v-close-popup />
+        <q-btn
           color="primary"
           unelevated
           label="편성 저장"
@@ -670,12 +664,6 @@ function resume(r: Target) {
     flex: none;
   }
 }
-.picker-count {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 32px;
-}
 .picker-search {
   margin-top: 14px;
 }
@@ -708,10 +696,6 @@ function resume(r: Target) {
   color: var(--bo-muted);
 }
 @media (max-width: 560px) {
-  .picker-count {
-    flex-basis: 100%;
-    justify-content: space-between;
-  }
   .picker-list :deep(.q-item) {
     flex-wrap: wrap;
     padding-inline: 12px;
