@@ -297,6 +297,10 @@ const routes: RouteRecordRaw[] = [
             component: () => import('pages/auth/AdminUserListPage.vue')
           },
           {
+            path: 'departed-users',
+            component: () => import('pages/auth/AdminDepartedUsersPage.vue')
+          },
+          {
             path: 'menus',
             component: () => import('pages/admin/MenuManagePage.vue')
           },

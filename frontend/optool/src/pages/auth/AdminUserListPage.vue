@@ -3,6 +3,7 @@
     <div class="row items-center q-gutter-sm q-mb-md bo-page-heading">
       <div role="heading" aria-level="1" class="text-h6 bo-page-title">회원 목록</div>
       <q-space />
+      <q-btn outline color="primary" icon="assignment_ind" label="퇴사자 업무 인계" @click="router.push('/admin/departed-users')" />
       <q-btn outline icon="refresh" label="새로고침" :loading="loading" @click="load" />
     </div>
 
@@ -243,6 +244,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useQuasar } from 'quasar'
+import { useRouter } from 'vue-router'
 import { api } from 'boot/axios'
 import { getErrorMessage } from 'src/utils/http/error'
 import { useMenuStore } from 'src/stores/menus'
@@ -283,6 +285,7 @@ function formatKst(iso: string): string {
 }
 
 const $q = useQuasar()
+const router = useRouter()
 const loading = ref(false)
 const rows = ref<User[]>([])
 const filter = ref('')
