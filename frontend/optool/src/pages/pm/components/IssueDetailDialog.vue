@@ -509,7 +509,7 @@
           </div>
 
           <IssueAssetLinks v-if="modelValue && localIssue" ref="assetEditor" :key="localIssue.id" :issue="localIssue"
-            @saved="assetsSaved" @navigate="emit('update:modelValue', false)" />
+            :before-navigate="closeBeforeNavigation" @saved="assetsSaved" />
 
           <div class="sidebar-delete">
             <q-btn flat dense color="negative" icon="delete" label="이슈 삭제" :disable="!!assetEditor?.saving" @click="confirmDelete" />
@@ -564,7 +564,7 @@ import {
   getIssueHistory,
   ISSUE_STATUSES, STATUS_LABEL, STATUS_COLOR,
   TYPE_ICON,
-  type Issue, type IssueStatus, type IssueType, type IssuePriority,
+  type Issue, type IssueStatus, type IssueType, type IssuePriority, type InspectionCompletion,
   type IssueComment, type IssueHistory, type Attachment,
   type CommentReaction,
 } from 'src/services/pm/issue'
@@ -585,6 +585,7 @@ const props = defineProps<{
   projectId: string
   projectKey?: string
   issue: Issue | null
+  inspectionCompletion?: InspectionCompletion | undefined
   initialCommentId?: string | null
 }>()
 
@@ -1155,7 +1156,10 @@ async function onTypeChange(nextType: IssueType) {
 async function patchField(field: string, value: unknown) {
   if (!localIssue.value) return
   try {
-    const updated = await updateIssue(props.projectId, localIssue.value.id, { [field]: value })
+    const completion = field === 'status' && value === 'DONE' && localIssue.value.id === props.issue?.id
+      ? props.inspectionCompletion : undefined
+    const updated = await updateIssue(props.projectId, localIssue.value.id,
+      completion ? { status: 'DONE', inspection_completion: completion } : { [field]: value })
     localIssue.value = updated
     emit('updated', updated)
     void reloadHistory()

@@ -60,6 +60,12 @@ export default defineRouter(function () {
       }
     }
 
+    if (to.meta.requiresSrOperator && !auth.me?.isAdmin &&
+        !auth.me?.permissions?.some(p => p === 'sr_operator' || p === 'sr_manager')) {
+      Notify.create({ type: 'negative', message: 'SR 처리 권한이 필요합니다.' })
+      return { name: 'app-home' }
+    }
+
     // 4) 메뉴 권한 체크
     if (to.meta.requiresPermission) {
       const perm = to.meta.requiresPermission as string

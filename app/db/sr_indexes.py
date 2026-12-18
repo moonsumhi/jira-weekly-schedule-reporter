@@ -5,6 +5,12 @@ from app.db.mongo import MongoClientManager
 async def create_sr_indexes() -> None:
     db = MongoClientManager.get_db()
 
+    deployments = db["sr_deployments"]
+    await deployments.create_index("active", unique=True, sparse=True)
+    await deployments.create_index("items.sr_id")
+    await deployments.create_index("links.id")
+    await deployments.create_index("month")
+
     sr = db[MongoClientManager.SERVICE_REQUESTS]
     await sr.create_index("sr_no", unique=True)
     await sr.create_index("requester_id")

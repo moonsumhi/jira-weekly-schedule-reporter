@@ -214,6 +214,24 @@ class AnnualIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len((await self.row())["issues"]), 2)
         self.assertIsNone((await self.row())["templates"][0]["expected"])
 
+    async def test_old_usage_flag_does_not_block_scheduling_or_rollover(self):
+        old_fields = dict(self.fields, active=False)
+        await self.request("POST", self.path, dict(old_fields, year=2025), 201)
+        self.assertTrue((await self.row(2025))["active"])
+        await self.request("PUT", self.work, old_fields)
+        self.assertTrue((await self.row())["active"])
+
+        # Existing records may still have the old flag set in the database.
+        await DB.get_db()[DB.PM_ANNUAL_WORK].update_one({"_id": ObjectId(self.wid)}, {"$set": {"active": False}})
+        self.assertTrue((await self.row())["active"])
+        await self.request("POST", self.issues, {"title": "일정", "annual_work_id": self.wid}, 201)
+        rule = await self.request("POST", self.rules, dict(self.template, annual_work_id=self.wid), 201)
+        await copy_previous_year(2027)
+        copied = await self.row(2027)
+        self.assertTrue(copied["active"])
+        self.assertEqual([r["id"] for r in copied["templates"]], [rule["id"]])
+        self.assertEqual(copied["issues"], [])
+
     async def test_annual_rollover_keeps_rules_without_copying_schedules_or_reverting_changes(self):
         rule = dict(self.template, annual_work_id=self.wid)
         first = await self.request("POST", self.rules, rule, 201)
@@ -223,9 +241,8 @@ class AnnualIntegrationTests(unittest.IsolatedAsyncioTestCase):
         await self.request("DELETE", f"{self.rules}/{deleted['id']}", code=204)
         await self.request("POST", self.issues, {"title": "별도 작업", "annual_work_id": self.wid}, 201)
         await self.request("POST", self.path, dict(self.fields, name="일회성"), 201)
-        disabled = await self.request("POST", self.path, dict(self.fields, name="미사용"), 201)
-        await self.request("POST", self.rules, dict(rule, annual_work_id=disabled["id"]), 201)
-        await self.request("PUT", f"{self.path}/{disabled['id']}", dict(self.fields, name="미사용", active=False))
+        inactive_only = await self.request("POST", self.path, dict(self.fields, name="비활성 규칙만 연결"), 201)
+        await self.request("POST", self.rules, dict(rule, annual_work_id=inactive_only["id"], active=False), 201)
         tpl = await engine.get_template(first["id"])
         await engine.generate_month(tpl, 2026, 12)
         await engine.generate_due(tpl, datetime(2026, 12, 30, tzinfo=timezone.utc))

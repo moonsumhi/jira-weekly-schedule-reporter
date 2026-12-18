@@ -277,6 +277,7 @@ class SROut(BaseModel):
     actual_completed_at: Optional[datetime] = None
     is_delayed: bool = False
     process_result: Optional[str] = None
+    deployment_managed: bool = False
     deployed: bool = False
     deployed_at: Optional[datetime] = None
     requester_confirmed: bool = False

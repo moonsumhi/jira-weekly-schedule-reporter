@@ -81,6 +81,7 @@
               </div>
             </header>
 
+            <DeploymentLinks v-if="(inspectionLinks || resultInspectionLinks) && !creating" :entry-id="entry.id" @navigate="closeImmediately" />
             <div v-if="(inspectionLinks || resultInspectionLinks) && !creating && canViewInspection" class="document-inspection-link">
               <InspectionLinks :key="`${entry.id}:${entry.version}`" :work-plan-id="inspectionLinks ? entry.id : undefined" :work-result-id="resultInspectionLinks ? entry.id : undefined" :allow-add="false" @navigate="closeImmediately" />
             </div>
@@ -341,6 +342,7 @@ import InlineDocumentEditor from './InlineDocumentEditor.vue'
 import { formEntryMarkdown } from 'src/utils/formEntryMarkdown'
 import { useAuthStore } from 'stores/auth'
 import { useThemeStore } from 'src/stores/theme'
+import DeploymentLinks from './DeploymentLinks.vue'
 import InspectionLinks from './inspection/InspectionLinks.vue'
 import WorkDocumentInspectionOptions from './inspection/WorkDocumentInspectionOptions.vue'
 import type { WorkDocumentInspection } from 'src/services/workDocumentInspection'

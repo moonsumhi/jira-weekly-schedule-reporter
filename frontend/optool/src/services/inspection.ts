@@ -44,7 +44,7 @@ export async function saveInspectionResult(
 }
 export interface InspectionTask {
   sourceType?: 'ISSUE' | 'WORK_PLAN';
-  taskVersion?: number;
+  taskVersion: number;
   workPlan?: InspectionWorkPlan;
   plannedOn?: string;
   workPlans?: InspectionWorkPlan[];

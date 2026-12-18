@@ -38,6 +38,7 @@ class AuditVisiblePageTests(unittest.IsolatedAsyncioTestCase):
         def projects():
             return []
 
+        @app.get('/sr-deployments')
         @app.get('/schedule/service-requests')
         def service_requests():
             return []
@@ -59,7 +60,7 @@ class AuditVisiblePageTests(unittest.IsolatedAsyncioTestCase):
                     response = await client.get(path)
                     self.assertEqual(response.status_code, 200)
                 self.assertEqual((await client.post('/auth/page-view', json={'path': '/spaces/people'})).status_code, 204)
-                for path in ('/pm/projects', '/schedule/service-requests'):
+                for path in ('/pm/projects', '/schedule/service-requests', '/sr-deployments'):
                     response = await client.get(path)
                     self.assertEqual(response.status_code, 200)
                 self.assertEqual((await client.post('/auth/page-view', json={'path': '/pm/sr/my'})).status_code, 204)
@@ -79,3 +80,8 @@ class AuditVisiblePageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(activity_logger._navigation_menu('/pm/projects/abc/board'), '프로젝트 > 보드')
         self.assertEqual(activity_logger._navigation_menu('/pm/projects/abc/backlog'), '프로젝트 > 백로그')
         self.assertEqual(activity_logger._navigation_menu('/pm/projects/abc/sprints'), '프로젝트 > 스프린트')
+
+    def test_deployment_audit_category_and_menu(self):
+        self.assertEqual(activity_logger._business_category('/sr-deployments/2026-12-2'), 'SR')
+        self.assertEqual(activity_logger._navigation_menu('/pm/sr/deployments'), '배포 관리')
+        self.assertEqual(activity_logger._navigation_menu('/pm/sr/deployments/2026-12-2'), '배포 관리 > 회차 상세')

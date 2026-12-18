@@ -60,6 +60,8 @@
         </span>
       </div>
       <div class="row items-center q-gutter-xs">
+        <q-select v-if="deploymentAccess" v-model="deployment" outlined dense clearable emit-value map-options
+          label="배포" :options="deploymentOptions" style="min-width:165px" @update:model-value="filterDeployments" />
         <!-- 정렬 드롭다운 -->
         <q-btn-dropdown
           flat dense size="sm" no-icon-animation
@@ -113,14 +115,16 @@
         <template #top>
           <div v-if="selected.length" class="row items-center full-width q-py-xs q-px-sm bulk-bar">
             <span class="text-caption text-grey-7 q-mr-sm">{{ selected.length }}개 선택됨</span>
+            <q-btn v-if="deploymentAccess && authStore.me?.isInternal !== false" size="sm" color="primary"
+              class="q-mr-sm" outline label="배포 편성" @click="assignRound" />
             <q-btn-dropdown
               color="blue-7" label="상태 일괄 변경" size="sm" unelevated
               :loading="bulkChanging" no-icon-animation>
               <q-list dense>
-                <q-item v-for="opt in STATUS_OPTIONS" :key="opt.value"
+                <q-item v-for="opt in SR_STATUS_CHANGE_OPTIONS" :key="opt.value"
                   clickable v-close-popup @click="bulkStatusChange(opt.value)">
                   <q-item-section>
-                    <q-badge :color="statusColor(opt.value)" :label="opt.label" text-color="white" class="sr-status-tone" :class="`sr-status-tone--${opt.value.toLowerCase()}`" />
+                    <q-badge :color="SR_STATUS_COLOR[opt.value]" :label="opt.label" text-color="white" class="sr-status-tone" :class="`sr-status-tone--${opt.value.toLowerCase()}`" />
                   </q-item-section>
                 </q-item>
               </q-list>
@@ -219,28 +223,8 @@
             </q-td>
             <!-- 인라인 상태 변경 -->
             <q-td class="sr-status text-center editable-cell" @click.stop>
-              <div class="inline-block relative-position">
-                <q-chip :color="statusColor(row.status)" text-color="white" dense size="12px"
-                  :class="['sr-status-tone', `sr-status-tone--${row.status.toLowerCase()}`, { 'cursor-pointer': changingStatusId !== row.id }]">
-                  <q-spinner v-if="changingStatusId === row.id" size="12px" class="q-mr-xs" />
-                  {{ statusLabel(row.status) }}
-                  <q-popup-proxy v-if="changingStatusId !== row.id" cover transition-show="scale" transition-hide="scale">
-                    <q-card flat>
-                      <q-list dense padding style="min-width:160px">
-                        <q-item-label header class="text-caption text-grey-6 q-pb-xs">상태 변경</q-item-label>
-                        <q-item v-for="opt in STATUS_OPTIONS" :key="opt.value"
-                          clickable v-close-popup @click="requestStatusChange(row, opt.value)"
-                          :active="row.status === opt.value" active-class="bg-blue-1">
-                          <q-item-section>
-                            <q-badge :color="statusColor(opt.value)" :label="opt.label" class="sr-status-tone" :class="`sr-status-tone--${opt.value.toLowerCase()}`"
-                              text-color="white" style="font-size:0.72rem" />
-                          </q-item-section>
-                        </q-item>
-                      </q-list>
-                    </q-card>
-                  </q-popup-proxy>
-                </q-chip>
-              </div>
+              <SrStatusCell :key="row.id" :sr-id="row.id" :sr-no="row.srNo" :status="row.status"
+                :disable="bulkChanging" @changed="row.status = $event" />
             </q-td>
             <q-td class="sr-assignee editable-cell" @click.stop="openAssigneePopup(row)">
               <span class="sr-field-label">담당자</span>
@@ -339,29 +323,8 @@
       </q-table>
     </q-card>
 
-    <!-- ── 상태 변경 사유 다이얼로그 ────────────────────────────────── -->
-    <q-dialog v-model="statusDialog.open" no-backdrop-dismiss no-route-dismiss @show="onStatusDialogShow">
-      <q-card style="min-width:400px">
-        <q-card-section class="q-pb-sm">
-          <div class="text-h6">{{ statusDialog.title }}</div>
-          <div class="text-caption text-grey-6">상태를 <strong>{{ statusLabel(statusDialog.newStatus) }}</strong>으로 변경합니다.</div>
-        </q-card-section>
-        <q-card-section>
-          <q-input
-            ref="statusInputRef"
-            v-model="statusDialog.input"
-            :label="statusDialog.inputLabel"
-            outlined autogrow :rows="3"
-          />
-        </q-card-section>
-        <q-card-actions align="right">
-          <q-btn flat label="취소" v-close-popup />
-          <q-btn color="primary" label="변경" unelevated
-            :disable="!statusDialog.input.trim()"
-            @click="confirmStatusChange" />
-        </q-card-actions>
-      </q-card>
-    </q-dialog>
+    <SrStatusInput v-if="bulkStatus" :status="bulkStatus"
+      @close="bulkStatus = null" @confirm="doBulkStatusChange" />
 
     <!-- ── SR 기본 프로젝트 설정 다이얼로그 ─────────────────────────── -->
     <q-dialog v-model="srProjectDialog">
@@ -397,18 +360,19 @@
 
 <script setup lang="ts">
 import { useSrIssueCompletion } from 'src/composables/useSrIssueCompletion'
-import { ref, computed, onMounted, watch, nextTick } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuasar } from 'quasar'
-import type { QTableProps, QInput } from 'quasar'
+import type { QTableProps } from 'quasar'
 import { api } from 'src/boot/axios'
 import {
   listAllSRs, getSRStats, changeSRStatus, patchSRInline, changePlannedDueDate, changeSRRequester,
-  SR_STATUS_LABEL, SR_STATUS_COLOR,
+  SR_STATUS_LABEL, SR_STATUS_COLOR, SR_STATUS_CHANGE_OPTIONS, needsSrStatusInput,
   REQUEST_TYPE_LABEL, SR_PRIORITY_LABEL, SR_PRIORITY_COLOR,
   SR_PRIORITY_OPTIONS,
   type SRListItem, type SRStats, type SRStatus, type SRStatusChange,
 } from 'src/services/sr'
+import { listRounds, deploymentPath, roundName, type Round } from 'src/services/srDeployments'
 import { envCategoryService } from 'src/services/envCategory'
 import { listPmUsers, type PmUser } from 'src/services/pm/users'
 import { listProjects, setSrDefaultProject, type Project } from 'src/services/pm/project'
@@ -416,6 +380,8 @@ import { useAuthStore } from 'src/stores/auth'
 import { fmtDateKst } from 'src/utils/time/kst'
 import HelpButton from 'src/components/HelpButton.vue'
 import SrFilterBar from './components/SrFilterBar.vue'
+import SrStatusCell from './components/SrStatusCell.vue'
+import SrStatusInput from './components/SrStatusInput.vue'
 import {
   useSrSearch,
   buildSrApiParams,
@@ -426,11 +392,6 @@ import {
 } from './useSrSearch'
 
 // ── 상수 ─────────────────────────────────────────────────────────────────
-
-const STATUS_OPTIONS = [
-  'SUBMITTED', 'REVIEWING', 'PENDING_INFO', 'APPROVED', 'ASSIGNED',
-  'IN_PROGRESS', 'COMPLETED', 'CONFIRMING', 'CLOSED', 'ON_HOLD', 'REJECTED', 'CANCELLED',
-].map(s => ({ value: s, label: (SR_STATUS_LABEL as Record<string, string>)[s] ?? s }))
 
 const SORT_OPTIONS = SR_SORT_OPTIONS
 
@@ -533,7 +494,7 @@ const currentSrDefault = computed(() => {
 
 // ── 인라인 편집 상태 ──────────────────────────────────────────────────────
 
-const changingStatusId  = ref<string | null>(null)
+const bulkStatus = ref<SRStatus | null>(null)
 const bulkChanging      = ref(false)
 const filteredPmUsers   = ref<PmUser[]>([])
 const archivedAssignee  = ref<PmUser | null>(null)
@@ -543,26 +504,6 @@ const assigneeInput     = ref<string | null>(null)
 const requesterInput    = ref<string | null>(null)
 const plannedDateInput  = ref('')
 const plannedDateReason = ref('')
-
-const STATUS_NEEDS_REASON = new Set(['REJECTED', 'ON_HOLD', 'CANCELLED'])
-const STATUS_NEEDS_RESULT = new Set(['COMPLETED'])
-
-const statusDialog = ref({
-  open:       false,
-  row:        null as SRListItem | null,
-  newStatus:  '' as SRStatus,
-  title:      '',
-  inputLabel: '',
-  input:      '',
-  fieldKey:   '' as 'reason' | 'process_result',
-})
-const statusInputRef = ref<QInput | null>(null)
-
-// autofocus 대신 다이얼로그 진입 트랜지션이 끝난 뒤 한 번만 포커스한다
-// (동시에 걸리면 한글 IME 조합이 깨지는 문제 방지).
-function onStatusDialogShow() {
-  void nextTick(() => statusInputRef.value?.focus())
-}
 
 // ── 테이블 컬럼 ───────────────────────────────────────────────────────────
 
@@ -613,8 +554,6 @@ function toggleSelect(row: SRListItem) {
   else selected.value.push(row)
 }
 
-function statusLabel(s: string)      { return (SR_STATUS_LABEL   as Record<string, string>)[s] ?? s }
-function statusColor(s: string)      { return (SR_STATUS_COLOR   as Record<string, string>)[s] ?? 'grey' }
 function priorityLabel(s: string)    { return (SR_PRIORITY_LABEL as Record<string, string>)[s] ?? s }
 function priorityColor(s: string)    { return (SR_PRIORITY_COLOR as Record<string, string>)[s] ?? 'grey' }
 function requestTypeLabel(s: string) { return (REQUEST_TYPE_LABEL as Record<string, string>)[s] ?? s }
@@ -644,9 +583,36 @@ function navigateToDetail(row: SRListItem) {
 // ── API 조회 ──────────────────────────────────────────────────────────────
 
 // 목록과 다운로드는 같은 검색·필터·정렬을 사용하고 목록에만 페이지 범위를 추가한다.
+const deploymentAccess = computed(() => authStore.me?.isAdmin ||
+  authStore.me?.permissions?.some(p => p === 'sr_operator' || p === 'sr_manager'))
+const deployment = ref<string | null>(null)
+const rounds = ref<Round[]>([])
+const deploymentOptions = computed(() => [
+  { label: '배포 필요', value: 'needed' },
+  { label: '미편성', value: 'unassigned' },
+  ...rounds.value.map(r => ({ label: roundName(r.id), value: r.id })),
+])
+function filterDeployments() {
+  pagination.value.page = 1
+  void fetchList()
+  syncToUrl()
+}
+function assignRound() {
+  const items = rounds.value.filter(r => ['DRAFT', 'PLANNED'].includes(r.phase))
+    .map(r => ({ label: roundName(r.id) + ' · ' + r.count + '건', value: r.id }))
+  if (!items.length) {
+    $q.notify({ type: 'warning', message: '배포 관리에서 먼저 회차를 준비해 주세요.' })
+    return
+  }
+  $q.dialog({ title: '배포 회차 선택', options: { type: 'radio', model: items[0]?.value || '', items },
+    cancel: true, ok: '편성 검토' }).onOk((id: string) => {
+    void router.push({ path: deploymentPath + '/' + id, query: { srs: selected.value.map(r => r.id).join(',') } })
+  })
+}
 const listQueryParams = computed(() => {
   const search = srSearch.search.value.trim()
   return buildSrApiParams(srSearch.filter.value, srSearch.activeTab.value, {
+    ...(deployment.value ? { deployment: deployment.value } : {}),
     sort_by: pagination.value.sortBy || 'created_at',
     descending: pagination.value.descending,
     ...(search ? { search } : {}),
@@ -656,7 +622,9 @@ const listQueryParams = computed(() => {
 // Status cards describe the filtered scope before applying a status selection.
 const statsQueryParams = computed(() => {
   const search = srSearch.search.value.trim()
-  return buildSrApiParams(srSearch.filter.value, [], search ? { search } : {})
+  return buildSrApiParams(srSearch.filter.value, [], {
+    ...(search ? { search } : {}), ...(deployment.value ? { deployment: deployment.value } : {}),
+  })
 })
 
 async function fetchUsers() {
@@ -727,6 +695,7 @@ function onFilterApply(newFilter: SrFilterState, newSearch: string, newTab: stri
 }
 
 function onFilterReset() {
+  deployment.value = null
   srSearch.reset()
   pagination.value.page = 1
   void fetchList()
@@ -785,7 +754,7 @@ function syncToUrl() {
     pagination.value.sortBy,
     pagination.value.descending,
   )
-  void router.replace({ query: q })
+  void router.replace({ query: { ...q, deployment: deployment.value || undefined } })
 }
 
 function initFromUrl() {
@@ -905,71 +874,16 @@ async function saveRequester(row: SRListItem) {
   }
 }
 
-// ── 상태 변경 ────────────────────────────────────────────────────────────
-
-function requestStatusChange(row: SRListItem, newStatus: string) {
-  if (row.status === newStatus) return
-  const ns = newStatus as SRStatus
-  if (STATUS_NEEDS_REASON.has(newStatus)) {
-    statusDialog.value = { open: true, row, newStatus: ns, title: '변경 사유 입력', inputLabel: '사유 *', input: '', fieldKey: 'reason' }
-  } else if (STATUS_NEEDS_RESULT.has(newStatus)) {
-    statusDialog.value = { open: true, row, newStatus: ns, title: '처리 결과 입력', inputLabel: '처리 결과 *', input: '', fieldKey: 'process_result' }
-  } else {
-    void doStatusChange(row, ns, {})
-  }
-}
-
-function confirmStatusChange() {
-  const { row, newStatus, input, fieldKey } = statusDialog.value
-  if (!input.trim()) return
-  statusDialog.value.open = false
-  const extra: Partial<Pick<SRStatusChange, 'reason' | 'process_result'>> =
-    fieldKey === 'reason' ? { reason: input.trim() } : { process_result: input.trim() }
-  if (row) void doStatusChange(row, newStatus, extra)
-  else     void doBulkStatusChange(newStatus, extra)
-}
-
-async function doStatusChange(
-  row: SRListItem,
-  newStatus: SRStatus,
-  extra: Partial<Pick<SRStatusChange, 'reason' | 'process_result'>>,
-) {
-  changingStatusId.value = row.id
-  try {
-    const completeLinkedIssues = await confirmIssueCompletion([row.id], newStatus)
-    await changeSRStatus(row.id, { status: newStatus, ...extra, complete_linked_issues: completeLinkedIssues })
-    row.status = newStatus
-    $q.notify({ type: 'positive', message: `"${statusLabel(newStatus)}"로 변경되었습니다.` })
-  } catch (e) {
-    const msg = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
-    $q.notify({ type: 'negative', message: msg || '상태 변경에 실패했습니다.' })
-  } finally {
-    changingStatusId.value = null
-  }
-}
-
 // ── 일괄 상태 변경 ────────────────────────────────────────────────────────
 
-function bulkStatusChange(newStatus: string) {
+function bulkStatusChange(status: SRStatus) {
   if (!selected.value.length) return
-  const ns = newStatus as SRStatus
-  if (STATUS_NEEDS_REASON.has(newStatus) || STATUS_NEEDS_RESULT.has(newStatus)) {
-    statusDialog.value = {
-      open: true, row: null, newStatus: ns,
-      title: STATUS_NEEDS_RESULT.has(newStatus) ? '처리 결과 입력' : '변경 사유 입력',
-      inputLabel: STATUS_NEEDS_RESULT.has(newStatus) ? '처리 결과 *' : '사유 *',
-      input: '',
-      fieldKey: STATUS_NEEDS_RESULT.has(newStatus) ? 'process_result' : 'reason',
-    }
-  } else {
-    void doBulkStatusChange(ns, {})
-  }
+  if (needsSrStatusInput(status)) bulkStatus.value = status
+  else void doBulkStatusChange({ status })
 }
 
-async function doBulkStatusChange(
-  newStatus: SRStatus,
-  extra: Partial<Pick<SRStatusChange, 'reason' | 'process_result'>>,
-) {
+async function doBulkStatusChange(change: SRStatusChange) {
+  const newStatus = change.status
   bulkChanging.value = true
   let successCount = 0
   const rows = [...selected.value]
@@ -983,13 +897,13 @@ async function doBulkStatusChange(
   }
   for (const row of rows) {
     try {
-      await changeSRStatus(row.id, { status: newStatus, ...extra, complete_linked_issues: completeLinkedIssues })
+      await changeSRStatus(row.id, { ...change, complete_linked_issues: completeLinkedIssues })
       row.status = newStatus
       successCount++
     } catch { /* 개별 실패 무시 */ }
   }
   bulkChanging.value = false
-  $q.notify({ type: 'positive', message: `${successCount}개가 "${statusLabel(newStatus)}"로 변경되었습니다.` })
+  $q.notify({ type: 'positive', message: `${successCount}개가 "${SR_STATUS_LABEL[newStatus]}"로 변경되었습니다.` })
   selected.value = []
 }
 
@@ -1046,6 +960,12 @@ async function saveSrDefaultProject() {
 
 onMounted(() => {
   initFromUrl()
+  if (deploymentAccess.value) {
+    deployment.value = String(route.query.deployment || '') || null
+    void listRounds().then(data => { rounds.value = data }).catch(() => {
+      $q.notify({ type: 'warning', message: '배포 회차 목록을 불러오지 못했습니다.' })
+    })
+  }
   void fetchList()
   void fetchUsers()
   void fetchSystems()
@@ -1096,15 +1016,6 @@ watch(srProjectDialog, (open) => { if (open) void loadProjects() })
 @media (min-width: 761px) { .sr-table :deep(.q-table tbody td) { height: 62px; } }
 .sr-id { color: var(--bo-accent-ink); font-weight: 550; }
 .sr-late { color: var(--bo-danger); font-weight: 600; }
-.sr-status .sr-status-tone { min-height: 24px; border-radius: 6px; padding-inline: 8px; font-weight: 550; }
-.sr-status .sr-status-tone:is(.sr-status-tone--submitted, .sr-status-tone--assigned, .sr-status-tone--in_progress) {
-  background: var(--bo-accent-soft) !important;
-  color: var(--bo-accent-ink) !important;
-}
-.sr-status .sr-status-tone:is(.sr-status-tone--closed, .sr-status-tone--completed) {
-  background: color-mix(in srgb, var(--bo-success) 10%, var(--bo-surface)) !important;
-  color: var(--bo-success) !important;
-}
 .sr-title-cell { width: clamp(200px, 20vw, 320px); max-width: clamp(200px, 20vw, 320px); }
 .sr-title-content { max-width: 100%; gap: 6px; }
 .sr-title-copy { display: grid; gap: 3px; min-width: 0; }
@@ -1158,45 +1069,4 @@ watch(srProjectDialog, (open) => { if (open) void loadProjects() })
   opacity: 1;
 }
 
-:global(body.body--dark .sr-status-tone) {
-  color: #edf3fb !important;
-  border: 1px solid transparent;
-}
-:global(body.body--dark .sr-status-tone--draft),
-:global(body.body--dark .sr-status-tone--cancelled) {
-  background: #344155 !important;
-  border-color: #7f91a9;
-}
-:global(body.body--dark .sr-status-tone--submitted),
-:global(body.body--dark .sr-status-tone--assigned),
-:global(body.body--dark .sr-status-tone--in_progress) {
-  background: #234c75 !important;
-  border-color: #6598c7;
-}
-:global(body.body--dark .sr-status-tone--reviewing),
-:global(body.body--dark .sr-status-tone--pending_info) {
-  background: #624720 !important;
-  border-color: #c49a59;
-}
-:global(body.body--dark .sr-status-tone--rejected) {
-  background: #632b35 !important;
-  border-color: #bd6b7b;
-}
-:global(body.body--dark .sr-status-tone--approved) {
-  background: #1c504c !important;
-  border-color: #58a9a0;
-}
-:global(body.body--dark .sr-status-tone--completed),
-:global(body.body--dark .sr-status-tone--closed) {
-  background: #204c3a !important;
-  border-color: #4b9b70;
-}
-:global(body.body--dark .sr-status-tone--confirming) {
-  background: #4a3663 !important;
-  border-color: #a282bf;
-}
-:global(body.body--dark .sr-status-tone--on_hold) {
-  background: #4a3a31 !important;
-  border-color: #a68b7b;
-}
 </style>

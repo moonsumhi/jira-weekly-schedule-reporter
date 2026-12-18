@@ -478,7 +478,7 @@ _SYSTEM_MENU_EXTRAS: dict[str, dict] = {
             {"title": "주간 보고","icon": "fa-solid fa-calendar-week",    "link": "/pm/weekly-report"},
             {"title": "월간 보고","icon": "fa-solid fa-calendar-days",    "link": "/pm/monthly-report"},
             {"title": "반복 업무","icon": "fa-solid fa-repeat",           "link": "/pm/recurring-issues"},
-            {"title": "연간 업무관리", "icon": "fa-solid fa-calendar-check", "link": "/pm/annual-work"},
+            {"title": "연간 업무", "icon": "fa-solid fa-calendar-check", "link": "/pm/annual-work"},
             {"title": "사용 가이드","icon": "fa-solid fa-circle-question","link": "/pm/schedule/guide"},
         ],
     },
@@ -487,6 +487,7 @@ _SYSTEM_MENU_EXTRAS: dict[str, dict] = {
             {"title": "SR 접수",    "icon": "fa-solid fa-paper-plane",    "link": "/pm/sr/new"},
             {"title": "내 SR 목록", "icon": "fa-solid fa-list-check",     "link": "/pm/sr/my"},
             {"title": "SR 관리",   "icon": "fa-solid fa-tasks",          "link": "/pm/sr/manage"},
+            {"title": "배포 관리", "icon": "fa-solid fa-boxes-stacked", "link": "/pm/sr/deployments"},
             {"title": "사용 가이드","icon": "fa-solid fa-circle-question","link": "/pm/sr/guide"},
         ],
     },
@@ -550,6 +551,13 @@ async def migrate_space_submenus() -> None:
     await MongoClientManager.get_menus_collection().update_one(
         {"slug": "spaces"},
         {"$pull": {"submenus": {"link": {"$in": ["/spaces/plans", "/spaces/seats"]}}}},
+    )
+
+
+async def migrate_annual_work_submenu_title() -> None:
+    await MongoClientManager.get_menus_collection().update_one(
+        {"slug": "pm", "submenus": {"$elemMatch": {"link": "/pm/annual-work", "title": "연간 업무관리"}}},
+        {"$set": {"submenus.$.title": "연간 업무"}},
     )
 
 
@@ -1439,6 +1447,7 @@ async def run_startup() -> None:
     await seed_system_menu_extras()
     await migrate_storage_software_submenus()
     await migrate_space_submenus()
+    await migrate_annual_work_submenu_title()
     await migrate_inspection_tasks()
     from app.services.monthly_inspection_reports import indexes as report_indexes
     await report_indexes()

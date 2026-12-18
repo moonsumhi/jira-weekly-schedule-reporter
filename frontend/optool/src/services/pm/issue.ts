@@ -149,7 +149,8 @@ export type IssueCreate = {
   asset_ids?: string[]
 }
 
-export type IssuePatch = Partial<IssueCreate & { order: number }>
+export type InspectionCompletion = { source_month: string; month: string; version: number }
+export type IssuePatch = Partial<IssueCreate & { order: number; inspection_completion: InspectionCompletion }>
 
 export async function searchIssueAssets(projectId: string, search = '') {
   return (await api.get<AssetLink[]>(`/pm/projects/${projectId}/asset-options`, { params: { search } })).data

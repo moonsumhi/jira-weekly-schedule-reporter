@@ -38,7 +38,7 @@ async def search_plans(search='', asset_ids=(), limit=30):
     return await search_documents(search, asset_ids, limit)
 
 
-async def search_documents(search='', asset_ids=(), limit=30, *, kind='PLAN'):
+async def search_documents(search='', asset_ids=(), limit=30, *, kind='PLAN', asset_search=''):
     matches = is_work_result if kind == 'RESULT' else is_work_plan
     templates = await M.get_form_templates_collection().find({'is_deleted': {'$ne': True}}).to_list(None)
     templates = {str(t['_id']): t for t in templates if matches(t)}
@@ -57,6 +57,11 @@ async def search_documents(search='', asset_ids=(), limit=30, *, kind='PLAN'):
         if len(selected) == limit:
             has_more = True
             break
+        if asset_search.strip() and not any(
+            asset_search.strip().casefold() in str(asset.get(field) or '').casefold()
+            for asset in summary['linked_assets'] for field in ('name', 'ip', 'asset_no', 'hostname')
+        ):
+            continue
         selected.append(summary)
     await work_document_assets.hydrate(selected)
     return {'items': selected, 'has_more': has_more}
@@ -66,7 +71,7 @@ async def plan_map(ids):
     return await document_map(ids)
 
 
-async def document_map(ids, *, kind='PLAN'):
+async def document_map(ids, *, kind='PLAN', summary=plan_summary):
     if not ids:
         return {}
     matches = is_work_result if kind == 'RESULT' else is_work_plan
@@ -75,7 +80,7 @@ async def document_map(ids, *, kind='PLAN'):
     templates = {str(t['_id']): t for t in await M.get_form_templates_collection().find(
         {'_id': {'$in': [oid(i) for i in template_ids if ObjectId.is_valid(i)]}}).to_list(None)}
     await work_document_assets.hydrate(docs)
-    return {str(d['_id']): plan_summary(d, templates[d['template_id']]) for d in docs
+    return {str(d['_id']): summary(d, templates[d['template_id']]) for d in docs
             if not d.get('is_deleted') and matches(templates.get(d.get('template_id')))
             and not templates[d['template_id']].get('is_deleted')}
 

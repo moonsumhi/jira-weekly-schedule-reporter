@@ -31,7 +31,7 @@ class WorkInput(BaseModel):
     category: str = Field(min_length=1, max_length=80)
     owner_id: str
     description: str = Field(default="", max_length=5000)
-    active: bool = True
+    active: bool = Field(default=True, deprecated=True)
     planned_month: int | None = Field(default=None, ge=1, le=12)
     planned_months: list[Month] = Field(default_factory=list, max_length=12)
     manual_target: int | None = Field(default=None, ge=1, le=100000)
@@ -39,6 +39,8 @@ class WorkInput(BaseModel):
 
 async def _fields(body, previous=None):
     data = body.model_dump(exclude={"planned_month"})
+    # 구버전 화면에서 미사용 값을 전송해도 모든 연간 업무를 동일하게 처리한다.
+    data["active"] = True
     # 구버전에서 등록한 목표는 새 화면에서 기준정보를 수정해도 그대로 둔다.
     if "manual_target" not in body.model_fields_set:
         data.pop("manual_target")
