@@ -1,7 +1,13 @@
 import { api } from 'src/boot/axios'
 import type { AssetLink } from '../assetLinks'
 
-export type IssueType = 'EPIC' | 'STORY' | 'TASK' | 'BUG' | 'SUB_TASK'
+export const ISSUE_TYPES = ['EPIC', 'STORY', 'TASK', 'SUB_TASK'] as const
+export type IssueType = typeof ISSUE_TYPES[number]
+export const TYPE_LABEL: Record<IssueType, string> = {
+  EPIC: 'Epic', STORY: 'Story', TASK: 'Task', SUB_TASK: 'Sub-task',
+}
+export const ISSUE_TYPE_OPTIONS = ISSUE_TYPES.map(value => ({ value, label: TYPE_LABEL[value] }))
+
 export type IssueStatus = 'BACKLOG' | 'TODO' | 'IN_PROGRESS' | 'IMPLEMENTED' | 'DONE'
 export type IssuePriority = 'LOWEST' | 'LOW' | 'MEDIUM' | 'HIGH' | 'HIGHEST'
 
@@ -32,7 +38,6 @@ export const TYPE_ICON: Record<IssueType, string> = {
   EPIC: 'fa-solid fa-bolt',
   STORY: 'fa-solid fa-bookmark',
   TASK: 'fa-solid fa-check-square',
-  BUG: 'fa-solid fa-bug',
   SUB_TASK: 'fa-solid fa-circle-dot',
 }
 
@@ -40,7 +45,6 @@ export const TYPE_COLOR: Record<IssueType, string> = {
   EPIC: 'purple',
   STORY: 'green',
   TASK: 'blue',
-  BUG: 'red',
   SUB_TASK: 'teal',
 }
 

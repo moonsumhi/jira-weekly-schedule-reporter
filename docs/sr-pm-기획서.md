@@ -74,7 +74,7 @@ DRAFT(임시저장)
 조직 (Organization)
   └─ 프로젝트 (Project)  [키: 영문 대문자 2~10자, 예: PROJ]
        ├─ 이슈 (Issue)
-       │    ├─ EPIC  ←  STORY / TASK / BUG / SUB_TASK 포함
+       │    ├─ EPIC  ←  STORY / TASK / SUB_TASK 포함
        │    └─ SUB_TASK  [parent_issue_id 참조]
        ├─ 스프린트 (Sprint)  [PLANNED → ACTIVE → COMPLETED]
        ├─ 레이블 (Label)
@@ -85,7 +85,7 @@ DRAFT(임시저장)
 
 | 항목 | 값 |
 |------|----|
-| 타입 | EPIC · STORY · TASK · BUG · SUB_TASK |
+| 타입 | EPIC · STORY · TASK · SUB_TASK |
 | 상태 | BACKLOG → TODO → IN_PROGRESS → IN_REVIEW → DONE |
 | 우선순위 | LOWEST · LOW · MEDIUM · HIGH · HIGHEST |
 | 주요 필드 | 제목, 설명(리치텍스트), 담당자, 스프린트, 에픽, 레이블, 시작일·마감일, 스토리포인트, 첨부파일 |

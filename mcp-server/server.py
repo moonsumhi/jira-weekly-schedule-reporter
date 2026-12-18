@@ -1,6 +1,7 @@
 import json
 import os
 from datetime import datetime
+from typing import Literal
 
 import httpx
 from bson import ObjectId
@@ -284,18 +285,25 @@ def get_project_status(project_id: str) -> str:
     return _dump(result)
 
 
+def _dump_issues(docs: list[dict]) -> str:
+    for doc in docs:
+        if doc.get("type") == "BUG":
+            doc["type"] = "TASK"
+    return _dump(docs)
+
+
 @mcp.tool()
 def list_issues(
     project_id: str = None,
     status: str = None,
     assignee_name: str = None,
-    issue_type: str = None,
+    issue_type: Literal["EPIC", "STORY", "TASK", "SUB_TASK"] | None = None,
     limit: int = 30,
 ) -> str:
     """
     이슈 목록을 조회합니다.
     status: BACKLOG | TODO | IN_PROGRESS | DONE
-    issue_type: EPIC | STORY | TASK | BUG | SUB_TASK
+    issue_type: EPIC | STORY | TASK | SUB_TASK
     """
     flt: dict = {}
     if project_id:
@@ -305,13 +313,13 @@ def list_issues(
     if assignee_name:
         flt["assignee_name"] = {"$regex": assignee_name, "$options": "i"}
     if issue_type:
-        flt["type"] = issue_type
+        flt["type"] = {"$in": ["TASK", "BUG"]} if issue_type == "TASK" else issue_type
     docs = list(db["pm_issues"].find(flt, {
         "_id": 1, "number": 1, "title": 1, "status": 1, "type": 1,
         "priority": 1, "assignee_name": 1, "due_date": 1,
         "story_points": 1, "effort_md": 1,
     }).sort("number", -1).limit(limit))
-    return _dump(docs)
+    return _dump_issues(docs)
 
 
 @mcp.tool()
@@ -327,7 +335,7 @@ def search_issues(query: str, project_id: str = None, limit: int = 20) -> str:
         "_id": 1, "number": 1, "title": 1, "status": 1,
         "assignee_name": 1, "type": 1,
     }).limit(limit))
-    return _dump(docs)
+    return _dump_issues(docs)
 
 
 # ── 주간보고 ──────────────────────────────────────────────────────────────────

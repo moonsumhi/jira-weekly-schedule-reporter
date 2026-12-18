@@ -642,7 +642,8 @@ import draggable from 'vuedraggable'
 import {
   listIssues,
   ISSUE_STATUSES, STATUS_LABEL, STATUS_COLOR,
-  TYPE_ICON, TYPE_COLOR, PRIORITY_ICON, PRIORITY_COLOR, PRIORITY_LABEL,
+  TYPE_ICON, TYPE_COLOR, TYPE_LABEL, ISSUE_TYPE_OPTIONS as typeOptions,
+  PRIORITY_ICON, PRIORITY_COLOR, PRIORITY_LABEL,
   type Issue, type IssueStatus, type IssuePriority, type IssueType,
 } from 'src/services/pm/issue'
 import { getProject, listProjectMembers, type Project, type ProjectMember } from 'src/services/pm/project'
@@ -932,20 +933,12 @@ const _epicMains = (epicId: unknown): Issue[] => orderedMainsByEpic[String(epicI
 const _subsByMain = (mainId: unknown): Issue[] => orderedSubsByMain[String(mainId)] ?? []
 
 // ── 옵션 목록 ─────────────────────────────────────────────────────────
-const TYPE_LABEL: Record<IssueType, string> = {
-  EPIC: 'Epic', STORY: 'Story', TASK: 'Task', BUG: 'Bug', SUB_TASK: 'Sub-task',
-}
 
 const statusOptions   = ISSUE_STATUSES.map(s => ({ label: STATUS_LABEL[s], value: s }))
 const priorityOptions = [
   { label: '최고', value: 'HIGHEST' as IssuePriority }, { label: '높음', value: 'HIGH' as IssuePriority },
   { label: '보통', value: 'MEDIUM' as IssuePriority  }, { label: '낮음', value: 'LOW' as IssuePriority  },
   { label: '최저', value: 'LOWEST' as IssuePriority  },
-]
-const typeOptions = [
-  { label: 'Epic',     value: 'EPIC'     as IssueType }, { label: 'Story', value: 'STORY'    as IssueType },
-  { label: 'Task',     value: 'TASK'     as IssueType }, { label: 'Bug',   value: 'BUG'      as IssueType },
-  { label: 'Sub-task', value: 'SUB_TASK' as IssueType },
 ]
 
 const memberOptions = computed(() => {

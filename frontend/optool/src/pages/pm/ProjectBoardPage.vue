@@ -275,7 +275,8 @@ import draggable from 'vuedraggable'
 import {
   getBoard, updateIssue,
   ISSUE_STATUSES, STATUS_LABEL, STATUS_COLOR,
-  TYPE_ICON, TYPE_COLOR, PRIORITY_ICON, PRIORITY_COLOR, PRIORITY_LABEL,
+  TYPE_ICON, TYPE_COLOR, TYPE_LABEL, ISSUE_TYPE_OPTIONS as typeOptions,
+  PRIORITY_ICON, PRIORITY_COLOR, PRIORITY_LABEL,
   type Issue, type IssueStatus, type IssuePriority, type IssueType, type SubtaskSummary,
 } from 'src/services/pm/issue'
 import { getProject, listProjectMembers, type Project, type ProjectMember } from 'src/services/pm/project'
@@ -300,18 +301,10 @@ const filterType      = ref<IssueType | null>(null)
 const filterAssigneeId = ref<string | null>(null)
 const members = ref<ProjectMember[]>([])
 
-const TYPE_LABEL: Record<IssueType, string> = {
-  EPIC: 'Epic', STORY: 'Story', TASK: 'Task', BUG: 'Bug', SUB_TASK: 'Sub-task',
-}
 const priorityOptions = [
   { label: '최고', value: 'HIGHEST' as IssuePriority }, { label: '높음', value: 'HIGH' as IssuePriority },
   { label: '보통', value: 'MEDIUM' as IssuePriority  }, { label: '낮음', value: 'LOW' as IssuePriority  },
   { label: '최저', value: 'LOWEST' as IssuePriority  },
-]
-const typeOptions = [
-  { label: 'Epic',     value: 'EPIC'     as IssueType }, { label: 'Story', value: 'STORY'    as IssueType },
-  { label: 'Task',     value: 'TASK'     as IssueType }, { label: 'Bug',   value: 'BUG'      as IssueType },
-  { label: 'Sub-task', value: 'SUB_TASK' as IssueType },
 ]
 const memberOptions = computed(() =>
   members.value.map(m => ({ label: m.userName || m.userEmail, value: m.userId }))

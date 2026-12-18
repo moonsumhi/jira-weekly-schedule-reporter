@@ -1,4 +1,4 @@
-import { canonicalIssueStatus, type Issue, type IssuePriority, type IssueStatus, type IssueType } from '../../services/pm/issue'
+import { canonicalIssueStatus, ISSUE_TYPES, type Issue, type IssuePriority, type IssueStatus, type IssueType } from '../../services/pm/issue'
 
 export type BacklogFilters = {
   search: string
@@ -12,7 +12,6 @@ export type BacklogFilters = {
 
 const statuses: IssueStatus[] = ['BACKLOG', 'TODO', 'IN_PROGRESS', 'DONE']
 const priorities: IssuePriority[] = ['LOWEST', 'LOW', 'MEDIUM', 'HIGH', 'HIGHEST']
-const types: IssueType[] = ['EPIC', 'STORY', 'TASK', 'BUG', 'SUB_TASK']
 const dueDayFormatter = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit',
 })
@@ -27,7 +26,7 @@ function calendarDate(value: unknown): string | null {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value ? value : null
 }
 
-function enumValue<T extends string>(value: unknown, values: T[]): T | null {
+function enumValue<T extends string>(value: unknown, values: readonly T[]): T | null {
   return typeof value === 'string' && values.includes(value as T) ? value as T : null
 }
 
@@ -43,7 +42,7 @@ export function normalizeBacklogFilters(value: unknown): BacklogFilters {
     // 사라진 상태는 버리고, 같은 상태의 포함/제외가 충돌하면 포함을 우선한다.
     statusTabs: statuses.flatMap(status => tabs.includes(status) ? [status] : tabs.includes(`!${status}`) ? [`!${status}`] : []),
     priority: enumValue(saved.priority, priorities),
-    type: enumValue(saved.type, types),
+    type: enumValue(saved.type, ISSUE_TYPES),
     assigneeId: typeof saved.assigneeId === 'string' && saved.assigneeId.trim() ? saved.assigneeId.trim() : null,
     dateFrom, dateTo,
   }
