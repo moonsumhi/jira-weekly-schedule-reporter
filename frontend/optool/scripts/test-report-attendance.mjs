@@ -5,7 +5,16 @@ import ts from 'typescript'
 
 const source = await readFile(new URL('../src/utils/reportAttendance.ts', import.meta.url), 'utf8')
 const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } })
-const { attendanceRemaining, validAttendanceDays } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`)
+const { attendanceNote, attendanceRemaining, validAttendanceDays } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`)
+
+test('cleared attendance notes are sent as explicit nulls and display as a dash', () => {
+  for (const content of ['', '  \n\t', null, undefined]) {
+    assert.deepEqual(JSON.parse(JSON.stringify({ content: attendanceNote(content) })), { content: null })
+    assert.equal(attendanceNote(content) ?? '-', '-')
+  }
+  const note = '월요일 오전 반차\n화요일 연차'
+  assert.equal(attendanceNote(note), note)
+})
 
 test('remaining days preserve decimal precision without floating point artifacts', () => {
   for (const [accrued, used, expected] of [

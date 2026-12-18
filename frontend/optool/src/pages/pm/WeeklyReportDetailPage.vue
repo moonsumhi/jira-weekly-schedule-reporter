@@ -277,7 +277,7 @@
                 <td class="text-center text-caption">{{ item.category ?? '-' }}</td>
                 <td class="text-center text-caption">{{ item.itemType ?? '-' }}</td>
                 <td class="text-center text-caption">{{ item.actionPlan ?? '-' }}</td>
-                <td class="text-caption text-grey-7">{{ item.content ?? '-' }}</td>
+                <td class="text-caption text-grey-7">{{ attendanceNote(item.content) ?? '-' }}</td>
                 <td v-if="report.status !== 'CONFIRMED'" class="text-center">
                   <q-btn flat dense icon="edit" size="xs" color="grey-6" @click="openEdit(item)" />
                   <q-btn flat dense icon="delete" size="xs" color="negative" @click="removeItem(item)" />
@@ -390,6 +390,7 @@ import {
 } from 'src/services/pm/reports'
 import { getErrorMessage } from 'src/utils/http/error'
 import { fmtDateKst } from 'src/utils/time/kst'
+import { attendanceNote } from 'src/utils/reportAttendance'
 import { sortWorkItemsByDate } from 'src/utils/reportProjectOrder'
 import { getReportProjectViews, parseReportProjectView, type ReportProjectView } from 'src/utils/reportProjectViews'
 import { listProjects } from 'src/services/pm/project'
