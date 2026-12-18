@@ -196,7 +196,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, nextTick } from 'vue'
+import { ref, computed, watch, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import DialogFrame from 'src/components/DialogFrame.vue'
 import PmConfirmPanel from './PmConfirmPanel.vue'
@@ -391,12 +391,25 @@ function priorityColor(p: IssuePriority) {
   return { HIGHEST: 'red-9', HIGH: 'orange', MEDIUM: 'grey-6', LOW: 'blue-3', LOWEST: 'blue-2' }[p] ?? 'grey'
 }
 
-onMounted(() => {
-  void listProjectMembers(props.projectId).then(mems => { members.value = mems }).catch(() => undefined)
-  void listIssues(props.projectId, { type: 'EPIC' }).then(eps => { epics.value = eps }).catch(() => undefined)
-})
+let projectOptionsRequest = 0
+watch(() => props.projectId, async projectId => {
+  const request = ++projectOptionsRequest
+  members.value = []
+  epics.value = []
+  filteredMemberOptions.value = []
+  filteredEpicOptions.value = []
+  if (!projectId) return
 
-watch(() => props.modelValue, async (open) => {
+  const [membersResult, epicsResult] = await Promise.allSettled([
+    listProjectMembers(projectId),
+    listIssues(projectId, { type: 'EPIC' }),
+  ])
+  if (request !== projectOptionsRequest || projectId !== props.projectId) return
+  if (membersResult.status === 'fulfilled') members.value = membersResult.value
+  if (epicsResult.status === 'fulfilled') epics.value = epicsResult.value
+}, { immediate: true })
+
+watch(() => props.modelValue, (open) => {
   if (open) {
     dismissSuccess?.()
     dismissSuccess = undefined
@@ -420,11 +433,6 @@ watch(() => props.modelValue, async (open) => {
     }
     attachments.value = []
     formSnapshot.value = JSON.stringify(form.value)
-    try {
-      epics.value = await listIssues(props.projectId, { type: 'EPIC' })
-    } catch {
-      // keep existing
-    }
   }
 })
 
