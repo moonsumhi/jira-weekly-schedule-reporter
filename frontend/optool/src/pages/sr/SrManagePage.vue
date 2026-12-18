@@ -38,6 +38,7 @@
           :loading="loading"
           :pm-users="pmUsers"
           :filter-options="filterOptions"
+          :deployment-options="deploymentAccess ? deploymentOptions : []"
           :options-loading="optionsLoading"
           :presets="srSearch.presets.value"
           :active-chips="resolvedChips"
@@ -60,8 +61,6 @@
         </span>
       </div>
       <div class="row items-center q-gutter-xs">
-        <q-select v-if="deploymentAccess" v-model="deployment" outlined dense clearable emit-value map-options
-          label="배포" :options="deploymentOptions" style="min-width:165px" @update:model-value="filterDeployments" />
         <!-- 정렬 드롭다운 -->
         <q-btn-dropdown
           flat dense size="sm" no-icon-animation
@@ -418,12 +417,16 @@ const totalActiveConditions = computed(() => {
   return n
 })
 
-// assigneeId 칩을 사람 이름으로 치환한 칩 목록
+// 저장된 식별자를 필터에 표시되는 이름으로 변환한다.
 const resolvedChips = computed(() =>
   srSearch.activeChips.value.map(chip => {
     if (chip.key === 'assigneeId') {
       const names = chip.value.split(', ').map(id => pmUsers.value.find(u => u.id === id)?.name || id)
       return { ...chip, value: names.join(', ') }
+    }
+    if (chip.key === 'deployment') {
+      const option = deploymentOptions.value.find(o => o.value === chip.value)
+      return { ...chip, value: option?.label ?? chip.value }
     }
     return chip
   }),
@@ -582,21 +585,14 @@ function navigateToDetail(row: SRListItem) {
 
 // ── API 조회 ──────────────────────────────────────────────────────────────
 
-// 목록과 다운로드는 같은 검색·필터·정렬을 사용하고 목록에만 페이지 범위를 추가한다.
 const deploymentAccess = computed(() => authStore.me?.isAdmin ||
   authStore.me?.permissions?.some(p => p === 'sr_operator' || p === 'sr_manager'))
-const deployment = ref<string | null>(null)
 const rounds = ref<Round[]>([])
 const deploymentOptions = computed(() => [
   { label: '배포 필요', value: 'needed' },
   { label: '미편성', value: 'unassigned' },
   ...rounds.value.map(r => ({ label: roundName(r.id), value: r.id })),
 ])
-function filterDeployments() {
-  pagination.value.page = 1
-  void fetchList()
-  syncToUrl()
-}
 function assignRound() {
   const items = rounds.value.filter(r => ['DRAFT', 'PLANNED'].includes(r.phase))
     .map(r => ({ label: roundName(r.id) + ' · ' + r.count + '건', value: r.id }))
@@ -609,10 +605,10 @@ function assignRound() {
     void router.push({ path: deploymentPath + '/' + id, query: { srs: selected.value.map(r => r.id).join(',') } })
   })
 }
+// 목록과 다운로드는 같은 검색·필터·정렬을 사용하고 목록에만 페이지 범위를 추가한다.
 const listQueryParams = computed(() => {
   const search = srSearch.search.value.trim()
   return buildSrApiParams(srSearch.filter.value, srSearch.activeTab.value, {
-    ...(deployment.value ? { deployment: deployment.value } : {}),
     sort_by: pagination.value.sortBy || 'created_at',
     descending: pagination.value.descending,
     ...(search ? { search } : {}),
@@ -623,7 +619,7 @@ const listQueryParams = computed(() => {
 const statsQueryParams = computed(() => {
   const search = srSearch.search.value.trim()
   return buildSrApiParams(srSearch.filter.value, [], {
-    ...(search ? { search } : {}), ...(deployment.value ? { deployment: deployment.value } : {}),
+    ...(search ? { search } : {}),
   })
 })
 
@@ -695,7 +691,6 @@ function onFilterApply(newFilter: SrFilterState, newSearch: string, newTab: stri
 }
 
 function onFilterReset() {
-  deployment.value = null
   srSearch.reset()
   pagination.value.page = 1
   void fetchList()
@@ -723,6 +718,7 @@ function onSavePreset() {
 
 function onLoadPreset(p: SrFilterPreset) {
   srSearch.loadPreset(p)
+  if (!deploymentAccess.value) srSearch.clearChip('deployment')
   pagination.value.page = 1
   void fetchList()
   syncToUrl()
@@ -754,11 +750,12 @@ function syncToUrl() {
     pagination.value.sortBy,
     pagination.value.descending,
   )
-  void router.replace({ query: { ...q, deployment: deployment.value || undefined } })
+  void router.replace({ query: q })
 }
 
 function initFromUrl() {
   srSearch.readUrl(route.query as Record<string, string | (string | null)[]>)
+  if (!deploymentAccess.value) srSearch.clearChip('deployment')
   const q = route.query
   if (q.page) pagination.value.page        = Number(q.page)
   if (q.rows) pagination.value.rowsPerPage = Number(q.rows)
@@ -961,7 +958,6 @@ async function saveSrDefaultProject() {
 onMounted(() => {
   initFromUrl()
   if (deploymentAccess.value) {
-    deployment.value = String(route.query.deployment || '') || null
     void listRounds().then(data => { rounds.value = data }).catch(() => {
       $q.notify({ type: 'warning', message: '배포 회차 목록을 불러오지 못했습니다.' })
     })

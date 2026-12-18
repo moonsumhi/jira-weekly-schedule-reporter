@@ -66,13 +66,14 @@ test('배포계획서의 구분 기본값은 시스템별 서비스명을 편집
   assert.deepEqual(report.notes, {})
 })
 
-test('결과서의 담당자 확인은 서비스별로 한 번만 편집하고 작업자와 실적은 SR별로 유지한다', () => {
+test('결과서 대상 표는 서비스별로 작업자를 모으고 SR별 편집과 설명은 유지한다', () => {
   const report = {
     kind: 'RESULT', notes: {}, snapshot: { items: [
       { srId: '1', srNo: 'SR-1', title: '조회 개선', result: { outcome: 'SUCCESS' } },
       { srId: '2', srNo: 'SR-2', title: '저장 오류', result: { outcome: 'ROLLBACK' } },
     ] },
-    defaults: [{ summary: '첫 설명' }, { before: '변경 전', after: '변경 후', reviewer: '검토자' }],
+    defaults: [{ summary: '첫 설명', workers: '(운영팀) 김수현\n박지원' },
+      { before: '변경 전', after: '변경 후', reviewer: '검토자', workers: '(구축팀) 김수현\n(운영팀) 김수현' }],
     systems: [{ scope: 'portal', srIds: ['2', '1'], defaults: { service: 'CONNECT', reviewer: '서비스 담당' } }],
     categoryRules: [['connect', '대국민 포털']],
   }
@@ -91,6 +92,10 @@ test('결과서의 담당자 확인은 서비스별로 한 번만 편집하고 �
   assert.deepEqual(system.confirmation.map(f => f.key), ['reviewerportal','checkportal'])
   assert.equal(system.confirmation[0].original, '서비스 담당')
   assert.deepEqual(system.requests.map(r => r.worker.key), ['workers2', 'workers1'])
+  assert.equal(system.sharedWorkers.key, 'workersportal')
+  assert.equal(system.sharedWorkers.original, '(구축팀) 김수현\n(운영팀) 김수현\n박지원')
+  assert.equal(reportFields(report, { workers2: '—' }).services[0].sharedWorkers.original, '(운영팀) 김수현\n박지원')
+  assert.equal(reportFields(report, { workers2: '박지원\n(운영팀) 김수현', workers1: '박지원' }).services[0].sharedWorkers.original, '박지원\n(운영팀) 김수현')
   assert.equal(request.result.outcome, 'ROLLBACK')
   assert.equal(system.fields.length, 12)
   assert.equal(new Set(system.fields.map(f => f.key)).size, 12)

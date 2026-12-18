@@ -134,11 +134,25 @@ export function reportFields(report: Report, notes = report.notes) {
       ...confirmation,
       ...requests.flatMap((r) => (r.worker ? [...r.fields, r.worker] : r.fields)),
     ];
+    // 결과서 대상 표에서만 작업자를 모은다. 개별 SR의 편집값은 그대로 둔다.
+    const workerFields = requests.flatMap((r) => (r.worker ? [r.worker] : []));
+    const names = workerFields
+      .flatMap((f) => (notes[f.key] || f.original).split('\n'))
+      .map((line) => line.trim())
+      .filter((line) => line && line !== '—');
+    const sharedWorkers =
+      workerFields.length > 1
+        ? {
+            ...field('workers', '작업자', '작업자 선택', scope, [...new Set(names)].join('\n') || '—'),
+            keys: workerFields.map((f) => f.key),
+          }
+        : undefined;
     return {
       scope,
       members,
       common,
       confirmation,
+      sharedWorkers,
       requests,
       label: multi ? 'SR ' + members.length + '건' : first.srNo,
       name: defaults.service || first.system || first.title,

@@ -290,14 +290,19 @@ def service_table(rows, result, *, legacy=False):
         if not result:
             entries.append([*shared, plan_content(row)])
             continue
-        # 결과와 작업자의 대응 관계를 유지하고 시스템 공통 열만 병합한다.
+        # SR별 작업자 기록은 유지하고 대상 표에서만 서비스 단위로 모은다.
         count = len(row['members'])
         if count > 1:
-            merges.extend((len(entries) + 1, col, count, 1) for col in range(3))
+            merges.extend((len(entries) + 1, col, count, 1) for col in (0, 1, 2, 4))
+            names = unique(name for member in row['members'] for name in member['workers'].splitlines()
+                           if name.strip() != '—')
+            workers = Editable(names or '—', [field(row, 'workers', '—')])
+        else:
+            workers = cell(row['members'][0], 'workers', '—')
         for index, member in enumerate(row['members']):
             suffix = result_status(member['item'])
             columns = shared if not index else ['', '', '']
-            entries.append([*columns, prose(member, 'summary', suffix), cell(member, 'workers', '—')])
+            entries.append([*columns, prose(member, 'summary', suffix), workers if not index else ''])
     return table(header, widths, entries, merges=merges, style='services')
 
 

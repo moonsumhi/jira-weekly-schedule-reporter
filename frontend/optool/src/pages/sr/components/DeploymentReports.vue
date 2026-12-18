@@ -272,7 +272,7 @@ const downloading = ref<DownloadFormat['extension'] | null>(null);
 const selection = ref('');
 const workerChanges = ref<Record<string, string[] | null>>({});
 const workerTarget = ref<{
-  key: string;
+  keys: string[];
   title: string;
   text: string;
   ids: string[] | undefined;
@@ -290,8 +290,17 @@ const allFields = computed(() => [
 ]);
 const inlineDraft = computed<ReportDraft | undefined>(() => {
   if (!editable.value || !current.value) return undefined;
+  const inlineFields = Object.fromEntries(allFields.value.map((f) => [f.key, f]));
+  for (const { sharedWorkers, name } of fields.value.services) {
+    if (sharedWorkers) {
+      inlineFields[sharedWorkers.key] = {
+        ...sharedWorkers,
+        title: `${name} · 작업자 (SR ${sharedWorkers.keys.length}건 공통)`,
+      };
+    }
+  }
   return {
-    fields: Object.fromEntries(allFields.value.map((f) => [f.key, f])),
+    fields: inlineFields,
     notes: notes.value,
     saved: current.value.notes,
     busy: props.busy,
@@ -321,30 +330,42 @@ watch(
 );
 function chooseWorkers(key: string) {
   if (busy.value || !editable.value) return;
-  const field = allFields.value.find((f) => f.key === key);
+  const field = inlineDraft.value?.fields[key];
   if (!field) return;
+  const shared = fields.value.services.find((s) => s.sharedWorkers?.key === key)?.sharedWorkers;
+  const keys = shared?.keys ?? [key];
+  const selections = keys.map((k) =>
+    k in workerChanges.value ? workerChanges.value[k] : current.value?.workerIds[k],
+  );
   workerTarget.value = {
-    key,
+    keys,
     title: field.title,
     text: notes.value[key] || field.original,
-    ids:
-      key in workerChanges.value
-        ? (workerChanges.value[key] ?? undefined)
-        : current.value?.workerIds[key],
+    ids: selections.every((ids) => ids != null) ? [...new Set(selections.flat())] : undefined,
   };
 }
 function setWorkers(users: WorkerChoice[]) {
   if (!workerTarget.value) return;
-  const { key } = workerTarget.value;
+  const target = workerTarget.value;
   const ids = users.map((user) => user.id);
   const text = users.map((user) => user.label).join('\n') || '—';
-  notes.value[key] = text;
+  // 공통 칸을 열어 확인만 했을 때 SR별로 다른 기존 선택을 덮어쓰지 않는다.
   if (
-    text === current.value?.notes[key] &&
-    JSON.stringify(ids) === JSON.stringify(current.value.workerIds[key])
+    target.keys.length > 1 &&
+    text === target.text &&
+    (!target.ids || JSON.stringify(ids) === JSON.stringify(target.ids))
   ) {
-    delete workerChanges.value[key];
-  } else workerChanges.value[key] = ids;
+    return;
+  }
+  for (const key of target.keys) {
+    notes.value[key] = text;
+    if (
+      text === current.value?.notes[key] &&
+      JSON.stringify(ids) === JSON.stringify(current.value.workerIds[key])
+    ) {
+      delete workerChanges.value[key];
+    } else workerChanges.value[key] = ids;
+  }
 }
 function updateNote(key: string, value: string) {
   if (key.startsWith('workers') && !value) {

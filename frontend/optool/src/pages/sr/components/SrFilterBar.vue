@@ -146,7 +146,7 @@
       <div v-show="expanded" class="advanced-panel">
         <q-separator class="q-mb-md" />
 
-        <!-- 필터 그리드: md+ 3열, sm 2열, xs 1열 -->
+        <!-- 첫 줄은 3열, 둘째 줄은 배포 권한에 따라 3~4열 -->
         <div class="row q-col-gutter-sm q-mb-md">
           <div class="col-12 col-sm-6 col-md-4">
             <q-select
@@ -188,7 +188,7 @@
               <template #prepend><q-icon name="category" size="16px" color="grey-5" /></template>
             </q-select>
           </div>
-          <div class="col-12 col-sm-6 col-md-4">
+          <div class="col-12 col-sm-6 col-md">
             <q-select
               :model-value="localFilter.relatedSystem"
               @update:model-value="updateFilter('relatedSystem', $event ?? [])"
@@ -203,7 +203,7 @@
               </template>
             </q-select>
           </div>
-          <div class="col-12 col-sm-6 col-md-4">
+          <div class="col-12 col-sm-6 col-md">
             <q-select
               :model-value="localFilter.assigneeId"
               @update:model-value="updateFilter('assigneeId', $event ?? [])"
@@ -219,7 +219,7 @@
               </template>
             </q-select>
           </div>
-          <div class="col-12 col-sm-6 col-md-4">
+          <div class="col-12 col-sm-6 col-md">
             <q-select
               :model-value="localFilter.priority"
               @update:model-value="updateFilter('priority', $event ?? [])"
@@ -227,6 +227,16 @@
               :options="priorityOptions" emit-value map-options multiple use-chips
             >
               <template #prepend><q-icon name="flag" size="16px" color="grey-5" /></template>
+            </q-select>
+          </div>
+          <div v-if="deploymentOptions.length" class="col-12 col-md deployment-filter">
+            <q-select
+              :model-value="localFilter.deployment || null"
+              @update:model-value="updateFilter('deployment', $event ?? '')"
+              label="배포" outlined dense clearable bg-color="white"
+              :options="deploymentOptions" emit-value map-options
+            >
+              <template #prepend><q-icon name="rocket_launch" size="16px" color="grey-5" /></template>
             </q-select>
           </div>
         </div>
@@ -352,6 +362,7 @@ interface Props {
   loading:     boolean
   pmUsers:     PmUser[]
   filterOptions: SRFilterOptions
+  deploymentOptions: { label: string; value: string }[]
   optionsLoading: boolean
   presets:     SrFilterPreset[]
   activeChips: SrActiveChip[]
@@ -607,6 +618,10 @@ function onToggle(key: 'isUrgent' | 'isDelayed' | 'myAssigned') {
 }
 .advanced-panel {
   padding-bottom: 4px;
+}
+.deployment-filter {
+  /* 연월과 회차가 지우기 버튼 옆에서도 모두 보이도록 한다. */
+  min-width: min(100%, 220px);
 }
 @media (max-width: 599px) {
   .sr-search-row > .q-field { min-width: 0; }
