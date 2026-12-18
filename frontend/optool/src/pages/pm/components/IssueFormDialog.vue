@@ -382,10 +382,10 @@ function selectEpicOnEnter(event: KeyboardEvent) {
   epicSelectRef.value?.hidePopup()
 }
 function typeIcon(t: IssueType) {
-  return { EPIC: 'bolt', STORY: 'menu_book', TASK: 'check_box_outline_blank', BUG: 'bug_report', SUB_TASK: 'radio_button_checked' }[t] ?? 'check_box_outline_blank'
+  return { EPIC: 'bolt', STORY: 'menu_book', TASK: 'check_box_outline_blank', SUB_TASK: 'radio_button_checked' }[t] ?? 'check_box_outline_blank'
 }
 function typeColor(t: IssueType) {
-  return { EPIC: 'purple', STORY: 'green', TASK: 'primary', BUG: 'negative', SUB_TASK: 'teal' }[t] ?? 'grey'
+  return { EPIC: 'purple', STORY: 'green', TASK: 'primary', SUB_TASK: 'teal' }[t] ?? 'grey'
 }
 function priorityColor(p: IssuePriority) {
   return { HIGHEST: 'red-9', HIGH: 'orange', MEDIUM: 'grey-6', LOW: 'blue-3', LOWEST: 'blue-2' }[p] ?? 'grey'

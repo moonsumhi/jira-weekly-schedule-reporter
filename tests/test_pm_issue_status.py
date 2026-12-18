@@ -1,4 +1,5 @@
 import unittest
+from pydantic import ValidationError
 
 from app.models.pm.issue import (
     ISSUE_STATUS_ORDER,
@@ -6,6 +7,17 @@ from app.models.pm.issue import (
     IssuePatch,
     canonical_issue_status,
 )
+from app.models.pm.recurring_issue import IssueBlueprint
+
+
+class IssueTypeTests(unittest.TestCase):
+    def test_removed_type_cannot_be_written(self):
+        for model in (IssueCreate, IssuePatch, IssueBlueprint):
+            with self.subTest(model=model.__name__):
+                with self.assertRaises(ValidationError):
+                    model(title="일감", type="BUG")
+                for kind in ("EPIC", "STORY", "TASK", "SUB_TASK"):
+                    self.assertEqual(model(title="일감", type=kind).type, kind)
 
 
 class IssueStatusCompatibilityTests(unittest.TestCase):

@@ -15,7 +15,7 @@ from app.models.pm.project import (
     FavoriteOrderPatch,
     ProjectIssueSearchItem, ProjectIssueSearchOut, ProjectAccessRequestCreate, ProjectAccessRequestOut,
 )
-from app.models.pm.issue import canonical_issue_status
+from app.models.pm.issue import canonical_issue_status, canonical_issue_type
 from app.routers.auth import get_current_user
 from app.services.pm.permission import require_pm_admin, require_pm_member
 
@@ -131,7 +131,7 @@ async def search_project_issues(
             key=f"{project['key']}-{doc['number']}",
             number=doc["number"],
             title=doc["title"],
-            type=doc.get("type", "TASK"),
+            type=canonical_issue_type(doc.get("type", "TASK")),
             status=canonical_issue_status(doc.get("status", "BACKLOG")),
             project_id=str(project["_id"]),
             project_key=project["key"],

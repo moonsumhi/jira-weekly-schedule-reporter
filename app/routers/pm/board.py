@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Query
 
 from app.db.mongo import MongoClientManager
 from app.models.user import UserPublic
-from app.models.pm.issue import IssueOut, ISSUE_STATUS_ORDER, canonical_issue_status
+from app.models.pm.issue import IssueOut, ISSUE_STATUS_ORDER, STORED_TASK_TYPES, canonical_issue_status
 from app.routers.auth import get_current_user
 from app.services.pm.issue_service import assignee_display_name, enrich_issue
 
@@ -23,7 +23,7 @@ async def get_board(
     """칸반 보드: 상태별로 그룹핑된 이슈 반환."""
     col = MongoClientManager.get_pm_issues_collection()
 
-    query: dict = {"project_id": ObjectId(project_id), "type": "TASK"}
+    query: dict = {"project_id": ObjectId(project_id), "type": {"$in": STORED_TASK_TYPES}}
     if sprint_id:
         query["sprint_id"] = ObjectId(sprint_id)
 

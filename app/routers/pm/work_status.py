@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Query
 
 from app.db.mongo import MongoClientManager
 from app.models.user import UserPublic
-from app.models.pm.issue import IssueOut
+from app.models.pm.issue import IssueOut, STORED_TASK_TYPES, canonical_issue_type
 from app.routers.auth import get_current_user
 from app.services.pm.issue_service import enrich_issue
 from app.services.pm.annual_work import annotate_calendar
@@ -56,13 +56,15 @@ async def get_work_status(
     }
 
     docs = await issues_col.find(query).sort([("assignee_id", 1), ("status", 1), ("order", 1)]).to_list(None)
+    for doc in docs:
+        doc["type"] = canonical_issue_type(doc["type"])
 
     # 조회 기간 밖의 TASK도 확인하여 실제로 하위 TASK가 없는 EPIC만 표시한다.
     epic_projects = {d["_id"]: d["project_id"] for d in docs if d.get("type") == "EPIC"}
     epics_with_tasks: set = set()
     if epic_projects:
         epic_tasks = await issues_col.find(
-            {**project_filter, "type": "TASK", "epic_id": {"$in": list(epic_projects)}},
+            {**project_filter, "type": {"$in": STORED_TASK_TYPES}, "epic_id": {"$in": list(epic_projects)}},
             {"epic_id": 1, "project_id": 1},
         ).to_list(None)
         epics_with_tasks = {

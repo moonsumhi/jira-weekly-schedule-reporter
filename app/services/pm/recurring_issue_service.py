@@ -15,6 +15,7 @@ from bson import ObjectId
 from pymongo.errors import DuplicateKeyError
 
 from app.db.mongo import MongoClientManager
+from app.models.pm.issue import canonical_issue_type
 from app.services.pm.issue_service import next_issue_number
 from app.utils.time import KST
 from app.services.inspection_service import register_recurring
@@ -30,6 +31,8 @@ def _issues_col():
 
 def to_out(doc: dict) -> dict:
     d = dict(doc)
+    if blueprint := d.get("blueprint"):
+        d["blueprint"] = {**blueprint, "type": canonical_issue_type(blueprint.get("type", "TASK"))}
     d["id"] = str(d.pop("_id"))
     d["project_id"] = str(d["project_id"]) if isinstance(d.get("project_id"), ObjectId) else d.get("project_id")
     return d
@@ -144,7 +147,7 @@ async def _create_issue_from_occurrence(
         "number": number,
         "title": occ["title"],
         "description": bp.get("description"),
-        "type": bp.get("type", "TASK"),
+        "type": canonical_issue_type(bp.get("type", "TASK")),
         "status": "BACKLOG",
         "priority": bp.get("priority", "MEDIUM"),
         "assignee_id": ObjectId(assignee_id) if assignee_id else None,

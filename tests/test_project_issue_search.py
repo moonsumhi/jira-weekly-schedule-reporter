@@ -52,7 +52,7 @@ class ProjectIssueSearchTests(unittest.IsolatedAsyncioTestCase):
             }
 
         self.visible_issues = [
-            issue(self.visible, 1), issue(self.visible, 2, status='IMPLEMENTED'),
+            issue(self.visible, 1, type='BUG'), issue(self.visible, 2, status='IMPLEMENTED'),
             issue(self.visible, 3, type='SUB_TASK'),
         ]
         await M.get_pm_issues_collection().insert_many([
@@ -89,6 +89,7 @@ class ProjectIssueSearchTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(item['projectKey'], 'VISIBLE')
             self.assertEqual(item['key'], f"VISIBLE-{item['number']}")
             self.assertNotIn('description', item)
+        self.assertEqual(data['items'][0]['type'], 'TASK')
         self.assertEqual(data['items'][1]['status'], 'DONE')
         self.assertEqual(data['items'][2]['type'], 'SUB_TASK')
 

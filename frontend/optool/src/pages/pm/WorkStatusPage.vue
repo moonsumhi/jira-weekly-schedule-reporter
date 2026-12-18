@@ -79,7 +79,7 @@ import IssueDetailDialog from './components/IssueDetailDialog.vue'
 import ProjectFilter from 'src/components/ProjectFilter.vue'
 import {
   getWorkStatus,
-  TYPE_ICON,
+  ISSUE_TYPES, TYPE_ICON, TYPE_LABEL,
   type Issue,
 } from 'src/services/pm/issue'
 import { getErrorMessage } from 'src/utils/http/error'
@@ -152,8 +152,7 @@ const detailIssue = ref<Issue | null>(null)
 
 function isWorkStatusIssue(issue: Issue): boolean {
   // API에서 하위 Task가 없는 Epic만 반환하며, 나머지 이슈 타입은 모두 표시한다.
-  return issue.type === 'EPIC' || issue.type === 'STORY' || issue.type === 'TASK'
-    || issue.type === 'BUG' || issue.type === 'SUB_TASK'
+  return ISSUE_TYPES.includes(issue.type)
 }
 
 function workStatusAssigneeId(issue: Issue): string {
@@ -216,10 +215,6 @@ function calendarIssueTitle(issue: Issue): string {
   return issue.title
 }
 
-const ISSUE_TYPE_LABEL: Record<Issue['type'], string> = {
-  EPIC: 'Epic', STORY: 'Story', TASK: 'Task', BUG: 'Bug', SUB_TASK: 'Sub-task',
-}
-
 function calendarEventContent(arg: EventContentArg): { domNodes: Node[] } {
   const issue = (arg.event.extendedProps as { issue?: Issue }).issue
   if (!issue) return { domNodes: [document.createTextNode(arg.event.title)] }
@@ -229,7 +224,7 @@ function calendarEventContent(arg: EventContentArg): { domNodes: Node[] } {
   const icon = document.createElement('i')
   icon.className = TYPE_ICON[issue.type]
   icon.setAttribute('role', 'img')
-  icon.setAttribute('aria-label', ISSUE_TYPE_LABEL[issue.type] ?? issue.type)
+  icon.setAttribute('aria-label', TYPE_LABEL[issue.type] ?? issue.type)
   const title = document.createElement('span')
   title.className = 'work-status-event-title'
   title.textContent = arg.event.title

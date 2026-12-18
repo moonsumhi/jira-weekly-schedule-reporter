@@ -79,15 +79,23 @@ test('preferences restore independently by account and project, including cleari
   const storage = memoryStorage()
   writeBacklogFilters('alice', 'project-a', filters({ search: 'migration' }), storage)
   writeBacklogFilters('alice', 'project-b', filters({ statusTabs: ['!DONE'] }), storage)
-  writeBacklogFilters('bob', 'project-a', filters({ type: 'BUG' }), storage)
+  writeBacklogFilters('bob', 'project-a', filters({ type: 'STORY' }), storage)
   assert.equal(readBacklogFilters('alice', 'project-a', storage).filters.search, 'migration')
   assert.deepEqual(readBacklogFilters('alice', 'project-b', storage).filters.statusTabs, ['!DONE'])
-  assert.equal(readBacklogFilters('bob', 'project-a', storage).filters.type, 'BUG')
+  assert.equal(readBacklogFilters('bob', 'project-a', storage).filters.type, 'STORY')
   assert.deepEqual(readBacklogFilters('bob', 'project-b', storage).filters, filters())
   writeBacklogFilters('alice', 'project-a', filters(), storage)
   assert.deepEqual(readBacklogFilters('alice', 'project-a', storage).filters, filters())
-  assert.equal(readBacklogFilters('bob', 'project-a', storage).filters.type, 'BUG')
+  assert.equal(readBacklogFilters('bob', 'project-a', storage).filters.type, 'STORY')
   assert.notEqual(backlogFilterKey('a:b', 'c'), backlogFilterKey('a', 'b:c'))
+})
+
+test('an obsolete Bug filter clears without dropping the other saved filters', () => {
+  const storage = memoryStorage()
+  const key = backlogFilterKey('alice', 'project-a')
+  storage.setItem(key, JSON.stringify({ type: 'BUG', search: 'ops', statusTabs: ['TODO'] }))
+  const restored = readBacklogFilters('alice', 'project-a', storage)
+  assert.deepEqual(restored.filters, filters({ search: 'ops', statusTabs: ['TODO'] }))
 })
 
 test('legacy filters with no account owner are reset once without deleting the old data', () => {

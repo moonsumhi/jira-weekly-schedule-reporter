@@ -12,6 +12,8 @@ from typing import Any, List, Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from app.models.pm.issue import IssueType
+
 
 class WeekdayOccurrence(BaseModel):
     """매월 N째주 X요일 지정. (예: 첫째주 월요일 → week=1, weekday=0)"""
@@ -74,7 +76,7 @@ class IssueBlueprint(BaseModel):
     """생성할 이슈의 공통 내용 (title 은 베이스, 회차 라벨이 뒤에 붙는다)."""
     title: str = Field(..., min_length=1, description="이슈 제목 베이스")
     description: Optional[str] = None
-    type: str = "TASK"
+    type: IssueType = "TASK"
     priority: str = "MEDIUM"
     assignee_id: Optional[str] = None
     label_ids: List[str] = Field(default_factory=list)

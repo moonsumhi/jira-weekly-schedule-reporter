@@ -18,11 +18,17 @@ class Attachment(BaseModel):
     content_type: str
 
 
-IssueType = Literal["EPIC", "STORY", "TASK", "BUG", "SUB_TASK"]
+IssueType = Literal["EPIC", "STORY", "TASK", "SUB_TASK"]
+# Keep historical issues and recurring templates intact. New writes use IssueType.
+STORED_TASK_TYPES = ("TASK", "BUG")
 IssueStatus = Literal["BACKLOG", "TODO", "IN_PROGRESS", "IMPLEMENTED", "DONE"]
 IssuePriority = Literal["LOWEST", "LOW", "MEDIUM", "HIGH", "HIGHEST"]
 
 ISSUE_STATUS_ORDER = ["BACKLOG", "TODO", "IN_PROGRESS", "DONE"]
+
+
+def canonical_issue_type(value: str) -> str:
+    return "TASK" if value in STORED_TASK_TYPES else value
 
 
 def canonical_issue_status(value: str) -> str:

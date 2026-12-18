@@ -10,7 +10,7 @@ from app.db.mongo import MongoClientManager
 from app.models.user import UserPublic
 from app.models.asset_link import AssetCategory
 from app.models.pm.issue import (
-    IssueCreate, IssuePatch, IssueOut,
+    IssueCreate, IssuePatch, IssueOut, IssueType, STORED_TASK_TYPES, canonical_issue_type,
     IssueCommentCreate, IssueCommentPatch, IssueCommentOut,
     CommentReactionToggle,
     IssueHistoryOut, LabelCreate, LabelOut,
@@ -44,7 +44,7 @@ async def list_issues(
     assignee_id: Optional[str] = Query(None),
     priority: Optional[str] = Query(None),
     sprint_id: Optional[str] = Query(None),
-    type: Optional[str] = Query(None),
+    type: Optional[IssueType] = Query(None),
     search: Optional[str] = Query(None),
     parent_issue_id: Optional[str] = Query(None),
     epic_id: Optional[str] = Query(None),
@@ -64,7 +64,7 @@ async def list_issues(
     if sprint_id:
         query["sprint_id"] = ObjectId(sprint_id)
     if type:
-        query["type"] = type
+        query["type"] = {"$in": STORED_TASK_TYPES} if type == "TASK" else type
     if search:
         query["title"] = {"$regex": search, "$options": "i"}
     if parent_issue_id:
@@ -201,7 +201,7 @@ async def patch_issue(
     # Task는 생성 화면과 동일하게 담당자, 상위 Epic, 시작일, 마감일이
     # 모두 있어야 타입 변경을 허용한다.  기존 Epic을 먼저 Task로 바꾼
     # 뒤 필수값을 나중에 채우는 부분 저장을 서버에서도 차단한다.
-    if update.get("type") == "TASK" and old.get("type") != "TASK":
+    if update.get("type") == "TASK" and old.get("type") not in STORED_TASK_TYPES:
         task_required = {
             "assignee_id": "담당자",
             "epic_id": "상위 Epic",
@@ -240,7 +240,7 @@ async def patch_issue(
 
     _STATUS_KO = {"BACKLOG": "백로그", "TODO": "할 일", "IN_PROGRESS": "진행 중", "DONE": "완료"}
     _PRIORITY_KO = {"LOWEST": "최저", "LOW": "낮음", "MEDIUM": "보통", "HIGH": "높음", "HIGHEST": "최고"}
-    _TYPE_KO = {"EPIC": "Epic", "STORY": "Story", "TASK": "Task", "BUG": "Bug", "SUB_TASK": "Sub-task"}
+    _TYPE_KO = {"EPIC": "Epic", "STORY": "Story", "TASK": "Task", "SUB_TASK": "Sub-task"}
 
     async def _resolve(field: str, val) -> str | None:
         if val is None:
@@ -286,6 +286,8 @@ async def patch_issue(
         if field in skip:
             continue
         old_val = old.get(field)
+        if field == "type":
+            old_val = canonical_issue_type(old_val)
         if _raw_str(old_val) != _raw_str(new_val):
             old_display = await _resolve(field, old_val)
             new_display = await _resolve(field, new_val)

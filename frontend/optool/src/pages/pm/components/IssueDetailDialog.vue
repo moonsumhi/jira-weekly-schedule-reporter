@@ -566,7 +566,7 @@ import {
   uploadAttachment,
   getIssueHistory,
   ISSUE_STATUSES, STATUS_LABEL, STATUS_COLOR,
-  TYPE_ICON,
+  TYPE_ICON, ISSUE_TYPE_OPTIONS as typeOptions,
   type Issue, type IssueStatus, type IssueType, type IssuePriority, type InspectionCompletion,
   type IssueComment, type IssueHistory, type Attachment,
   type CommentReaction,
@@ -870,13 +870,6 @@ const FIELD_LABEL: Record<string, string> = {
 }
 
 const statusOptions = ISSUE_STATUSES.map(s => ({ label: STATUS_LABEL[s], value: s }))
-const typeOptions = [
-  { label: 'Epic', value: 'EPIC' },
-  { label: 'Story', value: 'STORY' },
-  { label: 'Task', value: 'TASK' },
-  { label: 'Bug', value: 'BUG' },
-  { label: 'Sub-task', value: 'SUB_TASK' },
-]
 const priorityOptions = [
   { label: '최고', value: 'HIGHEST' },
   { label: '높음', value: 'HIGH' },

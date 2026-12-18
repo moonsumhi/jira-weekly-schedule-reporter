@@ -169,7 +169,6 @@ const memberOptions = computed(() =>
 const TYPE_OPTIONS = [
   { label: '작업', value: 'TASK' },
   { label: '스토리', value: 'STORY' },
-  { label: '버그', value: 'BUG' },
   { label: '하위작업', value: 'SUB_TASK' },
   { label: '에픽', value: 'EPIC' },
 ]
