@@ -619,21 +619,24 @@
     />
 
     <IssueDetailDialog
-      v-model="detailDialog.open"
+      routed
+      :model-value="!!detailIssue"
       :key="`detail:${filterScopeKey}`"
       :project-id="projectId"
       :project-key="project?.key ?? ''"
-      :issue="detailDialog.issue"
+      :issue="detailIssue"
+      :initial-comment-id="commentId"
+      @navigate="navigateDetail"
       @add-child="openEpicChildIssue"
       @updated="onIssueUpdated"
       @deleted="onIssueDeleted"
-      @update:model-value="!$event && loadIssues()"
+      @update:model-value="!$event && closeDetail()"
     />
   </q-page>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, reactive, onBeforeUnmount, nextTick } from 'vue'
+import { ref, computed, watch, reactive, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import draggable from 'vuedraggable'
 import {
@@ -647,6 +650,7 @@ import IssueFormDialog from './components/IssueFormDialog.vue'
 import IssueTags from './components/IssueTags.vue'
 import { indexIssueTags } from 'src/utils/pm/issueTags'
 import IssueDetailDialog from './components/IssueDetailDialog.vue'
+import { useProjectIssueDialog } from 'src/composables/useProjectIssueDialog'
 import { getErrorMessage } from 'src/utils/http/error'
 import { useAuthStore } from 'src/stores/auth'
 import { backlogFilterKey, defaultBacklogFilters, hasBacklogFilters, matchesBacklogIssue, readBacklogFilters, writeBacklogFilters, type BacklogFilters } from 'src/utils/pm/backlogState'
@@ -672,7 +676,7 @@ let dataRequest = 0
 
 const collapsed = ref(new Set<string>())
 const createDialog = ref({ open: false, epicId: null as string | null })
-const detailDialog = ref({ open: false, issue: null as Issue | null })
+const { detailIssue, commentId, openDetail, navigateDetail, closeDetail } = useProjectIssueDialog(loadIssues)
 
 // ── 필터 ──────────────────────────────────────────────────────────────
 const filterSearch    = ref('')
@@ -988,7 +992,6 @@ watch([projectId, userId], () => {
   loadError.value = ''
   collapsed.value = new Set()
   createDialog.value = { open: false, epicId: null }
-  detailDialog.value = { open: false, issue: null }
   const saved = readBacklogFilters(userId.value, projectId.value, localStorage)
   if (linkedTag.value) applyTagLink(linkedTag.value)
   else {
@@ -1003,16 +1006,15 @@ watch([projectId, userId], () => {
 
 onBeforeUnmount(() => { ++dataRequest })
 
-function openDetail(issue: Issue) { detailDialog.value = { open: true, issue } }
-
 function openCreateIssue(epicId: string | null = null) {
   createDialog.value = { open: true, epicId }
 }
 
 function openEpicChildIssue(epicId: string) {
-  detailDialog.value.open = false
-  createDialog.value = { open: false, epicId }
-  void nextTick(() => { createDialog.value.open = true })
+  watch(detailIssue, issue => {
+    if (!issue) openCreateIssue(epicId)
+  }, { once: true, flush: 'post' })
+  closeDetail()
 }
 
 function onIssueCreated(issue: Issue) {
