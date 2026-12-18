@@ -19,7 +19,10 @@
       <li v-for="item in visibleItems" :key="item.id">
         <button type="button" class="my-work-row" :class="`my-work-row--${item.urgency}`" @click="$emit('open', item)">
           <span class="my-work-copy">
-            <span class="my-work-reference"><span class="my-work-key">{{ item.key }}</span><span class="my-work-context">{{ item.context }}</span></span>
+            <span class="my-work-reference">
+              <span class="my-work-key">{{ item.key }}</span>
+              <span class="my-work-context" :title="item.context">{{ item.context }}</span>
+            </span>
             <span class="my-work-title" :title="item.context + ' · ' + item.title">{{ item.title }}</span>
           </span>
           <span class="my-work-deadline">
@@ -89,7 +92,7 @@ watch(visibleItems, items => { if (!items.length) deadline.value = 'all' })
 .my-work-row:focus-visible { outline: 2px solid var(--bo-accent-ink); outline-offset: -2px; }
 .my-work-copy { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .my-work-reference { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; line-height: 1.5; }
-.my-work-key { color: var(--bo-accent-ink); font-weight: 600; }
+.my-work-key { color: var(--bo-accent-ink); font-weight: 600; overflow-wrap: anywhere; }
 .my-work-context { color: var(--bo-muted); overflow-wrap: anywhere; }
 .my-work-title { font-size: 14px; font-weight: 550; line-height: 1.5; overflow-wrap: anywhere; }
 .my-work-deadline { display: flex; flex-direction: column; gap: 4px; color: var(--bo-muted); font-size: 12px; line-height: 1.5; font-variant-numeric: tabular-nums; }
@@ -102,8 +105,8 @@ watch(visibleItems, items => { if (!items.length) deadline.value = 'all' })
 .my-work-notice { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--bo-muted); font-size: 12px; line-height: 1.5; }
 @container (min-width: 590px) {
   .my-work-copy { flex-direction: row; align-items: center; gap: 14px; }
-  .my-work-reference { flex: none; width: 100px; flex-direction: column; gap: 1px; }
-  .my-work-context { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+  .my-work-reference { flex: none; width: 100px; flex-flow: column nowrap; gap: 1px; }
+  .my-work-context,
   .my-work-title { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 }
 @container (max-width: 480px) {
