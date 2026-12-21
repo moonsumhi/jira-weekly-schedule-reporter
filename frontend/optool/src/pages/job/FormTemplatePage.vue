@@ -454,6 +454,7 @@
       :creating="creatingDetail"
       :saving="detailSaving" :save-warning="detailSaveWarning"
       :import-warnings="importWarnings"
+      :preset-template-id="isJobPage && (isWorkPlanTemplate(template) || isWorkResultTemplate(template)) ? template?.id : undefined"
       :link-assets="canLinkWorkDocument"
       :inspection-links="canLinkWorkDocument && isWorkPlanTemplate(template)"
       :result-inspection-links="canLinkWorkDocument && isWorkResultTemplate(template)"
@@ -464,6 +465,7 @@
       @export-file="exportDetailFile"
       @download-original="downloadOriginalFile"
       @show-import-warnings="importWarningDialog = true"
+      @preset-applied="importedOriginalFile = null"
       :exporting="exportingDocument"
     />
   </q-page>
@@ -1201,6 +1203,134 @@ function triggerImport() {
   fileInput.value?.click()
 }
 
+function normalizedOverlapText(value: unknown): string {
+  if (typeof value !== 'string') return ''
+  return value.trim().toLocaleLowerCase('ko-KR').replace(/[\s\p{P}\p{S}]/gu, '')
+}
+
+function findImportOverlaps(templateId: string, importedData: Record<string, SectionValue>): Array<{ entry: FormEntry; matchedFields: string[] }> {
+  const importedByField = new Map<string, Set<string>>()
+  const addValues = (target: Map<string, Set<string>>, data: Record<string, unknown>) => {
+    for (const [sectionTitle, rawSection] of Object.entries(data)) {
+      const sectionRows = Array.isArray(rawSection) ? rawSection : [rawSection]
+      for (const rawRow of sectionRows) {
+        if (!rawRow || typeof rawRow !== 'object' || Array.isArray(rawRow)) continue
+        for (const [fieldLabel, rawValue] of Object.entries(rawRow as Record<string, unknown>)) {
+          const normalized = normalizedOverlapText(rawValue)
+          if (!normalized) continue
+          const key = `${sectionTitle}\u0000${fieldLabel}`
+          const values = target.get(key) ?? new Set<string>()
+          values.add(normalized)
+          target.set(key, values)
+        }
+      }
+    }
+  }
+  addValues(importedByField, importedData)
+
+  const matches: Array<{ entry: FormEntry; matchedFields: string[]; sortAt: string }> = []
+  for (const entry of rows.value) {
+    if (entry.templateId !== templateId || entry.isDeleted) continue
+    const existingByField = new Map<string, Set<string>>()
+    addValues(existingByField, entry.data)
+    const matchedFields: string[] = []
+    let exactFieldMatches = 0
+    let titleMatch = false
+    let longContentMatch = false
+    for (const [key, importedValues] of importedByField) {
+      const existingValues = existingByField.get(key)
+      if (!existingValues) continue
+      const fieldLabel = key.split('\u0000').at(-1) ?? ''
+      const isTitleField = /(제목|문서명|작업명|요청명|업무명)/.test(fieldLabel.replace(/\s/g, ''))
+      let fieldMatched = false
+      for (const imported of importedValues) {
+        for (const existing of existingValues) {
+          if (imported === existing && imported.length >= (isTitleField ? 2 : 6)) {
+            fieldMatched = true
+            if (isTitleField) titleMatch = true
+            else exactFieldMatches += 1
+            break
+          }
+          if (Math.min(imported.length, existing.length) >= 20 && (imported.includes(existing) || existing.includes(imported))) {
+            fieldMatched = true
+            longContentMatch = true
+            break
+          }
+        }
+        if (fieldMatched) break
+      }
+      if (fieldMatched) matchedFields.push(fieldLabel)
+    }
+    if (titleMatch || longContentMatch || exactFieldMatches >= 2) {
+      matches.push({ entry, matchedFields, sortAt: entry.updatedAt || entry.createdAt || '' })
+    }
+  }
+  return matches
+    .sort((a, b) => b.sortAt.localeCompare(a.sortAt))
+    .slice(0, 3)
+    .map(({ entry, matchedFields }) => ({ entry, matchedFields }))
+}
+
+function savedAtLabel(value?: string | null): string {
+  if (!value) return '저장 시각 정보 없음'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  const parts = new Intl.DateTimeFormat('ko-KR', {
+    timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hour12: false,
+  }).formatToParts(date)
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((item) => item.type === type)?.value ?? ''
+  return `${part('year')}.${part('month')}.${part('day')} ${part('hour')}:${part('minute')}`
+}
+
+function importOverlapTitle(entry: FormEntry): string {
+  for (const section of Object.values(entry.data)) {
+    const sectionRows = Array.isArray(section) ? section : [section]
+    for (const row of sectionRows) {
+      for (const [label, value] of Object.entries(row)) {
+        if (/(제목|문서명|작업명|요청명|업무명)/.test(label.replace(/\s/g, '')) && typeof value === 'string' && value.trim()) {
+          return value.trim()
+        }
+      }
+    }
+  }
+  return '제목 미입력'
+}
+
+function escapeDialogHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (character) => {
+    switch (character) {
+      case '&': return '&amp;'
+      case '<': return '&lt;'
+      case '>': return '&gt;'
+      case '"': return '&quot;'
+      case "'": return '&#39;'
+      default: return character
+    }
+  })
+}
+
+function confirmImportOverlap(matches: Array<{ entry: FormEntry; matchedFields: string[] }>): Promise<boolean> {
+  const rows = matches.map(({ entry, matchedFields }) => {
+    const savedAt = savedAtLabel(entry.updatedAt || entry.createdAt)
+    const savedBy = entry.updatedBy || entry.createdBy || '저장자 정보 없음'
+    const title = escapeDialogHtml(importOverlapTitle(entry))
+    const fields = escapeDialogHtml([...new Set(matchedFields)].slice(0, 3).join(', '))
+    return `<tr><td style="padding:8px;border:1px solid #cbd5e1;vertical-align:top">${title}</td><td style="padding:8px;border:1px solid #cbd5e1;white-space:nowrap;vertical-align:top">${escapeDialogHtml(savedAt)}</td><td style="padding:8px;border:1px solid #cbd5e1;vertical-align:top">${escapeDialogHtml(savedBy)}</td><td style="padding:8px;border:1px solid #cbd5e1;vertical-align:top">${fields}</td></tr>`
+  })
+  const table = `<div style="overflow-x:auto;margin:10px 0"><table style="border-collapse:collapse;width:100%;font-size:13px"><thead><tr><th style="text-align:left;padding:8px;border:1px solid #cbd5e1;background:#eef2f7">문서 제목</th><th style="text-align:left;padding:8px;border:1px solid #cbd5e1;background:#eef2f7">저장 시각</th><th style="text-align:left;padding:8px;border:1px solid #cbd5e1;background:#eef2f7">저장자</th><th style="text-align:left;padding:8px;border:1px solid #cbd5e1;background:#eef2f7">겹치는 항목</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`
+  return new Promise((resolve) => {
+    $q.dialog({
+      title: '기존 저장 내용과 겹칩니다',
+      message: `가져온 내용과 겹치는 저장 문서가 있습니다.${table}그래도 새 작업 문서를 저장하시겠습니까?`,
+      html: true,
+      cancel: { label: '취소', flat: true },
+      ok: { label: '계속 작성', color: 'primary' },
+      persistent: true,
+    }).onOk(() => resolve(true)).onCancel(() => resolve(false)).onDismiss(() => resolve(false))
+  })
+}
+
 async function handleFileImport(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
@@ -1225,6 +1355,9 @@ async function handleFileImport(event: Event) {
       template.value = targetTemplate
       importWarnings.value = data.mappingWarnings ?? []
       const importedData = cloneFormData(data.data)
+      const overlaps = findImportOverlaps(targetTemplate.id, importedData)
+      if (overlaps.length > 0 && !(await confirmImportOverlap(overlaps))) return
+      if (request !== pageRequest) return
       openDetailCreate(importedData, data.originalFile ?? null)
       if (importWarnings.value.length > 0) {
         await nextTick()
