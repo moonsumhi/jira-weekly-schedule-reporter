@@ -37,6 +37,17 @@
         <WorkspaceSearch v-if="authIsLoggedIn" :menus="destinations" :pinned="pins" :projects="searchProjects" />
         <q-separator v-if="authIsLoggedIn" vertical inset class="utility-divider" />
 
+        <q-btn
+          v-if="authIsLoggedIn"
+          flat dense round
+          :icon="theme.appearanceMode === 'dark' ? 'light_mode' : 'dark_mode'"
+          :aria-label="theme.appearanceMode === 'dark' ? '라이트 모드로 전환' : '다크 모드로 전환'"
+          :aria-pressed="theme.appearanceMode === 'dark'"
+          class="q-ml-xs"
+          @click="theme.setAppearanceMode(theme.appearanceMode === 'dark' ? 'light' : 'dark', authMe?.id)"
+        >
+          <q-tooltip>{{ theme.appearanceMode === 'dark' ? '다크 모드' : '라이트 모드' }}</q-tooltip>
+        </q-btn>
         <!-- 알림 벨 -->
         <NotificationBell v-if="authIsLoggedIn" class="q-ml-xs" />
 
