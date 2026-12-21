@@ -2,6 +2,7 @@
 import asyncio
 import os
 import unittest
+from datetime import datetime
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -737,6 +738,22 @@ class DeploymentTests(unittest.IsolatedAsyncioTestCase):
         await self.send('reports', kind='RESULT', action='confirm')
         self.assertEqual((await d.sources([sid]))[sid]['status'], 'COMPLETED')
         self.pm.assert_not_awaited()
+
+    async def test_candidates_use_requested_due_date_in_korea(self):
+        first, second = self.ids[:2]
+        other_dates = {'desired_deploy_date': datetime(2026, 12, 24),
+                       'planned_due_date': datetime(2026, 12, 14)}
+        await d.requests().update_one({'_id': ObjectId(first)}, {'$set': {
+            **other_dates, 'desired_due_date': datetime.fromisoformat('2026-12-16T00:00+09:00')}})
+        await d.requests().update_one({'_id': ObjectId(second)}, {'$set': other_dates})
+        rows = (await self.http.get('/candidates?search=SR-')).json()['items']
+        dates = {row['sr_id']: row['desired'] for row in rows}
+        self.assertEqual(dates[first], '2026-12-16')
+        self.assertEqual(dates[second], '')
+        await self.send('items', ids=[first, second])
+        for sid, expected in [(first, '2026-12-16'), (second, '')]:
+            sr = await d.requests().find_one({'_id': ObjectId(sid)})
+            self.assertEqual(d.kst(sr.get('desired_due_date'))[:10], expected)
 
     async def test_filters_and_review_candidates(self):
         from app.routers.sr.admin_requests import router
