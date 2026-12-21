@@ -87,7 +87,11 @@ async def create_indexes() -> None:
     await board_posts_col.create_index("created_at")
 
     await db["inspection_resource_mappings"].create_index([("source_id", 1), ("row_key", 1)], unique=True)
+    await db["inspection_resource_mappings"].create_index([("asset_id", 1), ("source_id", 1)])
     await db["inspection_resource_hostname_aliases"].create_index([("short_hostname", 1), ("updated_at", -1)])
+    await db["inspection_resource_hostname_aliases"].create_index([("asset_id", 1), ("short_hostname", 1)])
+    await db[MongoClientManager.HEALTH_ACTIONS].create_index([("report_id", 1), ("host_name", 1)])
+    await db[MongoClientManager.HEALTH_ACTIONS].create_index([("host_name", 1), ("report_id", 1)])
 
     notices_col = MongoClientManager.get_notices_collection()
     await notices_col.create_index("start_date")

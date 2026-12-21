@@ -178,12 +178,13 @@
       </section>
 
       <section
-        v-if="editable || server.action || inspectionActionNote(server.actionItems)"
+        v-if="editable || actionTarget"
         class="sheet-section sheet-action"
-        :class="{ 'screen-only': !server.action && !inspectionActionNote(server.actionItems) }"
+        :class="{ 'screen-only': !actionTarget }"
       >
         <h4>조치 내역</h4>
         <InspectionReportAction
+          :view="actionTarget ? 'full' : 'create'"
           :action="server.action"
           :action-items="server.actionItems"
           :host-name="server.hostName"
@@ -203,11 +204,12 @@ import {
   measurementBasis,
   networkMeasurement,
 } from 'src/utils/inspectionMeasurements';
-import { resourceMetricLevel, inspectionActionNote } from 'src/utils/inspectionReportResources';
+import { resourceMetricLevel } from 'src/utils/inspectionReportResources';
 import InspectionReportAction from './InspectionReportAction.vue';
 
 const props = defineProps<{
   server: ResourceServer;
+  actionTarget: boolean;
   thresholds: ReportSnapshot['thresholds'];
   index: number;
   editable?: boolean;
@@ -589,6 +591,9 @@ const delta = (value: number | null) =>
   }
 }
 @media print {
+  .screen-only {
+    display: none !important;
+  }
   .appendix-server {
     margin-top: 18px;
     border: 0;

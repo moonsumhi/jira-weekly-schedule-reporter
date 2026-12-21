@@ -73,3 +73,41 @@ test('filters and search include current asset names and action text without cha
   assert.equal(matchesResourceResult(row, 'missing'), false);
   assert.equal(JSON.stringify(data), original);
 });
+
+test('only findings and saved actions belong in the action list, including completed work', () => {
+  const rows = buildResourceResults(month([
+    record('ok', { actionItems: '특이사항 없음' }),
+    record('warning', { level: 'warning', cpu: metric(85) }),
+    record('log', { logErrors: '서비스 중단' }),
+    record('note', { actionItems: '로그 정리 완료 여부 점검' }),
+    record('missing', { disk: metric(null) }),
+    record('working', { action: { isResolved: false, memo: '로그 백업 중', actor: '김담당' } }),
+    record('done', { action: { isResolved: true } }),
+    record('fixed', { level: 'danger', disk: metric(99), action: { isResolved: true } }),
+  ], [asset('no-report')]));
+  assert.deepEqual(rows.map(row => row.actionStatus), [
+    null, 'unregistered', 'unregistered', 'unregistered', 'unregistered',
+    'pending', 'resolved', 'resolved', null,
+  ]);
+  assert.equal(rows[7].status.label, '위험');
+  assert.equal(matchesResourceResult(rows[5], 'all', '로그 백업'), true);
+  assert.equal(matchesResourceResult(rows[5], 'all', '김담당'), true);
+});
+
+test('progress follows the selected report after registering, completing and removing an action', () => {
+  const server = record('same-host', { actionItems: '용량 점검' });
+  const another = month([record('same-host')]);
+  const state = () => buildResourceResults(month([server]))[0].actionStatus;
+  assert.equal(state(), 'unregistered');
+  server.action = { isResolved: false };
+  assert.equal(state(), 'pending');
+  server.action.isResolved = true;
+  assert.equal(state(), 'resolved');
+  server.action.isResolved = null;
+  server.action.memo = '보류한 작업 메모';
+  assert.equal(state(), 'unregistered');
+  assert.equal(matchesResourceResult(buildResourceResults(month([server]))[0], 'all', '보류한 작업'), true);
+  assert.equal(buildResourceResults(another)[0].actionStatus, null);
+  server.action = null;
+  assert.equal(state(), 'unregistered');
+});

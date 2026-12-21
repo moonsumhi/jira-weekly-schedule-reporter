@@ -577,13 +577,14 @@ const sections = computed(() =>
     {
       id: 'report-resources',
       no: '01',
-      label: isPlan.value ? '자원 점검 계획' : '자원 사용량 및 조치 내역',
+      label: isPlan.value ? '자원 점검 계획' : '자원 사용량 및 확인 사항',
     },
+    ...(isPlan.value ? [] : [{ id: 'report-actions', no: '02', label: '조치 현황' }]),
     ...(report.value?.snapshot.plan
       ? [{ id: 'report-plan', no: '·', label: '계획 대비 수행 현황' }]
       : []),
-    { id: 'report-tasks', no: '02', label: isPlan.value ? '월간 작업 계획' : '월간 작업 결과' },
-    { id: 'report-followup', no: '03', label: isPlan.value ? '추가 안내' : '추가 확인 사항' },
+    { id: 'report-tasks', no: isPlan.value ? '02' : '03', label: isPlan.value ? '월간 작업 계획' : '월간 작업 결과' },
+    { id: 'report-followup', no: isPlan.value ? '03' : '04', label: isPlan.value ? '추가 안내' : '추가 확인 사항' },
   ].filter(
     (s) =>
       (s.id !== 'report-participants' || editable.value || report.value?.participants?.length) &&

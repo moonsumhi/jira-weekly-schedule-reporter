@@ -530,7 +530,7 @@ async def export_monthly_detail(
             for issue in inspection.get('issues') or []:
                 summary.cell(row, 1, '서버 점검 이슈')
                 findings = ' · '.join(f.get('label', '') for f in issue.get('findings') or []) or '조치 내용 확인 필요'
-                action_status = {'resolved': '조치 완료', 'pending': '조치 중', 'unregistered': '조치 미등록'}.get(issue.get('action_status'), '')
+                action_status = {'resolved': '조치 완료', 'pending': '조치 진행 중', 'unregistered': '미조치'}.get(issue.get('action_status'), '')
                 details = [issue.get('host_name', ''), issue.get('ip', ''), findings, action_status,
                            issue.get('source_note', ''), issue.get('action_memo', '')]
                 text_cell(summary, row, 2, ' · '.join(str(value) for value in details if value)).alignment = Alignment(wrap_text=True, vertical='top')

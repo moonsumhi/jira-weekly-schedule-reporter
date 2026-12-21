@@ -27,17 +27,15 @@
             no-caps
             toggle-color="primary"
             :disable="busy"
-            :options="[
-              { label: '조치 중', value: false },
-              { label: '조치 완료', value: true },
-            ]"
+            :options="actionOptions"
             class="action-status-toggle q-mb-lg"
           />
           <q-input
             v-model="memo"
             outlined
             type="textarea"
-            label="조치 내용"
+            :label="resolved ? '조치 내용 (필수)' : '조치 내용'"
+            :aria-required="resolved === true"
             autogrow
             autofocus
             :disable="busy"
@@ -98,7 +96,7 @@
           color="primary"
           label="조치 저장"
           :loading="busy"
-          :disable="loading || reading || !context"
+          :disable="loading || reading || !context || needsMemo"
           @click="save"
         />
       </q-card-actions>
@@ -117,6 +115,7 @@ import {
   type ReportActionTarget,
   type ReportActionEditContext,
 } from 'src/services/inspectionReports';
+import { actionOptions } from 'src/utils/inspectionResources';
 const props = defineProps<{
   modelValue: boolean;
   report: InspectionReport;
@@ -130,7 +129,7 @@ const $q = useQuasar();
 const context = ref<ReportActionEditContext | null>(null);
 const memo = ref(''),
   images = ref<string[]>([]),
-  resolved = ref(false);
+  resolved = ref<boolean | null>(false);
 const loading = ref(false),
   busy = ref(false),
   reading = ref(false),
@@ -138,6 +137,7 @@ const loading = ref(false),
   initial = ref('');
 const fileInput = ref<HTMLInputElement | null>(null);
 const draft = computed(() => JSON.stringify([memo.value, images.value, resolved.value]));
+const needsMemo = computed(() => resolved.value === true && !memo.value.trim());
 let generation = 0;
 watch(
   () => props.modelValue,
@@ -153,7 +153,7 @@ watch(
       context.value = loaded;
       memo.value = loaded.action?.memo || '';
       images.value = [...(loaded.action?.images || [])];
-      resolved.value = loaded.action?.isResolved ?? false;
+      resolved.value = loaded.action ? loaded.action.isResolved : false;
       initial.value = draft.value;
     } catch (e) {
       if (token === generation) error.value = inspectionError(e);
@@ -219,7 +219,7 @@ async function addImages(event: Event) {
   }
 }
 async function save() {
-  if (!context.value || !props.target || busy.value || reading.value) return;
+  if (!context.value || !props.target || busy.value || reading.value || needsMemo.value) return;
   busy.value = true;
   error.value = '';
   try {

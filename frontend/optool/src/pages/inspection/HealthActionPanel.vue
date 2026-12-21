@@ -38,7 +38,7 @@
       <div class="action-content">
         <div class="action-byline">
           <span class="action-status" :class="{ resolved: action.isResolved }">{{
-            action.isResolved ? '조치 완료' : '조치 중'
+            actionStates[savedActionStatus(action.isResolved)].label
           }}</span
           ><span>{{ action.actor }}</span
           ><time>{{ displayDate(action.updatedAt || action.createdAt) }}</time>
@@ -81,8 +81,17 @@
     </div>
     <div v-if="editing" class="action-editor">
       <div class="action-editor-heading">
-        <strong>{{ action ? '조치 수정' : '조치 등록' }}</strong
-        ><q-toggle v-model="form.isResolved" label="조치 완료" dense size="sm" :disable="saving" />
+        <strong>{{ action ? '조치 수정' : '조치 등록' }}</strong>
+        <q-btn-toggle
+          v-model="form.isResolved"
+          aria-label="조치 상태"
+          unelevated
+          dense
+          no-caps
+          toggle-color="primary"
+          :disable="saving"
+          :options="actionOptions"
+        />
       </div>
       <q-input
         v-model="form.memo"
@@ -90,7 +99,8 @@
         outlined
         autogrow
         @paste="onMemoPaste"
-        label="조치 내용"
+        :label="form.isResolved ? '조치 내용 (필수)' : '조치 내용'"
+        :aria-required="form.isResolved === true"
         placeholder="확인한 내용과 수행한 조치를 작성해 주세요."
         hint="이미지를 붙여넣으면 아래 증빙 이미지에 추가됩니다."
         :disable="saving || processingImages"
@@ -140,6 +150,7 @@
           color="primary"
           label="저장"
           @click="save"
+          :disable="needsMemo"
           :loading="saving || processingImages"
         />
       </div>
@@ -157,25 +168,20 @@ import { useQuasar } from 'quasar';
 import { api } from 'boot/axios';
 import { useAuthStore } from 'stores/auth';
 import InspectionImagePreview from 'src/components/inspection/InspectionImagePreview.vue';
+import type { ReportAction } from 'src/services/inspectionReports';
+import { actionOptions, actionStates, savedActionStatus } from 'src/utils/inspectionResources';
 
-interface ActionOut {
-  id: string;
+const props = defineProps<{
   reportId: string;
   hostName: string;
-  memo: string;
-  images: string[];
-  actor: string;
-  createdAt: string | null;
-  updatedAt: string | null;
-  isResolved: boolean;
-}
-
-const props = defineProps<{ reportId: string; hostName: string }>();
+  initialAction?: ReportAction | null;
+}>();
+const emit = defineEmits<{ changed: [] }>();
 
 const $q = useQuasar();
 const auth = useAuthStore();
 const isInternal = computed(() => auth.me?.isInternal !== false);
-const action = ref<ActionOut | null>(null);
+const action = ref<ReportAction | null>(null);
 const editing = ref(false);
 const saving = ref(false);
 const imageLoads = ref(0);
@@ -186,14 +192,19 @@ const loading = ref(false),
 let request = 0;
 const imgInput = ref<HTMLInputElement | null>(null);
 
-const form = ref({ memo: '', images: [] as string[], isResolved: true });
+const form = ref<Pick<ReportAction, 'memo' | 'images' | 'isResolved'>>({
+  memo: '', images: [], isResolved: true,
+});
+const needsMemo = computed(() => form.value.isResolved === true && !form.value.memo.trim());
 
 const previewDialog = ref(false);
 const previewImg = ref('');
 
-function displayDate(value: string | null) {
+function displayDate(value?: string | null) {
   if (!value) return '';
-  const date = new Date(value);
+  // The health action API formats UTC timestamps without a zone.
+  const utcTime = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(value);
+  const date = new Date(utcTime ? value.replace(' ', 'T') + 'Z' : value);
   return Number.isNaN(date.getTime())
     ? value
     : new Intl.DateTimeFormat('sv-SE', {
@@ -204,11 +215,18 @@ function displayDate(value: string | null) {
 }
 async function load() {
   const token = ++request;
+  // Asset history already supplies this one action, including its evidence.
+  if (props.initialAction) {
+    action.value = props.initialAction;
+    loading.value = false;
+    loadError.value = false;
+    return;
+  }
   loading.value = true;
   loadError.value = false;
   action.value = null;
   try {
-    const res = await api.get<ActionOut[]>(`/health-reports/${props.reportId}/actions`);
+    const res = await api.get<ReportAction[]>(`/health-reports/${props.reportId}/actions`);
     if (token === request)
       action.value = res.data.find((a) => a.hostName === props.hostName) ?? null;
   } catch {
@@ -236,15 +254,16 @@ function cancelEdit() {
 }
 
 async function save() {
-  if (processingImages.value) return;
+  if (processingImages.value || saving.value || needsMemo.value) return;
   saving.value = true;
   try {
-    const res = await api.post<ActionOut>(
+    const res = await api.post<ReportAction>(
       `/health-reports/${props.reportId}/actions/${encodeURIComponent(props.hostName)}`,
-      form.value,
+      { memo: form.value.memo, images: form.value.images, is_resolved: form.value.isResolved },
     );
     action.value = res.data;
     editing.value = false;
+    emit('changed');
     $q.notify({ type: 'positive', message: '조치 내역이 저장되었습니다.' });
   } catch {
     $q.notify({ type: 'negative', message: '저장에 실패했습니다.' });
@@ -267,6 +286,7 @@ function confirmDelete() {
           `/health-reports/${props.reportId}/actions/${encodeURIComponent(props.hostName)}`,
         );
         action.value = null;
+        emit('changed');
         $q.notify({ type: 'positive', message: '삭제되었습니다.' });
       } catch {
         $q.notify({ type: 'negative', message: '삭제에 실패했습니다.' });
@@ -484,6 +504,7 @@ button.action-thumb:focus-visible {
 }
 .action-editor-heading {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -492,6 +513,14 @@ button.action-thumb:focus-visible {
 }
 .action-editor-heading strong {
   font-weight: 500;
+}
+.action-editor-heading :deep(.q-btn) {
+  font-size: 12px;
+  padding: 6px 10px;
+}
+.action-editor-heading :deep(.q-btn-toggle) {
+  border: 1px solid #c9d0db;
+  border-radius: 7px;
 }
 .action-editor :deep(textarea) {
   min-height: 104px;

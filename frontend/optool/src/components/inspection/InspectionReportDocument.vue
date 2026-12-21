@@ -186,7 +186,7 @@
       <div class="section-title">
         <div>
           <div class="section-number">01</div>
-          <h2>자원 사용량 및 조치 내역</h2>
+          <h2>자원 사용량 및 확인 사항</h2>
         </div>
         <span v-if="report.snapshot.servers.length" class="section-count"
           >확인 필요 {{ resourceFindings.length }}대</span
@@ -194,11 +194,9 @@
       </div>
       <p class="section-description">
         {{
-          isPlan
-            ? '정기 자원 점검 대상 · 월간 작업'
-            : report.snapshot.source
-              ? `${report.snapshot.source.reportDate} 점검 시점의 측정값`
-              : '선택한 월의 점검 데이터가 없습니다.'
+          report.snapshot.source
+            ? `${report.snapshot.source.reportDate} 점검 시점의 측정값`
+            : '선택한 월의 점검 데이터가 없습니다.'
         }}<template v-if="report.snapshot.comparison">
           · 비교 {{ report.snapshot.comparison.reportDate }}</template
         >
@@ -231,7 +229,7 @@
             <tr>
               <th>서버 / IP</th>
               <th>확인 사항</th>
-              <th>조치 내역</th>
+              <th>조치 상태</th>
             </tr>
           </thead>
           <tbody>
@@ -278,15 +276,18 @@
                     {{ finding.label }}
                   </p>
                 </div>
-                <p v-if="!row.metrics.length && !row.findings.length" class="resource-pending-note">
-                  {{ row.server.action ? '진행 중인 조치 확인' : '점검표의 조치 사항 확인' }}
+                <p v-if="inspectionActionNote(row.server.actionItems)" class="resource-pending-note">
+                  {{ inspectionActionNote(row.server.actionItems) }}
+                </p>
+                <p v-else-if="!row.metrics.length && !row.findings.length" class="resource-pending-note">
+                  조치 내역 확인
                 </p>
               </td>
               <td class="resource-action-cell">
-                <span class="mobile-action-label">조치 내역</span>
+                <span class="mobile-action-label">조치 상태</span>
                 <InspectionReportAction
+                  view="status"
                   :action="row.server.action"
-                  :action-items="row.server.actionItems"
                   :host-name="row.server.hostName"
                   :editable="editable"
                   @edit="emit('action', { rowKey: row.server.key, hostName: row.server.hostName })"
@@ -295,7 +296,7 @@
             </tr>
           </tbody>
         </table>
-        <p v-else-if="!pendingUnmatchedActions.length" class="resource-all-clear quiet-empty">
+        <p v-else class="resource-all-clear quiet-empty">
           확인이 필요한 항목이 없습니다.
         </p>
         <p class="table-footnote">
@@ -371,7 +372,8 @@
                 </td>
                 <td>
                   <InspectionReportAction
-                    v-if="editable || server.action || inspectionActionNote(server.actionItems)"
+                    v-if="editable || server.action"
+                    :view="server.action ? 'full' : 'create'"
                     :action="server.action"
                     :action-items="server.actionItems"
                     :host-name="server.hostName"
@@ -389,14 +391,44 @@
         <q-icon name="insert_chart_outlined" size="28px" /><span>점검 데이터 없음</span>
         <p>자원 점검에서 데이터를 업로드한 뒤 ‘최신 내용 불러오기’를 눌러 주세요.</p>
       </div>
-      <div v-if="pendingUnmatchedActions.length" class="unmatched-actions">
+      <div v-if="report.snapshot.missingAssetResources.length" class="missing-resources">
+        <b>점검 데이터가 없는 작업 대상 서버</b>
+        <p>{{ report.snapshot.missingAssetResources.map((a) => a.name).join(' · ') }}</p>
+      </div>
+    </section>
+
+    <section
+      v-if="!isPlan"
+      id="report-actions"
+      class="paper-section"
+      aria-labelledby="report-actions-title"
+    >
+      <div class="section-title">
+        <div>
+          <div class="section-number">02</div>
+          <h2 id="report-actions-title">조치 현황</h2>
+        </div>
+        <span v-if="actionRows.length" class="section-count">
+          조치 완료율 {{ Math.round((completedCount / actionRows.length) * 100) }}%
+        </span>
+      </div>
+      <InspectionReportActionTable
+        :key="report.id"
+        :rows="actionRows"
+        :editable="editable"
+        @server="emit('server', $event)"
+        @action="emit('action', $event)"
+      />
+      <div v-if="report.snapshot.unmatchedActions.length" class="unmatched-actions">
         <h3>
-          대상 서버 확인이 필요한 조치 <span>{{ pendingUnmatchedActions.length }}건</span>
+          대상 서버 확인이 필요한 조치 <span>{{ report.snapshot.unmatchedActions.length }}건</span>
         </h3>
-        <p class="cell-sub">
-          점검 데이터에서 대상 서버를 찾을 수 없거나 호스트명이 중복된 미완료 조치입니다.
-        </p>
-        <div v-for="action in pendingUnmatchedActions" :key="action.id" class="unmatched-action">
+        <p class="cell-sub">대상 서버를 식별할 수 없어 위 서버별 집계에서 제외했습니다.</p>
+        <div
+          v-for="action in report.snapshot.unmatchedActions"
+          :key="action.id"
+          class="unmatched-action"
+        >
           <b>{{ action.hostName }}</b>
           <InspectionReportAction
             :action="action"
@@ -406,17 +438,13 @@
           />
         </div>
       </div>
-      <div v-if="report.snapshot.missingAssetResources.length" class="missing-resources">
-        <b>점검 데이터가 없는 작업 대상 서버</b>
-        <p>{{ report.snapshot.missingAssetResources.map((a) => a.name).join(' · ') }}</p>
-      </div>
     </section>
 
     <InspectionPlanComparison v-if="!isPlan" :report="report" />
     <section v-if="!isPlan" id="report-tasks" class="paper-section">
       <div class="section-title">
         <div>
-          <div class="section-number">02</div>
+          <div class="section-number">03</div>
           <h2>월간 작업 결과</h2>
         </div>
         <span class="section-count">{{ stats.planned }}건</span>
@@ -507,7 +535,7 @@
     >
       <div class="section-title">
         <div>
-          <div class="section-number">03</div>
+          <div class="section-number">{{ isPlan ? '03' : '04' }}</div>
           <h2>{{ noteLabel }}</h2>
         </div>
         <q-btn
@@ -594,27 +622,12 @@
         v-for="(server, index) in report.snapshot.servers"
         :key="server.key"
         :server="server"
+        :action-target="actionServerKeys.has(server.key)"
         :index="index"
         :thresholds="report.snapshot.thresholds"
         :editable="editable"
         @action="emit('action', { rowKey: server.key, hostName: server.hostName })"
       />
-      <div v-if="report.snapshot.unmatchedActions.length" class="unmatched-actions">
-        <h3>대상 서버를 확인할 수 없는 조치</h3>
-        <div
-          v-for="action in report.snapshot.unmatchedActions"
-          :key="action.id"
-          class="unmatched-action"
-        >
-          <b>{{ action.hostName }}</b>
-          <InspectionReportAction
-            :action="action"
-            :host-name="action.hostName"
-            :editable="editable"
-            @edit="emit('action', { actionId: action.id, hostName: action.hostName })"
-          />
-        </div>
-      </div>
     </section>
     <footer class="document-footer">
       <p>
@@ -639,11 +652,13 @@
 import { computed, ref, watch } from 'vue';
 import { participantWork } from 'src/utils/inspectionParticipants';
 import {
+  reportActionRows,
   resourceReview,
   resourceMetricLevel,
   inspectionActionNote,
 } from 'src/utils/inspectionReportResources';
 import InspectionReportAction from './InspectionReportAction.vue';
+import InspectionReportActionTable from './InspectionReportActionTable.vue';
 import InspectionPlanSections from './InspectionPlanSections.vue';
 import InspectionPlanComparison from './InspectionPlanComparison.vue';
 import InspectionWorkPlanLinks from './InspectionWorkPlanLinks.vue';
@@ -688,8 +703,12 @@ const otherResourceServers = computed(() => {
   return props.report.snapshot.servers.filter((server) => !displayedKeys.has(server.key));
 });
 const resourceClearCount = computed(() => otherResourceServers.value.length);
-const pendingUnmatchedActions = computed(() =>
-  props.report.snapshot.unmatchedActions.filter((action) => action.isResolved === false),
+const actionRows = computed(() =>
+  reportActionRows(props.report.snapshot.servers, resourceFindings.value),
+);
+const actionServerKeys = computed(() => new Set(actionRows.value.map(({ server }) => server.key)));
+const completedCount = computed(
+  () => actionRows.value.filter((row) => row.actionStatus === 'resolved').length,
 );
 const showAllResources = ref(false);
 const appendixServer = ref<string | null>(null);
@@ -1121,10 +1140,10 @@ h4 {
   text-align: left;
 }
 .resource-review-table th:first-child {
-  width: 22%;
+  width: 27%;
 }
 .resource-review-table th:nth-child(2) {
-  width: 33%;
+  width: 49%;
 }
 .resource-review-table td {
   padding: 16px 12px;
@@ -1522,6 +1541,14 @@ h4 {
   }
 }
 @media print {
+  #report-actions {
+    break-inside: avoid-page;
+  }
+  .resource-review-table .resource-pending-note,
+  .resource-review-table .resource-other-findings p {
+    margin-bottom: 0;
+    line-height: 1.55;
+  }
   .resource-review-table thead {
     display: table-header-group;
   }
@@ -1531,7 +1558,7 @@ h4 {
   }
   .resource-review-table td {
     display: table-cell;
-    padding: 12px;
+    padding: 7px 10px;
     border-bottom: 1px solid #edf0f3;
   }
   .resource-review-table .resource-action-cell {
@@ -1540,6 +1567,13 @@ h4 {
   }
   .mobile-action-label {
     display: none;
+  }
+  .unmatched-actions > .cell-sub {
+    break-after: avoid;
+  }
+  .unmatched-actions,
+  .unmatched-action {
+    break-inside: avoid;
   }
   .unmatched-action {
     grid-template-columns: minmax(120px, 22%) minmax(0, 1fr);
