@@ -9,7 +9,7 @@ from markdown_it import MarkdownIt
 
 
 _markdown = MarkdownIt('commonmark', {'html': False}).enable('strikethrough')
-_plan_image = re.compile(r'/api/uploads/pm/[a-f0-9]{32}\.(?:png|jpe?g|webp|gif)(?:#width=(?:[1-9][0-9]|100))?')
+PM_IMAGE = re.compile(r'/api/uploads/pm/[a-f0-9]{32}\.(?:png|jpe?g|webp|gif)(?:#width=(?:[1-9][0-9]|100))?')
 
 
 def formatted_lines(segments):
@@ -54,7 +54,7 @@ def formatted_lines(segments):
                             yield runs
                         runs = [(quote, ())] if quote else []
                     elif (child.type == 'image' and segment.get('field') in ('detail', 'before', 'after')
-                          and _plan_image.fullmatch(child.attrGet('src') or '')):
+                          and PM_IMAGE.fullmatch(child.attrGet('src') or '')):
                         if runs:
                             yield runs
                         yield [(child.attrGet('src'), ('image',))]
