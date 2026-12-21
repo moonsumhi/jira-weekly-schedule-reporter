@@ -17,7 +17,7 @@ EDITABLE = (*BEFORE, 'REVIEW')
 BLOCKED = {'CANCELLED': '취소', 'REJECTED': '반려', 'ON_HOLD': '보류'}
 SR_FIELDS = {key: 1 for key in (
     'sr_no', 'title', 'status', 'related_system', 'requester_name', 'assignee_id', 'assignee_name',
-    'desired_deploy_date', 'deployment_required', 'deployed', 'deployed_at', 'deleted_at',
+    'desired_due_date', 'deployment_required', 'deployed', 'deployed_at', 'deleted_at',
     'deployment_item', 'request_type', 'impact_scope', 'reviewer_name')}
 
 
@@ -237,7 +237,7 @@ def brief(sr):
             'request_type': sr.get('request_type') or '', 'impact_scope': sr.get('impact_scope') or '',
             'reviewer_name': sr.get('reviewer_name') or '', 'requester_name': sr.get('requester_name') or '',
             'assignee_id': str(sr.get('assignee_id') or ''), 'assignee': sr.get('assignee_name') or '',
-            'desired': kst(sr.get('desired_deploy_date'))[:10]}
+            'desired': kst(sr.get('desired_due_date'))[:10]}
 
 
 async def sources(ids):

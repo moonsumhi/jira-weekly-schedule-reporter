@@ -53,7 +53,7 @@
 | 편성 후 취소·반려·보류·배포 불필요 전환 | 해당 항목을 표시하고 실행 대상에서 뺀다. 편성 단계에는 제외, 계획 확정 후에는 변경 사유와 미실시 내역을 보존한다. |
 | 배포 실패·원복 | 시도 시각, 원인, 복구 여부, 담당자와 후속 조치를 기록한다. 재시도 편성은 이전 결과와 연결한다. 실패를 이월로 덮어쓰지 않는다. |
 
-희망 배포일은 요청 정보가 있는 경우에만 참고한다. 완료목표일, 배포 예정 일시, 실제 배포 일시, SR 처리 완료 시각을 각각 관리한다. 예정일이 희망일보다 늦으면 사전 확인 대상으로 표시한다.
+SR 편성 목록에는 요청자가 입력한 희망 완료일을 표시한다. 회차의 배포 예정일이 희망 완료일보다 늦으면 ‘희망 완료일 초과’로 표시한다. 희망 완료일이 비어 있으면 ‘—’로 표시한다. 운영팀의 완료목표일, 배포 예정 일시, 실제 배포 일시, SR 처리 완료 시각은 각각 관리한다.
 
 ## 3. 회차와 문서의 관계
 
@@ -124,7 +124,7 @@ SR이 여러 건이면 제목을 눌러 해당 SR을 선택하거나 이전·다
 ### 기존 기능과 접점
 
 - 메뉴는 [시스템 하위 메뉴 등록](../../app/db/startup.py)과 [프런트 라우터](../../frontend/optool/src/router/routes.ts)에 `/pm/sr/deployments`를 추가한다. 상세 경로는 `/pm/sr/deployments/:id`로 두고 기존 메뉴 이름·정렬·숨김 설정을 보존한다. 기존 `sr` 메뉴 권한에 처리자·관리자 조건을 추가한다.
-- [SR 모델](../../app/models/sr/service_request.py)의 `deployment_required`, `desired_deploy_date`, `deployed`, `deployed_at`을 재사용한다. 목록 응답에 필요한 배포 요약을 일괄 조회하고, 편성 후보는 별도 조회한다. 기존 수기 배포 기록은 그대로 둔다. 회차를 통해 결과가 기록된 SR에는 중복 수정 대신 해당 회차로 가는 링크를 둔다.
+- [SR 모델](../../app/models/sr/service_request.py)의 `deployment_required`, `desired_due_date`, `deployed`, `deployed_at`을 재사용한다. 목록 응답에 필요한 배포 요약을 일괄 조회하고, 편성 후보는 별도 조회한다. 기존 수기 배포 기록은 그대로 둔다. 회차를 통해 결과가 기록된 SR에는 중복 수정 대신 해당 회차로 가는 링크를 둔다.
 - [결과서 확정 후 처리](../../app/services/sr/deployment_results.py)는 기존 [완료 알림](../../app/routers/sr/admin_requests.py)을 사용한다. 배포 시각은 `deployed_at`, 처리 완료 시각은 `actual_completed_at`에 기록한다. PM 일감은 변경하지 않는다.
 - 작업 문서는 [기존 검색·연결 로직](../../app/services/inspection_work_plans.py)에서 공통 기능을 분리한다. `form_entries`의 `JOB-PLAN-SERVICE`, `JOB-PLAN-NONSERVICE`, `JOB-RESULT` 양식을 지원한다. 점검 전용 API를 그대로 호출하면 서버 점검 권한까지 필요하므로 SR 권한을 확인하는 별도 경로를 제공한다.
 - [월간 점검 계획서·결과서](monthly-inspection-plans.md)의 초안 갱신, 확정·개정, 인쇄 패턴을 따른다. 배포 문서의 기준 키는 회차 ID다. 같은 달 1차·2차가 서로 덮어쓰지 않아야 한다.

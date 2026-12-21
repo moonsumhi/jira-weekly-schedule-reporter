@@ -266,10 +266,10 @@
               }}
             </q-item-label>
           </q-item-section>
-          <q-item-section side
-            >희망 {{ c.desired || '미지정'
-            }}<span v-if="late(c)" class="text-negative">희망일 초과</span></q-item-section
-          >
+          <q-item-section side class="candidate-due" :class="{ 'text-negative': late(c) }">
+            <span>{{ late(c) ? '희망 완료일 초과' : '희망 완료일' }}</span>
+            <span>{{ c.desired || '—' }}</span>
+          </q-item-section>
         </q-item>
         <q-item v-if="!candidates.length && !loading" class="picker-empty">
           <q-item-section>{{
@@ -694,6 +694,14 @@ function resume(r: Target) {
   height: 100%;
   text-align: center;
   color: var(--bo-muted);
+}
+.candidate-due {
+  white-space: nowrap;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.candidate-due span:last-child {
+  font-weight: 600;
 }
 @media (max-width: 560px) {
   .picker-list :deep(.q-item) {
