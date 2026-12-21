@@ -1251,7 +1251,7 @@ function findImportOverlaps(templateId: string, importedData: Record<string, Sec
             else exactFieldMatches += 1
             break
           }
-          if (Math.min(imported.length, existing.length) >= 20 && (imported.includes(existing) || existing.includes(imported))) {
+          if (Math.min(imported.length, existing.length) >= 40 && (imported.includes(existing) || existing.includes(imported))) {
             fieldMatched = true
             longContentMatch = true
             break
