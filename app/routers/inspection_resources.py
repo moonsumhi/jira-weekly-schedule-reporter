@@ -1,8 +1,11 @@
 """Regular resource inspections reference canonical server assets; measurements remain historical."""
+from base64 import b64decode
 from datetime import date, timedelta
+from io import BytesIO
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
+from PIL import Image
 from pydantic import BaseModel, Field, field_validator
 from pymongo.errors import DuplicateKeyError
 
@@ -59,6 +62,23 @@ class ActionStatusChange(BaseModel):
     status: ActionStatus
     memo: str = Field(default='', max_length=10000)
     previous_memo: str = ''
+    additional_images: list[str] = Field(default_factory=list)
+
+
+def validate_evidence(images: list[str]):
+    formats = {'data:image/png;base64': 'PNG', 'data:image/jpeg;base64': 'JPEG',
+               'data:image/webp;base64': 'WEBP', 'data:image/gif;base64': 'GIF'}
+    for src in images:
+        header, _, payload = src.partition(',')
+        if len(payload) > 4 * 1024 * 1024:  # 3 MiB before base64 encoding
+            raise HTTPException(422, '증빙 이미지는 한 장당 3MB 이하로 첨부해 주세요.')
+        try:
+            if header not in formats:
+                raise ValueError
+            with Image.open(BytesIO(b64decode(payload, validate=True)), formats=[formats[header]]) as image:
+                image.verify()
+        except (ValueError, OSError, SyntaxError, Image.DecompressionBombError):
+            raise HTTPException(422, '증빙 이미지를 확인해 주세요. PNG, JPG, GIF, WebP 파일만 첨부할 수 있습니다.')
 
 
 @router.get('/{source_id}/action-history')
@@ -90,6 +110,8 @@ async def server_action_images(source_id: str, action_id: str, row_key: str, use
 async def change_action_status(source_id: str, body: ActionStatusChange, user: User):
     if not user.is_internal:
         raise HTTPException(403, '내부 사용자만 조치 상태를 변경할 수 있습니다.')
+    if body.additional_images and body.status != 'resolved':
+        raise HTTPException(422, '조치 완료 시에만 증빙 이미지를 추가할 수 있습니다.')
     source = await reports.source_doc(source_id, body.month)
     projection = {'host_name': 1, 'is_resolved': 1, 'updated_at': 1}
     if body.status == 'resolved':
@@ -110,18 +132,29 @@ async def change_action_status(source_id: str, body: ActionStatusChange, user: U
         if (action or {}).get('memo', '') != body.previous_memo:
             raise HTTPException(409, '조치 내용이 변경되었습니다. 최신 내용을 확인하고 다시 작성해 주세요.')
         values['memo'] = body.memo.strip()
+        validate_evidence(body.additional_images)
     col = M.get_db()[M.HEALTH_ACTIONS]
     if action:
         expected = {k: action.get(k) for k in ('_id', 'updated_at', 'is_resolved')}
         if body.status == 'resolved':
             expected['memo'] = action.get('memo')
-        result = await col.update_one(expected, {'$set': values})
+        update = {'$set': values}
+        if body.additional_images:
+            # Only read the selected action's evidence, never all images in the source.
+            existing = await col.find_one(expected)
+            if not existing:
+                raise HTTPException(409, conflict)
+            reports.size_guard({**existing, **values, 'images': existing.get('images', []) + body.additional_images})
+            update['$push'] = {'images': {'$each': body.additional_images}}
+        result = await col.update_one(expected, update)
         if not result.matched_count:
             raise HTTPException(409, conflict)
     else:
+        new_action = {**reports.new_resource_action(str(source['_id']), hostname),
+                      'memo': '', 'images': body.additional_images, **values}
+        reports.size_guard(new_action)
         try:
-            await col.insert_one({**reports.new_resource_action(str(source['_id']), hostname),
-                                  'memo': '', 'images': [], **values})
+            await col.insert_one(new_action)
         except DuplicateKeyError:
             raise HTTPException(409, conflict)
 

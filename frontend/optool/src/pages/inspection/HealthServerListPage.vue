@@ -267,7 +267,7 @@
       :model-value="!!completion"
       aria-labelledby="completion-title"
       no-backdrop-dismiss
-      :persistent="!!savingActionKey"
+      :persistent="!!savingActionKey || completion?.reading"
       @update:model-value="completion = null"
     >
       <q-card v-if="completion" class="completion-dialog">
@@ -282,41 +282,50 @@
             dense
             icon="close"
             aria-label="조치 완료 창 닫기"
-            :disable="!!savingActionKey"
+            :disable="!!savingActionKey || completion.reading"
             @click="completion = null"
           />
         </q-card-section>
-        <q-card-section class="q-pt-none">
+        <q-card-section class="completion-body q-pt-none">
           <p v-if="completion.row.notes.length" class="completion-reason">
             <b>확인 사항</b>{{ completion.row.notes.join(' · ') }}
           </p>
-          <q-input
-            v-model="completion.memo"
-            type="textarea"
-            outlined
-            autofocus
-            counter
-            rows="4"
-            maxlength="10000"
-            label="조치 내용 (필수)"
-            aria-required="true"
-            stack-label
-            placeholder="어떻게 조치했고 결과가 어땠는지 적어 주세요."
-            :disable="!!savingActionKey"
-          />
+          <ActionEvidenceInput
+            v-model="completion.images"
+            v-model:reading="completion.reading"
+            :disabled="!!savingActionKey || completion.conflict"
+          >
+            <q-input
+              v-model="completion.memo"
+              type="textarea"
+              outlined
+              autofocus
+              counter
+              rows="4"
+              maxlength="10000"
+              label="조치 내용 (필수)"
+              aria-required="true"
+              stack-label
+              placeholder="어떻게 조치했고 결과가 어땠는지 적어 주세요."
+              :disable="!!savingActionKey"
+            />
+          </ActionEvidenceInput>
+          <p v-if="completion.row.record?.action" class="text-caption q-mt-xs q-mb-none">
+            기존 증빙은 유지되고 새로 첨부한 이미지가 추가됩니다.
+          </p>
           <q-banner v-if="completion.error" rounded class="bg-red-1 text-negative q-mt-sm" role="alert">
             {{ completion.error }}
           </q-banner>
         </q-card-section>
         <q-card-actions align="right" class="q-px-md q-pt-none q-pb-md">
-          <q-btn flat label="취소" :disable="!!savingActionKey" @click="completion = null" />
+          <q-btn flat label="취소" :disable="!!savingActionKey || completion.reading" @click="completion = null" />
           <q-btn
             unelevated
             color="primary"
             label="조치 완료 저장"
             :loading="!!savingActionKey"
-            :disable="busy || completion.conflict || !completion.memo.trim()"
-            @click="saveStatus(completion.row, 'resolved', completion.memo)"
+            :disable="busy || completion.reading || completion.conflict || !completion.memo.trim()"
+            @click="saveStatus(completion.row, 'resolved')"
           />
         </q-card-actions>
       </q-card>
@@ -383,6 +392,7 @@ import {
 } from 'src/services/inspectionResources';
 import { reportTime, type ResourceServer } from 'src/services/inspectionReports';
 import InspectionMonthPicker from 'src/components/inspection/InspectionMonthPicker.vue';
+import ActionEvidenceInput from 'src/components/inspection/ActionEvidenceInput.vue';
 import ResourceTargetsDialog from 'src/components/inspection/ResourceTargetsDialog.vue';
 import ResourceHostnameDialog from 'src/components/inspection/ResourceHostnameDialog.vue';
 import ResourceExceptionMapping from 'src/components/inspection/ResourceExceptionMapping.vue';
@@ -456,6 +466,8 @@ const savingActionKey = ref('');
 const completion = ref<{
   row: ResourceResultRow;
   memo: string;
+  images: string[];
+  reading: boolean;
   error: string;
   conflict: boolean;
 } | null>(null);
@@ -680,17 +692,20 @@ function changeStatus(row: ResourceResultRow, status: ResourceActionStatus) {
   if (!row.record || !row.actionStatus || row.actionStatus === status || busy.value || !canWrite.value)
     return;
   if (status === 'resolved') {
-    completion.value = { row, memo: row.record.action?.memo ?? '', error: '', conflict: false };
+    completion.value = {
+      row, memo: row.record.action?.memo ?? '', images: [], reading: false, error: '', conflict: false,
+    };
     return;
   }
   void saveStatus(row, status);
 }
-async function saveStatus(row: ResourceResultRow, status: ResourceActionStatus, memo = '') {
+async function saveStatus(row: ResourceResultRow, status: ResourceActionStatus) {
   const source = data.value?.source;
   if (!source || !row.record || !row.actionStatus || busy.value || !canWrite.value)
     return;
   const dialog = completion.value;
-  if (status === 'resolved' && (!dialog || dialog.conflict || !memo.trim())) return;
+  const memo = dialog?.memo.trim() ?? '';
+  if (status === 'resolved' && (!dialog || dialog.reading || dialog.conflict || !memo)) return;
   if (dialog) dialog.error = '';
   savingActionKey.value = row.key;
   try {
@@ -700,7 +715,7 @@ async function saveStatus(row: ResourceResultRow, status: ResourceActionStatus, 
       row.record.key,
       row.actionStatus,
       status === 'resolved'
-        ? { status, memo: memo.trim(), previous_memo: row.record.action?.memo ?? '' }
+        ? { status, memo, previous_memo: row.record.action?.memo ?? '', additional_images: dialog?.images ?? [] }
         : { status },
     );
     completion.value = null;
@@ -1048,6 +1063,15 @@ p {
   width: 540px;
   max-width: calc(100vw - 32px);
   border-radius: 12px;
+}
+.completion-dialog {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 48px);
+}
+.completion-body {
+  min-height: 0;
+  overflow-y: auto;
 }
 .completion-reason {
   margin-bottom: 16px;
