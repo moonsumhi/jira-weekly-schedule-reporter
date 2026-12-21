@@ -1,13 +1,10 @@
 <template>
-  <div class="report-action">
-    <span
-      class="action-state"
-      :class="action ? (action.isResolved ? 'resolved' : 'pending') : 'empty'"
-    >
-      {{ action ? (action.isResolved ? '조치 완료' : '조치 중') : '조치 미등록' }}
+  <div class="report-action" :class="view">
+    <span v-if="view === 'full' || view === 'status'" class="action-state" :class="status">
+      {{ actionStates[status].label }}
     </span>
     <q-btn
-      v-if="editable"
+      v-if="editable && view !== 'details'"
       flat
       dense
       no-caps
@@ -19,35 +16,38 @@
       class="action-edit screen-only"
       @click="emit('edit')"
     />
-    <p v-if="sourceNote" class="source-note"><span>점검표 기록</span>{{ sourceNote }}</p>
-    <p v-if="action?.memo" class="action-memo">{{ action.memo }}</p>
-    <p v-else-if="!sourceNote && !action?.images.length" class="action-empty">
-      등록된 조치 내용이 없습니다.
-    </p>
-    <div v-if="action?.images.length" class="evidence-images">
-      <button
-        v-for="(img, i) in action.images"
-        :key="i"
-        type="button"
-        class="evidence-image"
-        :aria-label="`${hostName} 조치 증빙 ${i + 1} 크게 보기`"
-        @click="
-          previewImage = img;
-          previewOpen = true;
-        "
-      >
-        <img :src="img" :alt="`${hostName} 조치 증빙 ${i + 1}`" />
-      </button>
-    </div>
-    <p v-if="action" class="action-author">
-      {{
-        [action.actor, action.updatedAt ? reportTime(action.updatedAt) : '']
-          .filter(Boolean)
-          .join(' · ')
-      }}
-    </p>
+    <template v-if="view === 'full' || view === 'details'">
+      <p v-if="sourceNote" class="source-note"><span>점검표 기록</span>{{ sourceNote }}</p>
+      <p v-if="action?.memo" class="action-memo">{{ action.memo }}</p>
+      <p v-else-if="!sourceNote && !action?.images.length" class="action-empty">
+        등록된 조치 내용이 없습니다.
+      </p>
+      <div v-if="action?.images.length" class="evidence-images">
+        <button
+          v-for="(img, i) in action.images"
+          :key="i"
+          type="button"
+          class="evidence-image"
+          :aria-label="`${hostName} 조치 증빙 ${i + 1} 크게 보기`"
+          @click="
+            previewImage = img;
+            previewOpen = true;
+          "
+        >
+          <img :src="img" :alt="`${hostName} 조치 증빙 ${i + 1}`" />
+        </button>
+      </div>
+      <p v-if="action" class="action-author">
+        {{
+          [action.actor, action.updatedAt ? reportTime(action.updatedAt) : '']
+            .filter(Boolean)
+            .join(' · ')
+        }}
+      </p>
+    </template>
   </div>
   <InspectionImagePreview
+    v-if="previewOpen"
     v-model="previewOpen"
     :src="previewImage"
     :title="`${hostName} · 조치 증빙`"
@@ -58,15 +58,18 @@
 import { computed, ref } from 'vue';
 import { reportTime, type ReportAction } from 'src/services/inspectionReports';
 import { inspectionActionNote } from 'src/utils/inspectionReportResources';
+import { actionStates, savedActionStatus } from 'src/utils/inspectionResources';
 import InspectionImagePreview from './InspectionImagePreview.vue';
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   action?: ReportAction | null;
   actionItems?: string;
   hostName: string;
   editable?: boolean;
-}>();
+  view?: 'full' | 'status' | 'details' | 'create';
+}>(), { view: 'full' });
 const emit = defineEmits<{ edit: [] }>();
+const status = computed(() => props.action ? savedActionStatus(props.action.isResolved) : 'unregistered');
 const sourceNote = computed(() => inspectionActionNote(props.actionItems));
 const previewImage = ref('');
 const previewOpen = ref(false);
@@ -80,25 +83,44 @@ const previewOpen = ref(false);
 }
 .action-state {
   display: inline-block;
-  font-size: 10px;
-  font-weight: 600;
-  padding: 1px 7px;
+  font-size: 11px;
+  font-weight: 650;
+  white-space: nowrap;
+  padding: 2px 7px;
   border-radius: 4px;
 }
 .action-edit {
   margin-left: 8px;
 }
+.report-action.status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.status .action-edit,
+.create .action-edit {
+  margin-left: 0;
+}
 .action-state.pending {
-  color: #986c2f;
-  background: #fbf4e8;
+  color: #1d54af;
+  background: #eaf2ff;
 }
 .action-state.resolved {
-  color: #477866;
-  background: #eef6f1;
+  color: #14634c;
+  background: #e8f7f1;
 }
-.action-state.empty {
-  color: #7b8999;
-  background: #f2f4f7;
+.action-state.unregistered {
+  color: #a23823;
+  background: #fff0ed;
+}
+.details > :first-child {
+  margin-top: 0;
+}
+@media screen {
+  :global(body.body--dark .report-action :is(.action-memo, .source-note, .action-empty, .action-author)) {
+    color: #cbd5e1;
+  }
 }
 .action-memo,
 .source-note {
@@ -156,6 +178,10 @@ const previewOpen = ref(false);
 @media print {
   .action-edit {
     display: none !important;
+  }
+  .report-action {
+    font-size: 11px;
+    line-height: 1.6;
   }
   .action-state {
     print-color-adjust: exact;

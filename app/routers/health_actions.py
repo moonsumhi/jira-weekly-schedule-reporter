@@ -5,10 +5,12 @@ from urllib.parse import unquote
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
+from pymongo.errors import DuplicateKeyError
 
 from app.db.mongo import MongoClientManager
 from app.models.user import UserPublic
 from app.routers.auth import get_current_user
+from app.services.monthly_inspection_reports import new_resource_action, validate_action_memo
 
 router = APIRouter()
 
@@ -16,7 +18,7 @@ router = APIRouter()
 class ActionCreate(BaseModel):
     memo: str = ""
     images: list[str] = []   # base64 data-URL strings
-    is_resolved: bool = True
+    is_resolved: Optional[bool] = True
 
 
 class ActionOut(BaseModel):
@@ -28,7 +30,7 @@ class ActionOut(BaseModel):
     actor: str
     created_at: Optional[str] = None
     updated_at: Optional[str] = None
-    is_resolved: bool
+    is_resolved: Optional[bool]
 
 
 def _fmt(dt) -> Optional[str]:
@@ -74,6 +76,7 @@ async def upsert_action(
     payload: ActionCreate,
     current_user: UserPublic = Depends(get_current_user),
 ):
+    validate_action_memo(payload.is_resolved, payload.memo)
     host_name = unquote(host_name)
     col = MongoClientManager.get_db()[MongoClientManager.HEALTH_ACTIONS]
     actor = current_user.full_name or current_user.email
@@ -95,18 +98,18 @@ async def upsert_action(
         doc = await col.find_one({"_id": existing["_id"]})
     else:
         doc = {
-            "report_id": report_id,
-            "host_name": host_name,
+            **new_resource_action(report_id, host_name),
             "memo": payload.memo,
             "images": payload.images,
             "is_resolved": payload.is_resolved,
             "actor": actor,
             "actor_email": current_user.email,
-            "created_at": now,
             "updated_at": now,
         }
-        result = await col.insert_one(doc)
-        doc["_id"] = result.inserted_id
+        try:
+            await col.insert_one(doc)
+        except DuplicateKeyError:
+            raise HTTPException(409, "조치 내역이 변경되었습니다. 최신 내용을 확인해 주세요.")
 
     return _to_out(doc)
 

@@ -3,15 +3,20 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import ts from 'typescript';
 
-const source = await readFile(
-  new URL('../src/utils/inspectionReportResources.ts', import.meta.url),
-  'utf8',
-);
-const { outputText } = ts.transpileModule(source, {
-  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
-});
-const { resourceReview, inspectionActionNote } = await import(
-  `data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`
+async function moduleUrl(file, dependencies = {}) {
+  let source = await readFile(new URL(`../src/utils/${file}.ts`, import.meta.url), 'utf8');
+  for (const [name, url] of Object.entries(dependencies)) {
+    source = source.replace(`'./${name}'`, `'${url}'`);
+  }
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+  });
+  return `data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`;
+}
+const inspectionResources = await moduleUrl('inspectionResources');
+const { resourceActionSummary } = await import(inspectionResources);
+const { resourceReview, inspectionActionNote, reportActionRows } = await import(
+  await moduleUrl('inspectionReportResources', { inspectionResources })
 );
 const metric = (value) => ({ value, delta: null, basis: '점검 후' });
 const server = (key, cpu = 20, ram = 40, disk = 60) => ({
@@ -27,6 +32,14 @@ const server = (key, cpu = 20, ram = 40, disk = 60) => ({
 const snapshot = (servers, warning = 80, danger = 90) => ({
   servers,
   thresholds: { warning, danger, version: 1 },
+});
+
+test('returning an action to unstarted retains it for review with its original memo', () => {
+  const action = { isResolved: null, memo: '증설 계획', images: [] };
+  const result = resourceReview(snapshot([{ ...server('db'), action }]));
+  assert.equal(result.length, 1);
+  assert.equal(result[0].pendingAction, true);
+  assert.equal(result[0].server.action.memo, '증설 계획');
 });
 
 test('show only affected resources and put danger before warning and missing measurements', () => {
@@ -195,4 +208,40 @@ test('preserve all snapshot rows and measurements for full view and export', () 
 test('no data and all readings below the threshold produce no exception rows', () => {
   assert.deepEqual(resourceReview(snapshot([])), []);
   assert.deepEqual(resourceReview(snapshot([server('normal', 79.9, 30, 20)])), []);
+});
+
+test('action summary counts each server once and includes completed history without findings', () => {
+  const saved = { isResolved: true, memo: '용량 확보', images: ['evidence'] };
+  const data = snapshot([
+    { ...server('normal-completed'), action: saved },
+    server('healthy'),
+    { ...server('still-high', 95, 93), action: saved },
+    { ...server('progress'), action: { ...saved, isResolved: false } },
+    { ...server('reset'), action: { ...saved, isResolved: null } },
+    { ...server('note'), actionItems: '로그 확인' },
+    server('missing', null),
+  ]);
+  const original = JSON.stringify(data);
+  const rows = reportActionRows(data.servers, resourceReview(data));
+  assert.deepEqual(rows.map((row) => row.server.key), [
+    'reset', 'note', 'missing', 'progress', 'normal-completed', 'still-high',
+  ]);
+  assert.deepEqual(resourceActionSummary(rows).map((s) => s.count), [6, 3, 1, 2]);
+  assert.deepEqual(rows[1].reasons, ['로그 확인']);
+  assert.deepEqual(rows[2].reasons, ['CPU 측정값 없음']);
+  assert.deepEqual(rows[5].reasons, ['CPU 95%', 'RAM 93%']);
+  assert.deepEqual(rows[4].server.action, saved);
+  assert.equal(JSON.stringify(data), original);
+});
+
+test('action list uses saved thresholds, keeps duplicate host rows separate and ignores placeholders', () => {
+  const data = snapshot([
+    { ...server('a', 85), hostName: 'same' },
+    { ...server('b'), hostName: 'same', findings: [{ label: '로그 · 오류', level: 'warning' }] },
+    { ...server('c', 81), actionItems: 'false' },
+  ], 85, 95);
+  const rows = reportActionRows(data.servers, resourceReview(data));
+  assert.deepEqual(rows.map((r) => r.reasons), [['CPU 85%'], ['로그 · 오류']]);
+  assert.deepEqual(resourceActionSummary(rows).map((s) => s.count), [2, 2, 0, 0]);
+  assert.deepEqual(resourceActionSummary(reportActionRows([], [])).map((s) => s.count), [0, 0, 0, 0]);
 });

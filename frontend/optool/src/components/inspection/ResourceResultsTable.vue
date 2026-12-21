@@ -33,6 +33,32 @@
         ></q-td
       >
     </template>
+    <template #body-cell-action="props">
+      <q-td :props="props">
+        <ResourceActionStatus
+          v-if="props.row.actionStatus"
+          :row="props.row"
+          :can-write="canWrite"
+          :busy="busy"
+          :saving="savingActionKey === props.row.key"
+          @change="emit('status', props.row, $event)"
+          @open="emit('actions', props.row.record)"
+        />
+        <span v-else class="text-grey-5">—</span>
+      </q-td>
+    </template>
+    <template #body-cell-memo="props">
+      <q-td :props="props" class="notes-cell">
+        <div v-if="props.row.record?.action" class="result-notes">
+          <span>{{ props.row.record.action.memo }}</span>
+          <small>{{ actionByline(props.row.record.action) }}</small>
+          <q-tooltip v-if="props.row.record.action.memo" class="notes-tooltip">{{
+            props.row.record.action.memo
+          }}</q-tooltip>
+        </div>
+        <span v-else class="text-grey-5">—</span>
+      </q-td>
+    </template>
     <template v-for="kind in metricKinds" :key="kind" v-slot:[`body-cell-${kind}`]="props">
       <q-td :props="props" class="metric-cell">
         <ResourceUsageMetric v-if="props.row.record" :metric="props.row.record[kind]" />
@@ -60,6 +86,7 @@
           no-caps
           color="primary"
           label="상세"
+          :disable="savingActionKey === props.row.key"
           :aria-label="`${props.row.name} 점검 상세`"
           @click="emit('detail', props.row.record)"
       /></q-td>
@@ -81,7 +108,7 @@
             <ResourceStatusHelp />
           </div>
         </div>
-        <div v-if="props.row.record" class="result-card-metrics">
+        <div v-if="props.row.record && !actionsView" class="result-card-metrics">
           <div v-for="kind in metricKinds" :key="kind">
             <label>{{ metricLabels[kind] }}</label
             ><ResourceUsageMetric :metric="props.row.record[kind]" />
@@ -91,13 +118,28 @@
           <span v-for="note in props.row.notes.slice(0, 2)" :key="note">{{ note }}</span>
           <small v-if="props.row.notes.length > 2">외 {{ props.row.notes.length - 2 }}건</small>
         </div>
+        <div v-if="actionsView && props.row.record?.action" class="result-notes q-mt-sm">
+          <span>{{ props.row.record.action.memo }}</span>
+          <small>{{ actionByline(props.row.record.action) }}</small>
+        </div>
         <div v-if="props.row.record" class="result-card-footer">
+          <ResourceActionStatus
+            v-if="props.row.actionStatus"
+            :row="props.row"
+            :can-write="canWrite"
+            :busy="busy"
+            :saving="savingActionKey === props.row.key"
+            @change="emit('status', props.row, $event)"
+            @open="emit('actions', props.row.record)"
+          />
           <q-btn
             flat
             dense
             no-caps
             color="primary"
-            label="상세 점검 · 조치 내역"
+            label="점검 상세"
+            :disable="savingActionKey === props.row.key"
+            :aria-label="`${props.row.name} 점검 상세`"
             @click="emit('detail', props.row.record)"
           />
         </div>
@@ -112,41 +154,69 @@
   </q-table>
 </template>
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useQuasar, type QTableColumn } from 'quasar';
-import type { ResourceServer } from 'src/services/inspectionReports';
-import type { ResourceResultRow } from 'src/utils/inspectionResources';
+import { reportTime, type ReportAction, type ResourceServer } from 'src/services/inspectionReports';
+import {
+  actionStates,
+  type ResourceActionStatus as ActionStatus,
+  type ResourceResultRow,
+} from 'src/utils/inspectionResources';
+import ResourceActionStatus from './ResourceActionStatus.vue';
 import ResourceUsageMetric from './ResourceUsageMetric.vue';
 import ResourceResultIdentity from './ResourceResultIdentity.vue';
 import ResourceStatusHelp from './ResourceStatusHelp.vue';
 const props = defineProps<{
   rows: ResourceResultRow[];
+  actionsView: boolean;
   canViewAsset: boolean;
   canWrite: boolean;
   busy: boolean;
+  savingActionKey: string;
 }>();
 const emit = defineEmits<{
   detail: [record: ResourceServer];
+  actions: [record: ResourceServer];
+  status: [row: ResourceResultRow, status: ActionStatus];
   mapping: [record: ResourceServer];
   reset: [];
 }>();
 const $q = useQuasar();
-const pagination = ref({ sortBy: 'status', descending: false, page: 1, rowsPerPage: 25 });
+const pagination = ref({
+  sortBy: props.actionsView ? 'action' : 'status',
+  descending: false,
+  page: 1,
+  rowsPerPage: 25,
+});
+function actionByline(action: ReportAction) {
+  return [action.actor, action.updatedAt && reportTime(action.updatedAt)].filter(Boolean).join(' · ');
+}
 const metricKinds = ['cpu', 'ram', 'disk'] as const;
 const metricLabels = { cpu: 'CPU', ram: 'RAM', disk: '디스크 최대' };
-const columns: QTableColumn<ResourceResultRow>[] = [
+const columns = computed<QTableColumn<ResourceResultRow>[]>(() => [
   { name: 'name', label: '서버', field: 'name', align: 'left', sortable: true },
-  { name: 'status', label: '상태', field: (row) => row.status.rank, align: 'left', sortable: true },
-  ...metricKinds.map((kind) => ({
+  { name: 'status', label: '점검 상태', field: (row) => row.status.rank, align: 'left', sortable: true },
+  {
+    name: 'action',
+    label: '조치 상태',
+    field: (row) => row.actionStatus ? actionStates[row.actionStatus].rank : 3,
+    align: 'left',
+    sortable: true,
+    sort: (a: number, b: number, first, second) => a - b || first.status.rank - second.status.rank,
+  },
+  ...(props.actionsView ? [] : metricKinds.map((kind) => ({
     name: kind,
     label: metricLabels[kind],
     field: (row: ResourceResultRow) => row.record?.[kind].value ?? null,
     align: 'right' as const,
     sortable: true,
-  })),
+  }))),
   { name: 'notes', label: '확인할 내용', field: (row) => row.notes.join(' · '), align: 'left' },
+  ...(props.actionsView
+    ? [{ name: 'memo', label: '조치 내용', field: (row: ResourceResultRow) => row.record?.action?.memo, align: 'left' as const }]
+    : []),
   { name: 'detail', label: '', field: 'key', align: 'right' },
-];
+]);
 watch(
   () => props.rows.map((row) => row.key).join('|'),
   () => {
@@ -167,7 +237,7 @@ watch(
   border-color: #e8edf3;
 }
 .resource-results :deep(td) {
-  padding: 18px 16px;
+  padding: 16px 12px;
   border-color: #edf1f5;
 }
 .resource-results :deep(tbody tr:hover) {
@@ -225,7 +295,7 @@ watch(
   color: #aebbd0;
 }
 .identity-cell {
-  min-width: 210px;
+  min-width: 175px;
   max-width: 300px;
   white-space: normal;
 }
@@ -233,8 +303,8 @@ watch(
   min-width: 88px;
 }
 .notes-cell {
-  width: 26%;
-  min-width: 190px;
+  width: 25%;
+  min-width: 160px;
   max-width: 300px;
   white-space: normal;
 }
@@ -286,7 +356,8 @@ watch(
   overflow-wrap: anywhere;
 }
 .result-notes small {
-  color: #8994a4;
+  color: #64748b;
+  overflow-wrap: anywhere;
 }
 .notes-tooltip {
   white-space: pre-line;
@@ -340,8 +411,13 @@ watch(
 }
 .result-card-footer {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
   margin-top: 8px;
+}
+.result-card-footer .q-btn {
+  margin-left: auto;
 }
 .resource-results :deep(.q-table__bottom) {
   padding: 12px 18px;

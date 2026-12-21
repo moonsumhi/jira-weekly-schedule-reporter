@@ -401,12 +401,23 @@ def update_stats(snapshot):
     snapshot['warnings'] = [{'code': k, 'label': label, 'count': count} for k, label, count in warning_counts if count]
 
 
-async def resource_snapshot(source, comparison=None, include_images=True, mappings_input=(), fallback_snapshot=None,
-                            override_automatic_keys=()):
-    rows, previous = resource_rows(source), resource_rows(comparison)
+def apply_resource_deltas(rows, previous):
     prev_counts = Counter(s['identity_key'] for s in previous)
     counts = Counter(s['identity_key'] for s in rows)
     prev_by = {s['identity_key']: s for s in previous if prev_counts[s['identity_key']] == 1}
+    for row in rows:
+        old = prev_by.get(row['identity_key']) if counts[row['identity_key']] == 1 and ips(row['ip']) else None
+        if old:
+            for kind in ('cpu', 'ram', 'disk'):
+                a, b = row[kind], old[kind]
+                if a['value'] is not None and b['value'] is not None and a['basis'] == b['basis'] and a.get('path') == b.get('path'):
+                    a['delta'] = round(a['value'] - b['value'], 2)
+
+
+async def resource_snapshot(source, comparison=None, include_images=True, mappings_input=(), fallback_snapshot=None,
+                            override_automatic_keys=()):
+    rows, previous = resource_rows(source), resource_rows(comparison)
+    apply_resource_deltas(rows, previous)
     assets = await M.get_assets_servers_collection().find({'is_deleted': {'$ne': True}}).to_list(None)
     connect_resource_assets(rows, assets)
     # This report snapshot builder consumes its caller's mappings only; cross-upload
@@ -440,12 +451,6 @@ async def resource_snapshot(source, comparison=None, include_images=True, mappin
     host_counts = Counter(host(r['host_name']) for r in rows)
     matched_action_hosts = set()
     for row in rows:
-        old = prev_by.get(row['identity_key']) if counts[row['identity_key']] == 1 and ips(row['ip']) else None
-        if old:
-            for kind in ('cpu', 'ram', 'disk'):
-                a, b = row[kind], old[kind]
-                if a['value'] is not None and b['value'] is not None and a['basis'] == b['basis'] and a.get('path') == b.get('path'):
-                    a['delta'] = round(a['value'] - b['value'], 2)
         action = action_by.get(host(row['host_name']))
         if action and host_counts[host(row['host_name'])] == 1:
             row['action'] = clean(action)
@@ -658,20 +663,38 @@ async def report_action(doc, row_key=None, action_id=None):
     row = next((r for r in doc['snapshot']['servers'] if r['key'] == row_key), None)
     if not row:
         raise HTTPException(404, '보고서에 포함된 서버가 아닙니다.')
+    return await resource_action(raw, row_key, snapshot_rows=doc['snapshot']['servers'])
+
+
+async def resource_action(source, row_key, *, snapshot_rows=None, projection=None):
+    rows = resource_rows(source)
+    row = next((r for r in rows if r['key'] == row_key), None)
+    if not row:
+        raise HTTPException(409, '서버 점검 데이터가 변경되었습니다. 최신 내용을 불러와 주세요.')
     normalized = host(row['host_name'])
     # Actions in the resource screen are keyed by hostname; duplicate hosts cannot be
     # edited as if they were separate servers, even if their IP addresses differ.
-    for rows in (doc['snapshot']['servers'], resource_rows(raw)):
-        matches = [r for r in rows if host(r['host_name']) == normalized]
+    for group in [rows] if snapshot_rows is None else [rows, snapshot_rows]:
+        matches = [r for r in group if host(r['host_name']) == normalized]
         if len(matches) != 1 or matches[0].get('hostname_missing'):
             raise HTTPException(409, '호스트명으로 대상 서버를 구분할 수 없습니다. 점검 데이터의 호스트명을 확인해 주세요.')
-    if not any(r['key'] == row_key for r in resource_rows(raw)):
-        raise HTTPException(409, '서버 점검 데이터가 변경되었습니다. 최신 내용을 불러와 주세요.')
-    actions = await col.find({'report_id': source['id']}).to_list(None)
+    col = M.get_db()[M.HEALTH_ACTIONS]
+    actions = await col.find({'report_id': str(source['_id'])}, projection).to_list(None)
     matches = [a for a in actions if host(a['host_name']) == normalized]
     if len(matches) > 1:
         raise HTTPException(409, '같은 호스트명에 조치가 여러 건 등록되어 있습니다. 자원 점검에서 확인해 주세요.')
-    return row['host_name'], matches[0] if matches else None
+    return (matches[0]['host_name'], matches[0]) if matches else (row['host_name'], None)
+
+
+def new_resource_action(source_id, hostname):
+    # The report editor and the resource table can race to create the first action.
+    key = hashlib.sha256(f'{source_id}:{host(hostname)}'.encode()).hexdigest()[:24]
+    return {'_id': ObjectId(key), 'report_id': source_id, 'host_name': hostname, 'created_at': now()}
+
+
+def validate_action_memo(is_resolved, memo):
+    if is_resolved and not memo.strip():
+        raise HTTPException(422, '조치 완료 시 수행한 조치 내용을 입력해 주세요.')
 
 
 def action_token(action):
@@ -699,15 +722,14 @@ def snapshot_with_action(doc, action, row_key, action_id):
 
 
 async def save_report_action(doc, user, body):
+    validate_action_memo(body.is_resolved, body.memo)
     hostname, previous = await report_action(doc, body.row_key, body.action_id)
     if action_token(previous) != body.action_token:
         raise HTTPException(409, '다른 사용자가 조치 내역을 변경했습니다. 작성 내용을 보관한 뒤 최신 조치를 확인해 주세요.')
     source_id = doc['snapshot']['source']['id']
     values = {'memo': body.memo.strip(), 'images': body.images, 'is_resolved': body.is_resolved,
               'actor': user.full_name or user.email, 'actor_email': user.email, 'updated_at': now()}
-    # A stable ID prevents simultaneous registrations through reports from making duplicates.
-    action = {**(previous or {'_id': ObjectId(hashlib.sha256(f'{source_id}:{host(hostname)}'.encode()).hexdigest()[:24]),
-                             'report_id': source_id, 'host_name': hostname, 'created_at': now()}), **values}
+    action = {**(previous or new_resource_action(source_id, hostname)), **values}
     data = snapshot_with_action(doc, action, body.row_key, body.action_id)
     size_guard(action)
     col = M.get_db()[M.HEALTH_ACTIONS]

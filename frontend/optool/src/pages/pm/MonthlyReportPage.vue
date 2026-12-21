@@ -678,7 +678,7 @@ const inspectionNotes = computed(() => inspectionReports.value.flatMap((report, 
 const inspectionMissingSources = computed(() => inspectionReports.value.filter(report => !report.sourceAvailable).length)
 const inspectionMissingTasks = computed(() => inspectionReports.value.filter(report => !report.taskDataAvailable).length)
 const inspectionSeverity = { danger: '위험', warning: '주의', missing: '측정 확인', action: '조치 확인' } as const
-const inspectionActionStatus = { resolved: '조치 완료', pending: '조치 중', unregistered: '조치 미등록' } as const
+const inspectionActionStatus = { resolved: '조치 완료', pending: '조치 진행 중', unregistered: '미조치' } as const
 
 function openDetail(r: MonthlyReport) {
   void router.push(`/pm/monthly-report/${r.id}`)
@@ -859,7 +859,7 @@ function monthlyReportMarkdown(report: MonthlyReport): string {
           lines.push(markdownTable(['서버', 'IP', '심각도', '확인 항목', '조치 상태', '조치 내용'], inspection.issues.map(issue => [
             issue.hostName, issue.ip, { danger: '위험', warning: '주의', missing: '측정 확인', action: '조치 확인' }[issue.severity],
             issue.findings.map(finding => finding.label).join(', '),
-            { resolved: '조치 완료', pending: '조치 중', unregistered: '조치 미등록' }[issue.actionStatus],
+            inspectionActionStatus[issue.actionStatus],
             [issue.sourceNote, issue.actionMemo].filter(Boolean).join(' / '),
           ])))
         } else {

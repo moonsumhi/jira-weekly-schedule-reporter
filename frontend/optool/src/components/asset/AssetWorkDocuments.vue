@@ -13,7 +13,7 @@
     <div v-else-if="!items.length && !error" class="work-document-empty">
       <q-icon name="description" size="30px" />
       <strong>등록된 운영 이력이 없습니다.</strong>
-      <span>{{ assetDeleted ? '이 자산에 남겨진 이력이 없습니다.' : '작업 문서·이슈·서버 점검과 직접 남긴 운영 메모를 함께 확인할 수 있습니다.' }}</span>
+      <span>{{ assetDeleted ? '이 자산에 남겨진 이력이 없습니다.' : '작업 문서·이슈·서버 점검·자원 점검 조치와 운영 메모를 함께 확인할 수 있습니다.' }}</span>
       <q-btn v-if="canViewDocuments" flat no-caps color="primary" label="작업 관리 열기" @click="navigate" />
     </div>
     <button v-for="item in items" :key="`${item.type}:${item.id}`" class="work-document-row" :class="{ 'asset-note-row': item.type === 'note', 'asset-inspection-row': item.type === 'inspection', 'asset-issue-row': item.type === 'issue' }"
@@ -23,6 +23,22 @@
         <strong class="note-preview">{{ item.content }}</strong>
         <span>일자 {{ item.occurredOn }}</span>
         <small>{{ item.createdBy }} · {{ fmtDateKst(item.createdAt) }} 등록{{ item.version > 1 ? ' · 수정됨' : '' }}</small>
+      </template>
+      <template v-else-if="item.type === 'resource_action'">
+        <span class="inspection-row-heading">
+          <span class="work-document-kind">자원 점검 조치</span>
+          <span class="inspection-row-status" :class="{ 'is-done': item.isResolved, 'is-active': item.isResolved === false }">
+            {{ actionStates[savedActionStatus(item.isResolved)].label }}
+          </span>
+          <span class="action-date">{{ item.reportDate }} 점검</span>
+        </span>
+        <span v-if="item.problems.length" class="action-line">
+          <span>당시 문제</span><strong class="note-preview">{{ item.problems.join(' · ') }}</strong>
+        </span>
+        <span class="action-line">
+          <span>조치 내용</span><span class="note-preview">{{ item.memo || '내용 미입력' }}</span>
+        </span>
+        <small>{{ item.actor || '조치자 미등록' }} · {{ fmtDatetimeKst(item.updatedAt || item.createdAt) }}{{ item.imageCount ? ` · 증빙 ${item.imageCount}장` : '' }}</small>
       </template>
       <template v-else-if="item.type === 'inspection'">
         <span class="inspection-row-heading"><span class="work-document-kind">서버 점검</span><span class="inspection-row-status" :class="{ 'is-done': item.state === 'ACTIVE' && item.issue.status === 'DONE', 'is-active': item.state === 'ACTIVE' && item.issue.status !== 'DONE' && !item.issueDeleted }">{{ inspectionStatusLabel(item) }}</span></span>
@@ -51,22 +67,26 @@
     <AssetInspectionDialog v-model="inspectionOpen" :asset-id="assetId" :selected="selectedInspection"
       @changed="load(false)" @navigate="emit('navigate')" />
     <AssetIssueDialog v-model="issueOpen" :asset-id="assetId" :selected="selectedIssue" @changed="load(false)" />
+    <AssetResourceActionDialog v-if="selectedAction" :key="selectedAction.id" :asset-id="assetId"
+      :action-id="selectedAction.id" @close="selectedAction = null" @changed="load(false)" />
   </section>
 </template>
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import type { AssetWorkDocument } from 'src/services/formEntries'
-import { listAssetWorkHistory, type AssetWorkHistoryItem, type AssetNote, type AssetIssueHistory } from 'src/services/assetWorkHistory'
+import { listAssetWorkHistory, type AssetWorkHistoryItem, type AssetNote, type AssetIssueHistory, type AssetResourceAction } from 'src/services/assetWorkHistory'
 import { STATUS_LABEL } from 'src/services/pm/issue'
 import { useAuthStore } from 'src/stores/auth'
-import { fmtDateKst } from 'src/utils/time/kst'
+import { fmtDateKst, fmtDatetimeKst } from 'src/utils/time/kst'
+import { actionStates, savedActionStatus } from 'src/utils/inspectionResources'
 import { getErrorMessage } from 'src/utils/http/error'
 import { formatInspectionMonth, inspectionStatusLabel, type InspectionTask } from 'src/services/inspection'
 import WorkDocumentEntryDialog from 'src/components/WorkDocumentEntryDialog.vue'
 import AssetNoteDialog from './AssetNoteDialog.vue'
 import AssetInspectionDialog from './AssetInspectionDialog.vue'
 import AssetIssueDialog from './AssetIssueDialog.vue'
+import AssetResourceActionDialog from './AssetResourceActionDialog.vue'
 const props = defineProps<{ assetId: string; assetDeleted?: boolean }>()
 const emit = defineEmits<{ navigate: [] }>()
 const router = useRouter()
@@ -77,6 +97,7 @@ const documentOpen = ref(false), selectedDocument = ref<AssetWorkDocument | null
 const noteOpen = ref(false), selectedNoteId = ref<string | null>(null)
 const inspectionOpen = ref(false), selectedInspection = ref<InspectionTask | null>(null)
 const issueOpen = ref(false), selectedIssue = ref<{ id: string; projectId: string } | null>(null)
+const selectedAction = ref<AssetResourceAction | null>(null)
 let request = 0
 async function load(append = false) {
   const token = ++request, id = props.assetId
@@ -94,6 +115,7 @@ async function load(append = false) {
 }
 function openItem(item: AssetWorkHistoryItem) {
   if (item.type === 'note') openNote(item.id)
+  else if (item.type === 'resource_action') selectedAction.value = item
   else if (item.type === 'inspection') { selectedInspection.value = item; inspectionOpen.value = true }
   else if (item.type === 'issue') { selectedIssue.value = item.issue; issueOpen.value = true }
   else { selectedDocument.value = item; documentOpen.value = true }
@@ -122,7 +144,11 @@ function navigate() {
   emit('navigate')
   void router.push('/job/forms')
 }
-watch(() => props.assetId, () => { documentOpen.value = false; noteOpen.value = false; inspectionOpen.value = false; issueOpen.value = false; selectedIssue.value = null; selectedInspection.value = null; selectedDocument.value = null; items.value = []; total.value = 0; void load() }, { immediate: true })
+watch(() => props.assetId, () => {
+  documentOpen.value = false; noteOpen.value = false; inspectionOpen.value = false; issueOpen.value = false
+  selectedIssue.value = null; selectedInspection.value = null; selectedDocument.value = null; selectedAction.value = null
+  items.value = []; total.value = 0; void load()
+}, { immediate: true })
 onBeforeUnmount(() => { ++request })
 </script>
 <style scoped>
@@ -140,7 +166,11 @@ onBeforeUnmount(() => { ++request })
 :global(body.body--dark .work-document-row strong) { color: #e2e8f0; }
 :global(body.body--dark .work-document-kind) { color: #a9bdd6; }
 .note-preview { white-space: pre-wrap; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; line-height: 1.7; }
-.inspection-row-heading { display: flex; align-items: center; gap: 8px; }
+.inspection-row-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.action-date { margin-left: auto; font-size: 11px; }
+.action-line { display: grid; grid-template-columns: 4.5em minmax(0, 1fr); gap: 6px; line-height: 1.7; }
+.action-line > :first-child { font-size: 11px; padding-top: 2px; }
+.action-line .note-preview { font-size: 13px; }
 .inspection-row-status { font-size: 11px; padding: 1px 6px; border-radius: 4px; color: #738091; background: #f1f3f6; }
 .inspection-row-status.is-active { color: #476d9a; background: #edf3fa; }
 .inspection-row-status.is-done { color: #3b7960; background: #edf6f1; }
