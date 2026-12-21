@@ -1,5 +1,7 @@
 """Asset-backed recurring inspection targets, with isolated disposable MongoDB collections."""
+from base64 import b64encode
 from copy import deepcopy
+from io import BytesIO
 import os
 import unittest
 from unittest.mock import patch
@@ -304,6 +306,45 @@ class ResourceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(detail[0]['images'], evidence['images'])
         self.assertEqual((await self.set_status('pending', 'unregistered')).status_code, 409)
         self.assertIs((await col.find_one({'_id': action['_id']}))['is_resolved'], True)
+
+    async def test_inline_completion_adds_evidence_to_detail_report_and_asset_history(self):
+        from PIL import Image
+
+        self.user.permissions.append('asset')
+        images = []
+        for fmt in ('PNG', 'JPEG', 'WEBP', 'GIF'):
+            buffer = BytesIO()
+            Image.new('RGB', (10, 12), 'blue').save(buffer, format=fmt)
+            images.append(f'data:image/{fmt.lower()};base64,' + b64encode(buffer.getvalue()).decode())
+
+        response = await self.set_status('unregistered', 'resolved', memo='로그 압축', additional_images=images[:2])
+        self.assertEqual(response.status_code, 204, response.text)
+        url = f'/health-reports/{self.sid}/actions'
+        first = (await self.client.get(url)).json()[0]
+        self.assertEqual(first['images'], images[:2])
+        self.assertEqual((await self.set_status('resolved', 'pending')).status_code, 204)
+        response = await self.set_status('pending', 'resolved', memo='재점검 완료',
+                                         previous_memo='로그 압축', additional_images=images[2:])
+        self.assertEqual(response.status_code, 204, response.text)
+        action = (await self.client.get(url)).json()[0]
+        self.assertEqual((action['id'], action['memo'], action['images']), (first['id'], '재점검 완료', images))
+        self.assertEqual((await self.month())['records'][0]['action']['images'], [])
+        rows, _ = await reports.resource_snapshot(self.source)
+        self.assertEqual(rows[0]['action']['images'], images)
+        item = (await self.history())['items'][0]
+        self.assertEqual(item['image_count'], len(images))
+        detail = await self.client.get(f"/assets/{self.aid}/resource-actions/{item['id']}")
+        self.assertEqual(detail.json()['record']['action']['images'], images)
+
+    async def test_invalid_evidence_does_not_change_action_or_memo(self):
+        for image in ('https://example.org/test.png', 'data:image/svg+xml;base64,AA==',
+                      'data:image/png;base64,broken', 'data:image/png;base64,AAAA',
+                      'data:image/jpeg;base64,' + 'A' * (4 * 1024 * 1024 + 4)):
+            response = await self.set_status('unregistered', 'resolved', memo='로그 정리', additional_images=[image])
+            self.assertEqual(response.status_code, 422)
+        response = await self.set_status('unregistered', 'pending', additional_images=['invalid'])
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(await self.db[M.HEALTH_ACTIONS].count_documents({}), 0)
 
     async def test_completion_requires_a_description_before_creating_an_action(self):
         for fields in ({}, {'memo': ''}, {'memo': ' \n\t '}, {'memo': 'x' * 10001}):

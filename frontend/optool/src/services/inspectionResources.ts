@@ -51,7 +51,7 @@ export async function changeResourceActionStatus(
   rowKey: string,
   previous: ResourceActionStatus,
   change:
-    | { status: 'resolved'; memo: string; previous_memo: string }
+    | { status: 'resolved'; memo: string; previous_memo: string; additional_images: string[] }
     | { status: Exclude<ResourceActionStatus, 'resolved'> },
 ) {
   await api.patch(`${base}/${sourceId}/action-status`, { month, row_key: rowKey, previous, ...change });
