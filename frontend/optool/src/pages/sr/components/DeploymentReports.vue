@@ -197,7 +197,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, provide, ref, watch } from 'vue';
+import { computed, provide, ref, watch, watchEffect } from 'vue';
 import { exportFile, useQuasar } from 'quasar';
 import { api } from 'src/boot/axios';
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router';
@@ -598,6 +598,29 @@ async function download({ extension, label }: DownloadFormat) {
     downloading.value = null;
   }
 }
+// Browsers also use the tab title for PDF metadata and the suggested filename.
+watchEffect((onCleanup) => {
+  const report = current.value;
+  const heading = report?.pages[0]?.[0];
+  if (report?.kind !== 'RESULT' || heading?.type !== 'title') return;
+  let previousTitle: string | undefined;
+  const beforePrint = () => {
+    previousTitle ??= document.title;
+    document.title = heading.text;
+  };
+  const afterPrint = () => {
+    if (previousTitle === undefined) return;
+    document.title = previousTitle;
+    previousTitle = undefined;
+  };
+  window.addEventListener('beforeprint', beforePrint);
+  window.addEventListener('afterprint', afterPrint);
+  onCleanup(() => {
+    window.removeEventListener('beforeprint', beforePrint);
+    window.removeEventListener('afterprint', afterPrint);
+    afterPrint();
+  });
+});
 function print() {
   window.print();
 }

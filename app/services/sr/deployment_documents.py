@@ -6,6 +6,7 @@ from hashlib import sha256
 
 from app.services import inspection_work_plans as work
 from app.services.sr.deployment_categories import SERVICE_PRIORITIES, service_category
+from app.services.sr.deployment_markdown import PM_IMAGE
 from app.services.sr.deployments import deployment_date
 
 PURPOSE = {
@@ -20,10 +21,29 @@ SHARED = ('category', 'service', 'summary', 'workers')
 ROW_FIELDS = {'PLAN': (*SHARED, 'slot', 'detail'), 'RESULT': (*SHARED, 'reviewer', 'check', 'before', 'after')}
 SYSTEM_FIELDS = ('category', 'service', 'workers', 'slot')
 RESULT_SYSTEM_FIELDS = ('category', 'service', 'reviewer', 'check')
+_INLINE_IMAGE = re.compile(r'!\[(?:\\.|[^\]\\])*\]\(\s*(<[^>\n]+>|[^\s)]+)(?:\s+["\'][^)\n]*["\'])?\s*\)')
+_WORK_IMAGE = re.compile(r'/api/uploads/(?:form_entries|work_documents/images)/[\w/-]+\.(?:png|jpe?g|bmp|webp|gif)', re.I)
 
 
 def unique(lines, sep='\n'):
     return sep.join(dict.fromkeys(s.strip() for s in lines if isinstance(s, str) and s.strip()))
+
+
+def _work_photos(row, label):
+    # The comparison editor moves paired photo fields into Markdown as ![사진](<url>).
+    values = row.get(label + ' 사진') or []
+    sources = values if isinstance(values, list) else [values]
+    content = row.get(label)
+    if isinstance(content, str):
+        sources = sources + _INLINE_IMAGE.findall(content)
+    for src in sources:
+        if not isinstance(src, str):
+            continue
+        src = src.strip()
+        if src.startswith('<') and src.endswith('>'):
+            src = src[1:-1]
+        if PM_IMAGE.fullmatch(src) or _WORK_IMAGE.fullmatch(src):
+            yield src
 
 
 def work_summary(doc, template):
@@ -37,7 +57,7 @@ def work_summary(doc, template):
     def text(value):
         if not isinstance(value, str):
             return ''
-        return re.sub(r'!\[[^\]]*\]\([^)]+\)', '', value).strip()
+        return _INLINE_IMAGE.sub('', value).strip()
 
     basic = next(iter(rows('기본 정보')), {})
     workers = []
@@ -47,15 +67,11 @@ def work_summary(doc, template):
             workers.append(f'({company}) {name}' if company else name)
     fields = {'workers': unique(workers), 'service': text(basic.get('서비스 명'))}
     if work.is_work_result(template):
+        results = rows('작업 결과')
         for key, label in [('before', '작업 전'), ('after', '작업 후')]:
-            fields[key] = unique(text(row.get(label)) for row in rows('작업 결과'))
-            photos = []
-            for row in rows('작업 결과'):
-                values = row.get(label + ' 사진') or []
-                photos.extend(values if isinstance(values, list) else [values])
-                photos.extend(re.findall(r'!\[[^\]]*\]\(([^)]+)\)', str(row.get(label, ''))))
-            fields[key + '_images'] = list(dict.fromkeys(src for src in photos if isinstance(src, str) and
-                re.fullmatch(r'/api/uploads/(?:form_entries|work_documents/images)/[\w/-]+\.(?:png|jpe?g|bmp|webp|gif)', src, re.I)))
+            fields[key] = unique(text(row.get(label)) for row in results)
+            photos = (src for row in results for src in _work_photos(row, label))
+            fields[key + '_images'] = list(dict.fromkeys(photos))
     else:
         fields['detail'] = unique(text(r.get('세부 작업 내용')) or text(r.get('제목'))
                                   for group in ('개발 내용', '세부 작업 내용') for r in rows(group))

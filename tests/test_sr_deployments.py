@@ -3,6 +3,8 @@ import asyncio
 import os
 import unittest
 from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 from zipfile import ZipFile
@@ -2015,6 +2017,55 @@ class DeploymentTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn('해당 없음', output)
                 self.assertIn('보관 기간 설정 변경', output)
                 self.assertNotIn('SR-0', output)
+
+    async def test_linked_work_result_editor_images_in_preview_and_exports(self):
+        from PIL import Image
+
+        await self.setup_round()
+        await self.send('reports', kind='PLAN', action='confirm')
+        _, result = await self.make_work_documents()
+        await self.send('links', kind='RESULT', entry_id=result, sr_ids=[self.ids[0]])
+        await self.send('reports', kind='RESULT', action='draft')
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch('app.services.work_documents.UPLOAD_ROOT', root))
+        before, after = [f'/api/uploads/pm/{uuid4().hex}.png' for _ in range(2)]
+        legacy = '/api/uploads/work_documents/images/example.jpg'
+        for src, color in [(before, 'red'), (after, 'green'), (legacy, 'blue')]:
+            file = root / src.removeprefix('/api/uploads/')
+            file.parent.mkdir(parents=True, exist_ok=True)
+            Image.new('RGB', (24, 10), color).save(file)
+
+        await M.get_form_entries_collection().update_one({'_id': ObjectId(result)}, {'$set': {
+            'data.작업 결과': [
+                {'작업 전': f'변경 전 화면\n\n![사진](<{before}>)', '작업 전__format': 'markdown',
+                 '작업 후': f'![image.png]({after})', '작업 후__format': 'markdown',
+                 '작업 전 사진': [], '작업 후 사진': []},
+                {'작업 전': f'![작업 전 사진](<{legacy}>)', '작업 전 사진': [before],
+                 '작업 후': f'![외부](https://example.org{before})',
+                 '작업 후 사진': ['/api/uploads/pm/../test.png', after.replace('.png', '.pdf')]},
+            ]}})
+        report = (await self.http.get('/' + KEY)).json()['reports'][-1]
+        self.assertTrue(report['stale'])
+        await self.send('reports', kind='RESULT', action='refresh')
+        report = (await self.http.get('/' + KEY)).json()['reports'][-1]
+        tables = [block for page in report['pages'] for block in page if block.get('style') == 'comparison']
+        self.assertEqual([t['images'] for t in tables if t.get('images')],
+                         [{'1': {'0': [before, legacy], '1': [after]}}])
+        url = f'/{KEY}/reports/RESULT/1/'
+        md = (await self.http.get(url + 'md')).text
+        self.assertIn('변경 전 화면<br>![작업 전]', md)
+        self.assertEqual(md.count('![작업 전]'), 2)
+        self.assertEqual(md.count('![작업 후]'), 1)
+        self.assertEqual(md.count('data:image/png;base64,'), 3)
+        self.assertNotIn('/api/uploads/', md)
+        hwpx = await self.http.get(url + 'hwpx')
+        with ZipFile(BytesIO(hwpx.content)) as archive:
+            self.assertEqual(archive.read('Contents/section0.xml').count(b'<hp:pic '), 3)
+        self.user.permissions.remove('job')
+        redacted = (await self.http.get('/' + KEY)).text
+        for src in (before, after, legacy):
+            self.assertNotIn(src, redacted)
 
     async def test_service_report_export_and_redaction(self):
         await self.setup_round()
