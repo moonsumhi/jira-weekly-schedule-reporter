@@ -23,6 +23,7 @@ BUILD_ID = str(int(time.time()))
 
 from app.routers import health, auth, admin, assets, watch, job, job_result, job_non_service, test, form_templates, form_entries, menus, boards, notices, health_reports, health_actions, links, ddays, calendar as calendar_router, env_categories, attachments, racks, integrations
 from app.routers import asset_work_history
+from app.routers import work_document_presets
 from app.routers import inspection_resources
 from app.routers import settings as settings_router
 from app.routers import branding as branding_router
@@ -173,6 +174,7 @@ app.include_router(job_non_service.router, prefix="/job-non-service", tags=["job
 app.include_router(test.router, prefix="/test", tags=["test"])
 app.include_router(form_templates.router, prefix="/form-templates", tags=["form-templates"])
 app.include_router(form_entries.router, prefix="/form-entries", tags=["form-entries"])
+app.include_router(work_document_presets.router, prefix="/work-document-presets", tags=["work-document-presets"])
 app.include_router(menus.router, prefix="/menus", tags=["menus"])
 app.include_router(boards.router, prefix="/boards", tags=["boards"])
 app.include_router(drive_router.router, prefix="/drive", tags=["drive"])

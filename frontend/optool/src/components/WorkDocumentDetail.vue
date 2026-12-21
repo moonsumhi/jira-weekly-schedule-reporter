@@ -2,6 +2,7 @@
   <q-dialog :model-value="modelValue" maximized transition-show="slide-up" transition-hide="slide-down"
     @update:model-value="handleDialogUpdate" @hide="dialogHistory.restoreScroll">
     <q-card :class="['work-document', { 'work-document--dark': theme.appearanceMode === 'dark' }]" :dark="theme.appearanceMode === 'dark'">
+      <input ref="presetFileInput" type="file" accept=".hwp,.hwpx,.doc,.docx" hidden @change="importPresetFile" />
       <header class="document-topbar">
         <q-btn flat round dense icon="arrow_back" :aria-label="backLabel || '목록으로 돌아가기'" :disable="saving || editorUploading" @click="close" />
         <div class="document-breadcrumb"><span>작업 관리</span><q-icon name="chevron_right" size="16px" /><strong>{{ title }}</strong></div>
@@ -204,6 +205,27 @@
 
       <footer class="document-footer">
         <span class="footer-note"><q-icon name="description" />{{ title }}</span><q-space />
+        <q-btn-dropdown v-if="editing && presetTemplateId" outline no-caps icon="bookmark" label="프리셋"
+          :disable="saving || editorUploading || presetBusy" :loading="presetBusy" @show="void loadPresets()">
+          <q-list style="min-width: 280px; max-height: 340px; overflow: auto">
+            <q-item-label header>내 프리셋 {{ presets.length }}/20</q-item-label>
+            <q-item v-for="preset in presets" :key="preset.id">
+              <q-item-section>{{ preset.name }}</q-item-section>
+              <q-item-section side><div class="row no-wrap">
+                <q-btn flat dense color="primary" label="적용" @click="applyPreset(preset)" />
+                <q-btn flat dense round icon="delete_outline" color="negative" :aria-label="`${preset.name} 프리셋 삭제`" @click="removePreset(preset)" />
+              </div></q-item-section>
+            </q-item>
+            <q-item v-if="!presets.length"><q-item-section class="text-grey">저장된 프리셋이 없습니다.</q-item-section></q-item>
+            <q-separator />
+            <q-item clickable v-close-popup :disable="presets.length >= 20" @click="promptSavePreset">
+              <q-item-section avatar><q-icon name="bookmark_add" /></q-item-section><q-item-section>현재 내용으로 저장</q-item-section>
+            </q-item>
+            <q-item clickable v-close-popup :disable="presets.length >= 20" @click="presetFileInput?.click()">
+              <q-item-section avatar><q-icon name="upload_file" /></q-item-section><q-item-section>HWP/Word에서 가져오기</q-item-section>
+            </q-item>
+          </q-list>
+        </q-btn-dropdown>
         <q-btn v-if="editing && importWarnings?.length" flat no-caps icon="error_outline" color="negative" label="에러 메시지" @click="emit('show-import-warnings')" />
         <q-btn v-if="!editing && !creating && entry && !entry.isDeleted" flat no-caps icon="delete_outline" color="negative" label="삭제" :disable="saving || exporting" @click="requestDelete" />
         <q-btn v-if="editing" flat no-caps :label="creating ? '작성 취소' : '수정 취소'" :disable="saving || editorUploading" @click="cancelEdit" />
@@ -348,10 +370,11 @@ import WorkDocumentInspectionOptions from './inspection/WorkDocumentInspectionOp
 import type { WorkDocumentInspection } from 'src/services/workDocumentInspection'
 import { getErrorMessage } from 'src/utils/http/error'
 import { hasMeaningfulImportedContent } from 'src/utils/importedExtraContent'
+import { workDocumentPresetService, type WorkDocumentPreset } from 'src/services/workDocumentPresets'
 
 type EditableData = Record<string, Record<string, unknown> | Record<string, unknown>[]>
 type ImportWarning = { summary?: boolean; section?: string; field?: string; row?: number | null; message: string; sourcePreview?: string }
-const props = defineProps<{ modelValue: boolean; loading: boolean; entry: FormEntry | null; title: string; sections: FormSection[]; creating?: boolean; exporting?: boolean; saving?: boolean; linkAssets?: boolean; inspectionLinks?: boolean; resultInspectionLinks?: boolean; saveWarning?: string; error?: string; backLabel?: string; importWarnings?: ImportWarning[] }>()
+const props = defineProps<{ modelValue: boolean; loading: boolean; entry: FormEntry | null; title: string; sections: FormSection[]; creating?: boolean; exporting?: boolean; saving?: boolean; linkAssets?: boolean; inspectionLinks?: boolean; resultInspectionLinks?: boolean; saveWarning?: string; error?: string; backLabel?: string; importWarnings?: ImportWarning[]; presetTemplateId?: string | undefined }>()
 const auth = useAuthStore()
 const theme = useThemeStore()
 const canViewInspection = computed(() => auth.me?.isAdmin || auth.me?.permissions?.includes('server_check'))
@@ -364,6 +387,90 @@ const editableAssets = ref<WorkDocumentAsset[]>([])
 const editorUploading = ref(false)
 const editSnapshot = ref('')
 const $q = useQuasar()
+const presets = ref<WorkDocumentPreset[]>([])
+const presetBusy = ref(false)
+const presetFileInput = ref<HTMLInputElement | null>(null)
+let presetRequest = 0
+
+async function loadPresets(): Promise<void> {
+  const templateId = props.presetTemplateId
+  if (!templateId) { presets.value = []; return }
+  const request = ++presetRequest
+  try {
+    const loaded = await workDocumentPresetService.list(templateId)
+    if (request === presetRequest) presets.value = loaded
+  } catch (error) {
+    if (request === presetRequest) $q.notify({ type: 'negative', message: getErrorMessage(error, '프리셋을 불러오지 못했습니다.') })
+  }
+}
+
+function promptSavePreset(): void {
+  $q.dialog({
+    title: '프리셋 저장', message: '현재 작성 내용을 이 문서 종류의 내 프리셋으로 저장합니다.',
+    prompt: { model: '', type: 'text', label: '프리셋 이름', isValid: (value: string) => value.trim().length > 0 && value.trim().length <= 80 },
+    cancel: true,
+  }).onOk((name: string) => { void savePreset(name) })
+}
+
+async function savePreset(name: string): Promise<void> {
+  if (!props.presetTemplateId || presetBusy.value) return
+  presetBusy.value = true
+  try {
+    const data = JSON.parse(JSON.stringify(editableData.value)) as EditableData
+    delete data['문서 본문'] // 재생성되는 Markdown 스냅샷은 프리셋에 담지 않는다.
+    await workDocumentPresetService.create(props.presetTemplateId, name.trim(), data)
+    await loadPresets()
+    $q.notify({ type: 'positive', message: '프리셋을 저장했습니다.' })
+  } catch (error) {
+    $q.notify({ type: 'negative', message: getErrorMessage(error, '프리셋을 저장하지 못했습니다.') })
+  } finally { presetBusy.value = false }
+}
+
+function applyPreset(preset: WorkDocumentPreset): void {
+  $q.dialog({ title: '프리셋 적용', message: '현재 작성 내용을 프리셋 내용으로 바꿀까요?', cancel: true })
+    .onOk(() => {
+      editableData.value = JSON.parse(JSON.stringify(preset.data)) as EditableData
+      emit('preset-applied')
+      $q.notify({ type: 'positive', message: '프리셋을 적용했습니다. 내용을 확인한 뒤 저장해 주세요.' })
+    })
+}
+
+function removePreset(preset: WorkDocumentPreset): void {
+  $q.dialog({ title: '프리셋 삭제', message: `“${preset.name}” 프리셋을 삭제할까요?`, cancel: true })
+    .onOk(() => { void (async () => {
+      try {
+        await workDocumentPresetService.remove(preset.id)
+        await loadPresets()
+        $q.notify({ type: 'positive', message: '프리셋을 삭제했습니다.' })
+      } catch (error) {
+        $q.notify({ type: 'negative', message: getErrorMessage(error, '프리셋을 삭제하지 못했습니다.') })
+      }
+    })() })
+}
+
+function importPresetFile(event: Event): void {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file || !props.presetTemplateId) return
+  const templateId = props.presetTemplateId
+  const defaultName = file.name.replace(/\.(hwp|hwpx|doc|docx)$/i, '').slice(0, 80)
+  $q.dialog({
+    title: '파일을 프리셋으로 가져오기',
+    prompt: { model: defaultName, type: 'text', label: '프리셋 이름', isValid: (value: string) => value.trim().length > 0 && value.trim().length <= 80 },
+    cancel: true,
+  }).onOk((name: string) => { void (async () => {
+    presetBusy.value = true
+    try {
+      const preset = await workDocumentPresetService.importFile(templateId, name.trim(), file)
+      await loadPresets()
+      $q.notify({ type: preset.warnings?.length ? 'warning' : 'positive',
+        message: preset.warnings?.length ? '프리셋을 저장했습니다. 가져오지 못한 항목이 있을 수 있으니 적용 후 확인해 주세요.' : '파일을 프리셋으로 저장했습니다.' })
+    } catch (error) {
+      $q.notify({ type: 'negative', message: getErrorMessage(error, '파일을 프리셋으로 가져오지 못했습니다.') })
+    } finally { presetBusy.value = false }
+  })() })
+}
 const revisionDialog = ref(false)
 const revisionLoading = ref(false)
 const revisionError = ref('')
@@ -707,7 +814,7 @@ function tableFields(section: FormSection): FormField[] {
   ordered.splice(hostnameIndex >= 0 ? hostnameIndex + 1 : ordered.length, 0, note)
   return ordered
 }
-const emit = defineEmits<{ 'update:modelValue': [value: boolean]; save: [value: EditableData, assetIds?: string[], inspection?: WorkDocumentInspection | null]; export: [reason: string]; 'export-file': [format: 'hwp' | 'docx', reason: string]; 'download-original': [reason: string]; 'show-import-warnings': []; delete: [entry: FormEntry]; retry: [] }>()
+const emit = defineEmits<{ 'update:modelValue': [value: boolean]; save: [value: EditableData, assetIds?: string[], inspection?: WorkDocumentInspection | null]; export: [reason: string]; 'export-file': [format: 'hwp' | 'docx', reason: string]; 'download-original': [reason: string]; 'show-import-warnings': []; 'preset-applied': []; delete: [entry: FormEntry]; retry: [] }>()
 const scrollArea = ref<HTMLElement | null>(null)
 const activeSection = ref(0)
 const previewSource = ref('')
