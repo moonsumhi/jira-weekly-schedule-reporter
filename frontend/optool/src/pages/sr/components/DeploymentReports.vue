@@ -1,6 +1,10 @@
 <template>
   <template v-if="current">
-    <div class="release-toolbar report-tools">
+    <div
+      ref="toolbar"
+      class="release-toolbar report-tools"
+      :class="{ 'preview-toolbar': !(editable && editing) }"
+    >
       <div class="report-header">
         <q-select
           :model-value="edition"
@@ -40,7 +44,8 @@
           icon="edit_note"
           :label="editing ? '편집 닫기' : '내용 편집'"
           :disable="uploading"
-          @click="editing = !editing"
+          :aria-expanded="editing"
+          @click="toggleEditor"
         />
       </div>
       <div class="report-files">
@@ -200,7 +205,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, provide, ref, watch, watchEffect } from 'vue';
+import { computed, nextTick, provide, ref, watch, watchEffect } from 'vue';
 import { exportFile, useQuasar } from 'quasar';
 import { api } from 'src/boot/axios';
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router';
@@ -269,6 +274,14 @@ const editable = computed(() => allowed.value && current.value && !current.value
 const notes = ref<Record<string, string>>({}),
   conflict = ref(false);
 const editing = ref(false);
+const toolbar = ref<HTMLElement>();
+async function toggleEditor() {
+  editing.value = !editing.value;
+  if (editing.value) {
+    await nextTick();
+    toolbar.value?.scrollIntoView({ block: 'nearest' });
+  }
+}
 const downloadFormats = [
   { extension: 'hwpx', label: '한글', icon: 'download' },
   { extension: 'md', label: 'MD', icon: 'description' },
@@ -702,6 +715,9 @@ function print() {
 }
 @media (min-width: 1150px) {
   .report-tools {
+    scroll-margin-top: 64px;
+  }
+  .preview-toolbar {
     position: sticky;
     top: 64px;
     z-index: 3;
