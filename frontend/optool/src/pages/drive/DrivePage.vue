@@ -82,10 +82,11 @@
             <span class="text-caption text-grey-7">‘{{ search }}’</span>
           </template>
           <template v-else>
-            <q-btn flat dense no-caps icon="home" label="협업관리" :disable="!currentFolderId" @click="currentFolderId = null" />
+            <q-btn v-if="currentFolderId" flat dense no-caps icon="arrow_upward" label="상위 폴더" @click="navigateToFolder(currentFolder?.parentId ?? null)" />
+            <q-btn flat dense no-caps icon="home" label="협업관리" :disable="!currentFolderId" @click="navigateToFolder(null)" />
             <template v-for="folder in folderTrail" :key="folder.id">
               <q-icon name="chevron_right" color="grey-6" />
-              <q-btn flat dense no-caps :label="folder.title" :disable="folder.id === currentFolderId" @click="currentFolderId = folder.id" />
+              <q-btn flat dense no-caps :label="folder.title" :disable="folder.id === currentFolderId" @click="navigateToFolder(folder.id)" />
             </template>
           </template>
         </div>
@@ -107,8 +108,18 @@
                 </q-item-label>
               </q-item-section>
               <q-item-section side>
-                <q-btn flat dense color="primary" icon="restore" label="복원"
-                  :loading="restoreLoadingId === `${entry.type}-${entry.item.id}`" @click="restoreTrashEntry(entry)" />
+                <div class="row items-center no-wrap q-gutter-xs">
+                  <q-btn v-if="entry.type === 'document'" flat round dense color="grey-7" icon="history"
+                    aria-label="파일 이력 보기" @click="openDocumentHistory(entry.item)">
+                    <q-tooltip>파일 이력</q-tooltip>
+                  </q-btn>
+                  <q-btn flat dense color="primary" icon="restore" label="복원"
+                    :loading="restoreLoadingId === `${entry.type}-${entry.item.id}`" @click="restoreTrashEntry(entry)" />
+                  <q-btn flat round dense color="negative" icon="delete_forever" aria-label="영구 삭제"
+                    :loading="permanentDeleteLoadingId === `${entry.type}-${entry.item.id}`" @click="confirmPermanentDelete(entry)">
+                    <q-tooltip>영구 삭제</q-tooltip>
+                  </q-btn>
+                </div>
               </q-item-section>
             </q-item>
           </q-list>
@@ -116,7 +127,10 @@
           <q-list v-else-if="viewMode === 'list'" separator>
             <q-item v-if="loading"><q-item-section><q-spinner size="24px" /></q-item-section></q-item>
             <q-item v-else-if="filteredItemCount === 0"><q-item-section class="text-grey-6 q-py-md">표시할 항목이 없습니다.</q-item-section></q-item>
-            <q-item v-for="folder in pagedFolders" :key="`folder-${folder.id}`" clickable @click="search = ''; currentFolderId = folder.id">
+            <q-item v-for="folder in pagedFolders" :key="`folder-${folder.id}`" clickable @click="search = ''; navigateToFolder(folder.id)">
+              <q-menu v-if="canManageFolder(folder)" context-menu>
+                <DriveFolderActions @rename="openRenameFolder(folder)" @move="openMoveFolderDialog(folder)" @remove="moveFolderToTrash(folder)" />
+              </q-menu>
               <q-item-section avatar><q-icon name="folder" color="amber-8" /></q-item-section>
               <q-item-section>
                 <q-item-label class="text-weight-medium">{{ folder.title }}</q-item-label>
@@ -124,8 +138,8 @@
               </q-item-section>
               <q-item-section side class="row items-center no-wrap q-gutter-xs">
                 <q-chip dense :color="folder.isShared ? 'blue-1' : 'grey-3'" :text-color="folder.isShared ? 'blue-9' : 'grey-9'">{{ folder.isShared ? '공유' : '개인' }}</q-chip>
-                <q-btn v-if="auth.me?.isAdmin || folder.ownerId === String(auth.me?.id)" flat round dense icon="delete_outline" color="negative" aria-label="폴더를 휴지통으로 이동" :loading="folderDeletingId === folder.id" @click.stop="moveFolderToTrash(folder)">
-                  <q-tooltip>휴지통으로 이동</q-tooltip>
+                <q-btn v-if="canManageFolder(folder)" flat round dense icon="more_vert" aria-label="폴더 메뉴" @click.stop>
+                  <q-menu><DriveFolderActions @rename="openRenameFolder(folder)" @move="openMoveFolderDialog(folder)" @remove="moveFolderToTrash(folder)" /></q-menu>
                 </q-btn>
               </q-item-section>
             </q-item>
@@ -156,13 +170,16 @@
           <div v-else class="drive-grid">
             <div v-if="loading" class="drive-grid-empty"><q-spinner size="24px" /></div>
             <div v-else-if="filteredItemCount === 0" class="drive-grid-empty text-grey-6">표시할 항목이 없습니다.</div>
-            <q-card v-for="folder in pagedFolders" :key="`grid-folder-${folder.id}`" flat bordered class="drive-grid-card" clickable @click="search = ''; currentFolderId = folder.id">
+            <q-card v-for="folder in pagedFolders" :key="`grid-folder-${folder.id}`" flat bordered class="drive-grid-card" clickable @click="search = ''; navigateToFolder(folder.id)">
+              <q-menu v-if="canManageFolder(folder)" context-menu>
+                <DriveFolderActions @rename="openRenameFolder(folder)" @move="openMoveFolderDialog(folder)" @remove="moveFolderToTrash(folder)" />
+              </q-menu>
               <q-card-section class="row items-center no-wrap q-gutter-sm">
                 <q-icon name="folder" color="amber-8" size="24px" />
                 <div class="ellipsis text-weight-medium">{{ folder.title }}</div>
                 <q-space />
-                <q-btn v-if="auth.me?.isAdmin || folder.ownerId === String(auth.me?.id)" flat round dense icon="more_vert" aria-label="폴더 메뉴" @click.stop>
-                  <q-menu><q-list><q-item v-if="auth.me?.isAdmin || folder.ownerId === String(auth.me?.id)" clickable v-close-popup @click="moveFolderToTrash(folder)"><q-item-section avatar><q-icon name="delete_outline" /></q-item-section><q-item-section>휴지통으로 이동</q-item-section></q-item></q-list></q-menu>
+                <q-btn v-if="canManageFolder(folder)" flat round dense icon="more_vert" aria-label="폴더 메뉴" @click.stop>
+                  <q-menu><DriveFolderActions @rename="openRenameFolder(folder)" @move="openMoveFolderDialog(folder)" @remove="moveFolderToTrash(folder)" /></q-menu>
                 </q-btn>
               </q-card-section>
               <q-card-section class="drive-grid-card__meta text-caption text-grey-7">
@@ -207,16 +224,33 @@
 
     <q-dialog v-model="folderDialogOpen" persistent>
       <q-card style="width: min(520px, 94vw)">
-        <q-card-section class="text-h6">폴더 만들기</q-card-section>
+        <q-card-section class="text-h6">{{ folderDialogMode === 'rename' ? '폴더 이름 변경' : '폴더 만들기' }}</q-card-section>
         <q-card-section class="q-gutter-md">
-          <q-input v-model="folderTitle" outlined autofocus maxlength="200" label="폴더 이름 *" @keyup.enter="createFolder" />
-          <q-toggle v-model="folderIsShared" label="공유 폴더" />
-          <div v-if="folderIsShared" class="text-caption text-grey-7">모든 사용자가 볼 수 있습니다. 편집 권한은 문서별로 지정합니다.</div>
-          <div v-if="currentFolderId" class="text-caption text-grey-7">상위 폴더: {{ currentFolder?.title }}</div>
+          <q-input v-model="folderTitle" outlined autofocus maxlength="200" label="폴더 이름 *" @keyup.enter="saveFolder" />
+          <template v-if="folderDialogMode === 'create'">
+            <q-toggle v-model="folderIsShared" label="공유 폴더" />
+            <div v-if="folderIsShared" class="text-caption text-grey-7">모든 사용자가 볼 수 있습니다. 편집 권한은 문서별로 지정합니다.</div>
+            <div v-if="currentFolderId" class="text-caption text-grey-7">상위 폴더: {{ currentFolder?.title }}</div>
+          </template>
         </q-card-section>
         <q-card-actions align="right">
           <q-btn flat label="취소" v-close-popup />
-          <q-btn color="primary" label="만들기" :loading="folderSaving" :disable="!folderTitle.trim()" @click="createFolder" />
+          <q-btn color="primary" :label="folderDialogMode === 'rename' ? '저장' : '만들기'" :loading="folderSaving" :disable="!folderTitle.trim()" @click="saveFolder" />
+        </q-card-actions>
+      </q-card>
+    </q-dialog>
+
+    <q-dialog v-model="folderMoveDialogOpen" persistent>
+      <q-card style="width: min(520px, 94vw)">
+        <q-card-section class="text-h6">폴더 이동</q-card-section>
+        <q-card-section class="q-gutter-sm">
+          <div>{{ movingFolder?.title }}</div>
+          <q-select v-model="folderMoveTargetId" outlined emit-value map-options :options="folderMoveOptions" label="이동할 상위 폴더" />
+          <div class="text-caption text-grey-7">폴더 안의 문서와 하위 폴더도 함께 이동합니다.</div>
+        </q-card-section>
+        <q-card-actions align="right">
+          <q-btn flat label="취소" v-close-popup />
+          <q-btn color="primary" label="이동" :loading="folderMoving" :disable="folderMoveTargetId === movingFolder?.parentId" @click="moveFolder" />
         </q-card-actions>
       </q-card>
     </q-dialog>
@@ -257,19 +291,50 @@
           <div v-else-if="selected.kind === 'archive'" class="q-pa-lg text-center">
             <q-icon name="folder_zip" size="64px" color="primary" />
             <div class="text-subtitle1 q-mt-md">{{ selected.fileName }}</div>
-            <div class="text-caption text-grey-7">{{ selected.fileSize ? `${(selected.fileSize / 1024 / 1024).toFixed(1)} MB` : '' }}</div>
+            <div class="text-caption text-grey-7">{{ formatFileSize(selected.fileSize) }}</div>
             <q-btn class="q-mt-lg" color="primary" icon="download" label="원본 다운로드" @click="downloadArchive(selected)" />
           </div>
           <VisualDocumentEditor v-else :model-value="selected.content" :kind="selected.kind" readonly />
         </q-card-section>
         <q-separator />
         <q-card-actions align="right" class="q-pa-md">
+          <q-btn flat color="grey-8" icon="history" label="파일 이력" @click="openDocumentHistory(selected)" />
           <q-btn v-if="isOwner || auth.me?.isAdmin" flat color="negative" icon="delete_outline" label="휴지통으로 이동"
             :loading="deleting" @click="remove" />
           <q-btn flat label="닫기" @click="viewerOpen = false" />
           <q-btn v-if="selected.kind === 'archive'" outline color="primary" icon="download" label="다운로드" @click="downloadArchive(selected)" />
           <q-btn v-if="canEdit" color="primary" icon="edit" :label="selected.kind === 'excel' ? '기본정보 수정' : '수정'" @click="editSelected" />
         </q-card-actions>
+      </q-card>
+    </q-dialog>
+
+    <q-dialog v-model="historyDialogOpen">
+      <q-card class="drive-history-dialog" style="width: min(640px, 92vw); max-width: 92vw">
+        <q-card-section class="row items-center q-gutter-sm">
+          <q-icon name="history" color="primary" />
+          <div>
+            <div class="text-h6">파일 이력</div>
+            <div class="text-caption text-grey-7">{{ historyDocumentTitle }}</div>
+          </div>
+          <q-space />
+          <q-btn flat round dense icon="close" aria-label="닫기" @click="historyDialogOpen = false" />
+        </q-card-section>
+        <q-separator />
+        <q-card-section class="q-pa-none">
+          <q-list separator>
+            <q-item v-if="historyLoading"><q-item-section><q-spinner size="24px" /></q-item-section></q-item>
+            <q-item v-else-if="!documentHistory.length"><q-item-section class="text-grey-6 q-py-md">등록된 이력이 없습니다.</q-item-section></q-item>
+            <q-item v-for="entry in documentHistory" :key="entry.id">
+              <q-item-section avatar><q-icon name="radio_button_checked" size="18px" color="primary" /></q-item-section>
+              <q-item-section>
+                <q-item-label class="text-weight-medium">{{ entry.action }}</q-item-label>
+                <q-item-label caption>{{ entry.actorName || '알 수 없음' }} · {{ formatDate(entry.occurredAt) }}<template v-if="entry.version"> · v{{ entry.version }}</template></q-item-label>
+                <q-item-label v-if="historyDetailsText(entry)" caption class="q-mt-xs">{{ historyDetailsText(entry) }}</q-item-label>
+              </q-item-section>
+            </q-item>
+          </q-list>
+        </q-card-section>
+        <q-card-actions align="right"><q-btn flat label="닫기" @click="historyDialogOpen = false" /></q-card-actions>
       </q-card>
     </q-dialog>
 
@@ -450,12 +515,13 @@ import { useRoute, useRouter } from 'vue-router'
 import { getErrorMessage } from 'src/utils/http/error'
 import { api } from 'boot/axios'
 import { searchMentionUsers } from 'src/services/mention'
-import { driveService, type DriveDocument, type DriveDocumentTypeOption, type DriveFolder, type DriveKind, type DrivePostPreset } from 'src/services/drive'
+import { driveService, type DriveDocument, type DriveDocumentHistory, type DriveDocumentTypeOption, type DriveFolder, type DriveKind, type DrivePostPreset } from 'src/services/drive'
 import { useAuthStore } from 'stores/auth'
 import VisualDocumentEditor from 'src/components/drive/VisualDocumentEditor.vue'
 import DriveSpreadsheetEditor from 'src/components/drive/DriveSpreadsheetEditor.vue'
 import DriveExcelEditor from 'src/components/drive/DriveExcelEditor.vue'
 import DriveDocumentActions from 'src/components/drive/DriveDocumentActions.vue'
+import DriveFolderActions from 'src/components/drive/DriveFolderActions.vue'
 import { createVisualDocument, parseVisualDocument, serializeVisualDocument } from 'src/components/drive/visualDocument'
 
 const $q = useQuasar()
@@ -486,6 +552,11 @@ const trashDocuments = ref<DriveDocument[]>([])
 const trashFolders = ref<DriveFolder[]>([])
 const trashLoading = ref(false)
 const restoreLoadingId = ref<string | null>(null)
+const permanentDeleteLoadingId = ref<string | null>(null)
+const historyDialogOpen = ref(false)
+const historyLoading = ref(false)
+const historyDocumentTitle = ref('')
+const documentHistory = ref<DriveDocumentHistory[]>([])
 const listPage = ref(1)
 const rowsPerPage = ref(15)
 const rowsPerPageOptions = [
@@ -494,12 +565,18 @@ const rowsPerPageOptions = [
   { label: '100개', value: 100 },
   { label: '전체', value: 0 },
 ]
-const currentFolderId = ref<string | null>(null)
+const currentFolderId = ref<string | null>(typeof route.query.folder === 'string' ? route.query.folder : null)
 const folderDialogOpen = ref(false)
 const folderSaving = ref(false)
 const folderDeletingId = ref<string | null>(null)
 const folderTitle = ref('')
 const folderIsShared = ref(false)
+const folderDialogMode = ref<'create' | 'rename'>('create')
+const editingFolder = ref<DriveFolder | null>(null)
+const folderMoveDialogOpen = ref(false)
+const folderMoving = ref(false)
+const movingFolder = ref<DriveFolder | null>(null)
+const folderMoveTargetId = ref<string | null>(null)
 const moveDialogOpen = ref(false)
 const moving = ref(false)
 const movingDocument = ref<DriveDocument | null>(null)
@@ -669,7 +746,7 @@ watch(pageCount, (maxPage) => {
 })
 function setDriveFilter(value: 'all' | 'personal' | 'shared' | 'trash') {
   filter.value = value
-  currentFolderId.value = null
+  navigateToFolder(null, true)
   search.value = ''
   if (value === 'trash') void loadTrash()
 }
@@ -686,6 +763,30 @@ function folderPath(folder: DriveFolder): string {
   }
   return parts.join(' / ')
 }
+function canManageFolder(folder: DriveFolder) {
+  return !!auth.me?.isAdmin || folder.ownerId === String(auth.me?.id)
+}
+function isFolderDescendant(candidate: DriveFolder, ancestorId: string) {
+  const seen = new Set<string>()
+  let parentId = candidate.parentId
+  while (parentId && !seen.has(parentId)) {
+    if (parentId === ancestorId) return true
+    seen.add(parentId)
+    parentId = folders.value.find((folder) => folder.id === parentId)?.parentId || null
+  }
+  return false
+}
+function navigateToFolder(folderId: string | null, replace = false) {
+  const routeFolderId = typeof route.query.folder === 'string' ? route.query.folder : null
+  if (folderId === currentFolderId.value && routeFolderId === folderId) return
+  currentFolderId.value = folderId
+  const query = { ...route.query }
+  if (folderId) query.folder = folderId
+  else delete query.folder
+  const location = { path: route.path, query, hash: route.hash }
+  if (replace) void router.replace(location)
+  else void router.push(location)
+}
 const moveFolderOptions = computed(() => [
   { label: '협업관리(최상위)', value: null as string | null },
   ...folders.value
@@ -693,6 +794,19 @@ const moveFolderOptions = computed(() => [
       const userId = String(auth.me?.id)
       const canAddDocuments = folder.ownerId === userId || folder.editorIds.includes(userId)
       return canAddDocuments && (!movingDocument.value?.isShared || folder.isShared)
+    })
+    .map((folder) => ({ label: folderPath(folder), value: folder.id })),
+])
+const folderMoveOptions = computed(() => [
+  { label: '협업관리(최상위)', value: null as string | null },
+  ...folders.value
+    .filter((folder) => {
+      const movingFolderItem = movingFolder.value
+      const userId = String(auth.me?.id)
+      const canAddFolder = folder.ownerId === userId || folder.editorIds.includes(userId) || !!auth.me?.isAdmin
+      return !!movingFolderItem && canAddFolder && folder.id !== movingFolderItem.id
+        && !isFolderDescendant(folder, movingFolderItem.id)
+        && (!movingFolderItem.isShared || folder.isShared)
     })
     .map((folder) => ({ label: folderPath(folder), value: folder.id })),
 ])
@@ -706,6 +820,14 @@ function formatDate(iso: string) {
   const utcIso = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(iso) ? iso : `${iso}Z`
   const date = new Date(utcIso)
   return Number.isNaN(date.getTime()) ? iso : date.toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', hourCycle: 'h23' })
+}
+function formatFileSize(size: number | null | undefined) {
+  if (typeof size !== 'number' || !Number.isFinite(size) || size < 0) return '크기 정보 없음'
+  if (size === 0) return '0 B'
+  if (size < 1024) return `${Math.ceil(size)} B`
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
+  if (size < 1024 * 1024 * 1024) return `${(size / 1024 / 1024).toFixed(1)} MB`
+  return `${(size / 1024 / 1024 / 1024).toFixed(1)} GB`
 }
 function parentTitle(doc: DriveDocument) { return documents.value.find((item) => item.id === doc.parentId)?.title || '' }
 function isDescendant(candidate: DriveDocument, documentId: string) {
@@ -727,7 +849,7 @@ async function load(silent = false) {
     const [loadedDocuments, loadedFolders] = await Promise.all([driveService.list(), driveService.listFolders()])
     documents.value = loadedDocuments
     folders.value = loadedFolders
-    if (currentFolderId.value && !loadedFolders.some((folder) => folder.id === currentFolderId.value)) currentFolderId.value = null
+    if (currentFolderId.value && !loadedFolders.some((folder) => folder.id === currentFolderId.value)) navigateToFolder(null, true)
   }
   catch (error) { $q.notify({ type: 'negative', message: getErrorMessage(error, '문서를 불러오지 못했습니다.') }) }
   finally { if (!silent) loading.value = false }
@@ -772,16 +894,32 @@ function create(kind: DriveKind) {
 }
 
 function openCreateFolder() {
+  folderDialogMode.value = 'create'
+  editingFolder.value = null
   folderTitle.value = ''
   folderIsShared.value = false
   folderDialogOpen.value = true
 }
 
-async function createFolder() {
+function openRenameFolder(folder: DriveFolder) {
+  folderDialogMode.value = 'rename'
+  editingFolder.value = folder
+  folderTitle.value = folder.title
+  folderDialogOpen.value = true
+}
+
+async function saveFolder() {
   const title = folderTitle.value.trim()
   if (!title || folderSaving.value) return
   folderSaving.value = true
   try {
+    if (folderDialogMode.value === 'rename' && editingFolder.value) {
+      await driveService.renameFolder(editingFolder.value.id, title)
+      folderDialogOpen.value = false
+      await load()
+      $q.notify({ type: 'positive', message: '폴더 이름을 변경했습니다.' })
+      return
+    }
     const folder = await driveService.createFolder({
       title,
       parent_id: currentFolderId.value,
@@ -790,11 +928,32 @@ async function createFolder() {
     })
     folderDialogOpen.value = false
     await load()
-    currentFolderId.value = folder.id
+    navigateToFolder(folder.id)
     $q.notify({ type: 'positive', message: '폴더를 만들었습니다.' })
   } catch (error) {
-    $q.notify({ type: 'negative', message: getErrorMessage(error, '폴더를 만들지 못했습니다.') })
+    const fallback = folderDialogMode.value === 'rename' ? '폴더 이름을 변경하지 못했습니다.' : '폴더를 만들지 못했습니다.'
+    $q.notify({ type: 'negative', message: getErrorMessage(error, fallback) })
   } finally { folderSaving.value = false }
+}
+
+function openMoveFolderDialog(folder: DriveFolder) {
+  movingFolder.value = folder
+  folderMoveTargetId.value = folder.parentId
+  folderMoveDialogOpen.value = true
+}
+
+async function moveFolder() {
+  const folder = movingFolder.value
+  if (!folder || folderMoving.value || folderMoveTargetId.value === folder.parentId) return
+  folderMoving.value = true
+  try {
+    await driveService.moveFolder(folder.id, folderMoveTargetId.value)
+    folderMoveDialogOpen.value = false
+    await load()
+    $q.notify({ type: 'positive', message: '폴더를 이동했습니다.' })
+  } catch (error) {
+    $q.notify({ type: 'negative', message: getErrorMessage(error, '폴더를 이동하지 못했습니다.') })
+  } finally { folderMoving.value = false }
 }
 
 function moveFolderToTrash(folder: DriveFolder) {
@@ -806,9 +965,8 @@ async function deleteFolder(folder: DriveFolder) {
   folderDeletingId.value = folder.id
   try {
     await driveService.removeFolder(folder.id)
-    await load()
-    if (currentFolderId.value === folder.id) currentFolderId.value = folder.parentId
-    if (filter.value === 'trash') await loadTrash()
+    if (currentFolderId.value === folder.id) navigateToFolder(folder.parentId, true)
+    await Promise.all([load(), loadTrash()])
     $q.notify({ type: 'positive', message: '폴더를 휴지통으로 이동했습니다.' })
   } catch (error) {
     $q.notify({ type: 'negative', message: getErrorMessage(error, '폴더를 삭제하지 못했습니다. 문서와 하위 폴더를 먼저 이동해 주세요.') })
@@ -838,6 +996,61 @@ async function restoreTrashEntry(entry: (typeof trashEntries.value)[number]) {
   } catch (error) {
     $q.notify({ type: 'negative', message: getErrorMessage(error, '항목을 복원하지 못했습니다. 상위 문서나 폴더를 먼저 복원해 주세요.') })
   } finally { restoreLoadingId.value = null }
+}
+
+async function openDocumentHistory(doc: DriveDocument) {
+  historyDocumentTitle.value = doc.title
+  documentHistory.value = []
+  historyDialogOpen.value = true
+  historyLoading.value = true
+  try {
+    documentHistory.value = await driveService.listHistory(doc.id)
+  } catch (error) {
+    historyDialogOpen.value = false
+    $q.notify({ type: 'negative', message: getErrorMessage(error, '파일 이력을 불러오지 못했습니다.') })
+  } finally { historyLoading.value = false }
+}
+
+function historyDetailsText(entry: DriveDocumentHistory) {
+  const details = entry.details || {}
+  const values: string[] = []
+  if (details.sourceDocumentTitle) values.push(`원본 파일: ${details.sourceDocumentTitle}`)
+  if (details.copyDocumentTitle) values.push(`복제 파일: ${details.copyDocumentTitle}`)
+  if (details.changedFields?.length) values.push(`변경 항목: ${details.changedFields.join(', ')}`)
+  if (details.fromFolderTitle || details.toFolderTitle) {
+    values.push(`${details.fromFolderTitle || '내 드라이브'} → ${details.toFolderTitle || '내 드라이브'}`)
+  }
+  if (details.fileName) values.push(`파일: ${details.fileName}`)
+  if (typeof details.fileSize === 'number') values.push(`크기: ${formatFileSize(details.fileSize)}`)
+  if (typeof details.changedCells === 'number') values.push(`변경 셀: ${details.changedCells}개`)
+  if (details.sheetName || details.sheet) values.push(`시트: ${details.sheetName || details.sheet}`)
+  if (details.cell) values.push(`셀: ${details.cell}`)
+  if (details.dimension) values.push(`변경: ${details.dimension === 'rows' ? '행' : '열'} 추가`)
+  return values.join(' · ')
+}
+
+function confirmPermanentDelete(entry: (typeof trashEntries.value)[number]) {
+  $q.dialog({
+    title: '영구 삭제',
+    message: `‘${entry.item.title}’ ${entry.type === 'folder' ? '폴더' : '파일'}을 영구 삭제할까요? 이 작업은 되돌릴 수 없습니다.`,
+    cancel: true,
+    persistent: true,
+    ok: { label: '영구 삭제', color: 'negative', unelevated: true },
+  }).onOk(() => { void permanentlyDeleteTrashEntry(entry) })
+}
+
+async function permanentlyDeleteTrashEntry(entry: (typeof trashEntries.value)[number]) {
+  const key = `${entry.type}-${entry.item.id}`
+  if (permanentDeleteLoadingId.value) return
+  permanentDeleteLoadingId.value = key
+  try {
+    if (entry.type === 'document') await driveService.permanentlyDeleteDocument(entry.item.id)
+    else await driveService.permanentlyDeleteFolder(entry.item.id)
+    await loadTrash()
+    $q.notify({ type: 'positive', message: '항목을 영구 삭제했습니다.' })
+  } catch (error) {
+    $q.notify({ type: 'negative', message: getErrorMessage(error, '항목을 영구 삭제하지 못했습니다.') })
+  } finally { permanentDeleteLoadingId.value = null }
 }
 
 function openMoveDialog(doc: DriveDocument) {
@@ -921,7 +1134,7 @@ async function duplicateDocument(doc: DriveDocument) {
     search.value = ''
     kindFilter.value = 'all'
     filter.value = 'personal'
-    currentFolderId.value = null
+    navigateToFolder(null, true)
     listPage.value = 1
     $q.notify({ type: 'positive', message: `‘${duplicated.title}’ 파일을 개인 문서에 복제했습니다.` })
   } catch (error) {
@@ -943,7 +1156,7 @@ async function deleteDocument(doc: DriveDocument) {
       viewerOpen.value = false
       selected.value = null
     }
-    await load()
+    await Promise.all([load(), loadTrash()])
     $q.notify({ type: 'positive', message: '문서를 휴지통으로 이동했습니다.' })
   } catch (error) {
     $q.notify({ type: 'negative', message: getErrorMessage(error, '문서를 삭제하지 못했습니다.') })
@@ -1306,7 +1519,7 @@ async function deleteSelected() {
       editorOpen.value = false
       viewerOpen.value = false
       selected.value = null
-      await load()
+      await Promise.all([load(), loadTrash()])
       $q.notify({ type: 'positive', message: '문서를 휴지통으로 이동했습니다.' })
     } catch (error) { $q.notify({ type: 'negative', message: getErrorMessage(error, '문서를 삭제하지 못했습니다.') }) }
     finally { deleting.value = false }
@@ -1315,6 +1528,9 @@ async function deleteSelected() {
 onMounted(() => {
   void load().then(openLinkedDocument)
   void loadEditorOptions()
+})
+watch(() => route.query.folder, (value) => {
+  currentFolderId.value = typeof value === 'string' ? value : null
 })
 watch(() => route.query.document, () => { void load().then(openLinkedDocument) })
 onUnmounted(() => { searchRefreshTimers.forEach(clearTimeout) })

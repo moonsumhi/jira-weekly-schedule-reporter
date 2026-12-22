@@ -59,6 +59,30 @@ export interface DriveTrash {
   folders: DriveFolder[]
 }
 
+export interface DriveDocumentHistory {
+  id: string
+  documentId: string
+  documentTitle: string
+  action: string
+  actorName: string
+  occurredAt: string
+  version?: number | null
+  details: {
+    sourceDocumentTitle?: string
+    copyDocumentTitle?: string
+    changedFields?: string[]
+    fromFolderTitle?: string
+    toFolderTitle?: string
+    fileName?: string
+    fileSize?: number
+    changedCells?: number
+    sheetName?: string
+    sheet?: string
+    cell?: string
+    dimension?: string
+  }
+}
+
 export interface DriveFolderInput {
   title: string
   parent_id: string | null
@@ -95,6 +119,8 @@ export const driveService = {
   list: () => api.get<DriveDocument[]>('/drive/documents').then((response) => response.data),
   listFolders: () => api.get<DriveFolder[]>('/drive/folders').then((response) => response.data),
   createFolder: (input: DriveFolderInput) => api.post<DriveFolder>('/drive/folders', input).then((response) => response.data),
+  renameFolder: (id: string, title: string) => api.patch<DriveFolder>(`/drive/folders/${id}/title`, { title }).then((response) => response.data),
+  moveFolder: (id: string, parentId: string | null) => api.patch<DriveFolder>(`/drive/folders/${id}/parent`, { parent_id: parentId }).then((response) => response.data),
   moveDocument: (id: string, folderId: string | null, expectedVersion: number) => api.patch<DriveDocument>(`/drive/documents/${id}/folder`, {
     folder_id: folderId,
     expected_version: expectedVersion,
@@ -103,6 +129,9 @@ export const driveService = {
   listTrash: () => api.get<DriveTrash>('/drive/trash').then((response) => response.data),
   restoreDocument: (id: string) => api.post<DriveDocument>(`/drive/trash/documents/${id}/restore`).then((response) => response.data),
   restoreFolder: (id: string) => api.post<DriveFolder>(`/drive/trash/folders/${id}/restore`).then((response) => response.data),
+  permanentlyDeleteDocument: (id: string) => api.delete(`/drive/trash/documents/${id}/permanent`),
+  permanentlyDeleteFolder: (id: string) => api.delete(`/drive/trash/folders/${id}/permanent`),
+  listHistory: (id: string) => api.get<DriveDocumentHistory[]>(`/drive/documents/${id}/history`).then((response) => response.data),
   create: (input: DriveDocumentInput) => api.post<DriveDocument>('/drive/documents', input).then((response) => response.data),
   duplicate: (id: string) => api.post<DriveDocument>(`/drive/documents/${id}/duplicate`).then((response) => response.data),
   uploadExcel: (id: string, file: File) => {

@@ -53,6 +53,14 @@ class DriveFolderInput(BaseModel):
     editor_ids: list[str] = Field(default_factory=list)
 
 
+class DriveFolderRenameInput(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+
+
+class DriveFolderMoveInput(BaseModel):
+    parent_id: str | None
+
+
 class DriveDocumentMoveInput(BaseModel):
     folder_id: str | None = None
     expected_version: int
@@ -72,6 +80,34 @@ def _collection():
 
 def _folder_collection():
     return MongoClientManager.get_db()["drive_folders"]
+
+
+def _history_collection():
+    return MongoClientManager.get_db()["drive_document_history"]
+
+
+async def record_drive_document_history(
+    document_id: str,
+    document_title: str,
+    action: str,
+    *,
+    actor_id: str | None,
+    actor_name: str,
+    owner_id: str,
+    details: dict | None = None,
+    version: int | None = None,
+) -> None:
+    await _history_collection().insert_one({
+        "document_id": document_id,
+        "document_title": document_title,
+        "action": action,
+        "actor_id": actor_id,
+        "actor_name": actor_name,
+        "owner_id": owner_id,
+        "details": details or {},
+        "version": version,
+        "occurred_at": datetime.now(timezone.utc),
+    })
 
 
 def _preset_collection():
@@ -325,6 +361,87 @@ async def create_folder(payload: DriveFolderInput, current_user: UserPublic = De
     return _folder_to_out(folder)
 
 
+@router.patch("/folders/{folder_id}/title")
+async def rename_folder(
+    folder_id: str,
+    payload: DriveFolderRenameInput,
+    current_user: UserPublic = Depends(get_current_user),
+):
+    folder_oid = parse_oid(folder_id, "폴더 ID가 올바르지 않습니다.")
+    folders = _folder_collection()
+    folder = await folders.find_one({"_id": folder_oid, "is_deleted": {"$ne": True}})
+    if not folder:
+        raise HTTPException(status_code=404, detail="폴더를 찾을 수 없습니다.")
+    user_id = str(current_user.id)
+    if not current_user.is_admin and folder.get("owner_id") != user_id:
+        raise HTTPException(status_code=403, detail="폴더 소유자 또는 관리자만 이름을 변경할 수 있습니다.")
+    title = payload.title.strip()
+    if not title:
+        raise HTTPException(status_code=422, detail="폴더 이름을 입력해 주세요.")
+    now = datetime.now(timezone.utc)
+    await folders.update_one(
+        {"_id": folder_oid, "is_deleted": {"$ne": True}},
+        {"$set": {"title": title, "updated_at": now}},
+    )
+    folder["title"] = title
+    folder["updated_at"] = now
+    await _enrich_editor_names([folder])
+    return _folder_to_out(folder)
+
+
+@router.patch("/folders/{folder_id}/parent")
+async def move_folder(
+    folder_id: str,
+    payload: DriveFolderMoveInput,
+    current_user: UserPublic = Depends(get_current_user),
+):
+    folder_oid = parse_oid(folder_id, "폴더 ID가 올바르지 않습니다.")
+    folders = _folder_collection()
+    folder = await folders.find_one({"_id": folder_oid, "is_deleted": {"$ne": True}})
+    if not folder:
+        raise HTTPException(status_code=404, detail="폴더를 찾을 수 없습니다.")
+
+    user_id = str(current_user.id)
+    if not current_user.is_admin and folder.get("owner_id") != user_id:
+        raise HTTPException(status_code=403, detail="폴더 소유자 또는 관리자만 이동할 수 있습니다.")
+
+    parent = None
+    if payload.parent_id:
+        if payload.parent_id == folder_id:
+            raise HTTPException(status_code=400, detail="폴더를 자기 자신의 하위로 이동할 수 없습니다.")
+        parent = await folders.find_one({
+            "_id": parse_oid(payload.parent_id, "상위 폴더 ID가 올바르지 않습니다."),
+            **_visible_folder_query(user_id),
+        })
+        if not parent:
+            raise HTTPException(status_code=400, detail="이동할 상위 폴더를 찾을 수 없습니다.")
+        parent_editors = {str(item) for item in (parent.get("editor_ids") or [])}
+        if not current_user.is_admin and parent.get("owner_id") != user_id and user_id not in parent_editors:
+            raise HTTPException(status_code=403, detail="이 폴더 안으로 이동할 권한이 없습니다.")
+        if folder.get("is_shared") and not parent.get("is_shared"):
+            raise HTTPException(status_code=400, detail="공유 폴더는 공유 폴더 안으로만 이동할 수 있습니다.")
+
+        # Walk upward from the target to prevent moving a folder into its own subtree.
+        ancestor_id = payload.parent_id
+        seen: set[str] = set()
+        while ancestor_id and ancestor_id not in seen:
+            if ancestor_id == folder_id:
+                raise HTTPException(status_code=400, detail="폴더를 자신의 하위 폴더로 이동할 수 없습니다.")
+            seen.add(ancestor_id)
+            ancestor = await folders.find_one({"_id": parse_oid(ancestor_id), "is_deleted": {"$ne": True}})
+            ancestor_id = str(ancestor.get("parent_id")) if ancestor and ancestor.get("parent_id") else None
+
+    now = datetime.now(timezone.utc)
+    await folders.update_one(
+        {"_id": folder_oid, "is_deleted": {"$ne": True}},
+        {"$set": {"parent_id": payload.parent_id, "updated_at": now}},
+    )
+    folder["parent_id"] = payload.parent_id
+    folder["updated_at"] = now
+    await _enrich_editor_names([folder])
+    return _folder_to_out(folder)
+
+
 @router.delete("/folders/{folder_id}", status_code=204)
 async def delete_folder(folder_id: str, current_user: UserPublic = Depends(get_current_user)):
     await _move_folder_to_trash(
@@ -384,6 +501,16 @@ async def move_document(document_id: str, payload: DriveDocumentMoveInput, curre
     )
     if not moved:
         raise HTTPException(status_code=409, detail="The document changed. Refresh and try again.")
+    old_folder = await _folder_collection().find_one({"_id": parse_oid(document["folder_id"])}) if document.get("folder_id") else None
+    new_folder = await _folder_collection().find_one({"_id": parse_oid(payload.folder_id)}) if payload.folder_id else None
+    await record_drive_document_history(
+        document_id, moved.get("title", ""), "폴더 이동",
+        actor_id=user_id, actor_name=current_user.full_name or current_user.email,
+        owner_id=document.get("owner_id", user_id), details={
+            "from_folder_title": (old_folder or {}).get("title") or "내 드라이브",
+            "to_folder_title": (new_folder or {}).get("title") or "내 드라이브",
+        }, version=moved.get("version", document.get("version", 1)),
+    )
     return _to_out(moved)
 
 
@@ -410,6 +537,11 @@ async def _delete_document(
     )
     if not result.matched_count:
         raise HTTPException(status_code=404, detail="문서를 찾을 수 없습니다.")
+    await record_drive_document_history(
+        document_id, document.get("title", ""), "휴지통 이동",
+        actor_id=user_id, actor_name=deleted_by, owner_id=document.get("owner_id", user_id),
+        version=document.get("version", 1),
+    )
 
 
 @router.get("/trash")
@@ -425,6 +557,54 @@ async def list_trash(current_user: UserPublic = Depends(get_current_user)):
         "documents": [_to_out(document) for document in documents],
         "folders": [_folder_to_out(folder) for folder in folders],
     }
+
+
+@router.delete("/trash/documents/{document_id}/permanent", status_code=204)
+async def permanently_delete_document(document_id: str, current_user: UserPublic = Depends(get_current_user)):
+    document_oid = parse_oid(document_id, "문서 ID가 올바르지 않습니다.")
+    documents = _collection()
+    document = await documents.find_one({"_id": document_oid, "is_deleted": True})
+    if not document:
+        raise HTTPException(status_code=404, detail="휴지통에서 문서를 찾을 수 없습니다.")
+    user_id = str(current_user.id)
+    if not current_user.is_admin and document.get("owner_id") != user_id:
+        raise HTTPException(status_code=403, detail="문서 소유자 또는 관리자만 영구 삭제할 수 있습니다.")
+    document_id = str(document["_id"])
+    if await documents.find_one({"parent_id": document_id}):
+        raise HTTPException(status_code=409, detail="연결된 하위 문서를 먼저 영구 삭제하거나 연결 해제해 주세요.")
+
+    await record_drive_document_history(
+        document_id, document.get("title", ""), "영구 삭제",
+        actor_id=user_id, actor_name=current_user.full_name or current_user.email,
+        owner_id=document.get("owner_id", user_id), version=document.get("version", 1),
+    )
+
+    db = MongoClientManager.get_db()
+    await db["drive_sheets"].delete_many({"document_id": document_id})
+    await db["drive_sheet_images"].delete_many({"document_id": document_id})
+    await db["drive_sheet_presence"].delete_many({"document_id": document_id})
+    if document.get("kind") == "excel":
+        from app.routers.drive_excel import remove_excel_file
+        await asyncio.to_thread(remove_excel_file, document_id)
+    elif document.get("kind") == "archive":
+        await asyncio.to_thread(_archive_path(document_id).unlink, missing_ok=True)
+    await documents.delete_one({"_id": document_oid, "is_deleted": True})
+
+
+@router.delete("/trash/folders/{folder_id}/permanent", status_code=204)
+async def permanently_delete_folder(folder_id: str, current_user: UserPublic = Depends(get_current_user)):
+    folder_oid = parse_oid(folder_id, "폴더 ID가 올바르지 않습니다.")
+    folders = _folder_collection()
+    folder = await folders.find_one({"_id": folder_oid, "is_deleted": True})
+    if not folder:
+        raise HTTPException(status_code=404, detail="휴지통에서 폴더를 찾을 수 없습니다.")
+    user_id = str(current_user.id)
+    if not current_user.is_admin and folder.get("owner_id") != user_id:
+        raise HTTPException(status_code=403, detail="폴더 소유자 또는 관리자만 영구 삭제할 수 있습니다.")
+    folder_id = str(folder["_id"])
+    if await folders.find_one({"parent_id": folder_id}) or await _collection().find_one({"folder_id": folder_id}):
+        raise HTTPException(status_code=409, detail="폴더 안의 항목을 먼저 영구 삭제하거나 이동해 주세요.")
+    await folders.delete_one({"_id": folder_oid, "is_deleted": True})
 
 
 @router.post("/trash/documents/{document_id}/restore")
@@ -453,6 +633,11 @@ async def restore_document(document_id: str, current_user: UserPublic = Depends(
     )
     if not restored:
         raise HTTPException(status_code=409, detail="문서 상태가 바뀌었습니다. 휴지통을 새로고침해 주세요.")
+    await record_drive_document_history(
+        document_id, restored.get("title", ""), "복원",
+        actor_id=str(current_user.id), actor_name=current_user.full_name or current_user.email,
+        owner_id=restored.get("owner_id", str(current_user.id)), version=restored.get("version", 1),
+    )
     return _to_out(restored)
 
 
@@ -660,6 +845,11 @@ async def create_document(payload: DriveDocumentInput, current_user: UserPublic 
             "rows": 20, "columns": 8, "version": 0, "cells": {},
             "tabs": [{"id": "main", "name": "Sheet1"}],
         })
+    await record_drive_document_history(
+        str(result.inserted_id), doc["title"], "생성",
+        actor_id=owner_id, actor_name=current_user.full_name or current_user.email,
+        owner_id=owner_id, version=doc["version"],
+    )
     return _to_out(doc)
 
 
@@ -715,6 +905,11 @@ async def upload_archive(
         raise
     finally:
         await file.close()
+    await record_drive_document_history(
+        document_id, doc["title"], "파일 업로드",
+        actor_id=user_id, actor_name=current_user.full_name or current_user.email,
+        owner_id=user_id, details={"file_name": file_name, "file_size": size}, version=doc["version"],
+    )
     return _to_out(doc)
 
 
@@ -739,6 +934,42 @@ async def get_document(document_id: str, current_user: UserPublic = Depends(get_
         raise HTTPException(status_code=404, detail="문서를 찾을 수 없습니다.")
     await _enrich_editor_names([doc])
     return _to_out(doc)
+
+
+@router.get("/documents/{document_id}/history")
+async def list_document_history(document_id: str, current_user: UserPublic = Depends(get_current_user)):
+    document_oid = parse_oid(document_id, "잘못된 문서 ID입니다.")
+    user_id = str(current_user.id)
+    document = await _collection().find_one({"_id": document_oid})
+    history = _history_collection()
+    if document:
+        can_view = current_user.is_admin or document.get("owner_id") == user_id
+        if not document.get("is_deleted") and document.get("is_shared"):
+            can_view = True
+        if not can_view:
+            raise HTTPException(status_code=404, detail="문서를 찾을 수 없습니다.")
+    else:
+        prior = await history.find_one({
+            "document_id": document_id,
+            "$or": [{"owner_id": user_id}, {"actor_id": user_id}],
+        })
+        if not current_user.is_admin and not prior:
+            raise HTTPException(status_code=404, detail="문서 이력을 찾을 수 없습니다.")
+
+    query = {"document_id": document_id}
+    if not current_user.is_admin and not document:
+        query["$or"] = [{"owner_id": user_id}, {"actor_id": user_id}]
+    entries = await history.find(query).sort("occurred_at", -1).to_list(length=500)
+    return [{
+        "id": str(entry["_id"]),
+        "document_id": entry.get("document_id", document_id),
+        "document_title": entry.get("document_title", ""),
+        "action": entry.get("action", ""),
+        "actor_name": entry.get("actor_name", ""),
+        "occurred_at": entry.get("occurred_at"),
+        "details": entry.get("details") or {},
+        "version": entry.get("version"),
+    } for entry in entries]
 
 
 @router.post("/documents/{document_id}/duplicate", status_code=201)
@@ -811,7 +1042,25 @@ async def duplicate_document(document_id: str, current_user: UserPublic = Depend
             if sheets:
                 await db["drive_sheets"].insert_many(sheets)
         await _collection().insert_one(duplicate)
+        await record_drive_document_history(
+            new_document_id, duplicate["title"], "복제",
+            actor_id=user_id, actor_name=current_user.full_name or current_user.email,
+            owner_id=user_id, details={
+                "source_document_id": document_id,
+                "source_document_title": source.get("title", ""),
+            }, version=1,
+        )
+        await record_drive_document_history(
+            document_id, source.get("title", ""), "복제됨",
+            actor_id=user_id, actor_name=current_user.full_name or current_user.email,
+            owner_id=source.get("owner_id", user_id), details={
+                "copy_document_id": new_document_id,
+                "copy_document_title": duplicate["title"],
+            }, version=source.get("version", 1),
+        )
     except Exception:
+        await _collection().delete_one({"_id": new_id})
+        await _history_collection().delete_many({"document_id": new_document_id})
         await db["drive_sheets"].delete_many({"document_id": new_document_id})
         await db["drive_sheet_images"].delete_many({"document_id": new_document_id})
         if copied_excel:
@@ -880,6 +1129,25 @@ async def update_document(document_id: str, payload: DriveDocumentInput, current
     )
     if not updated:
         raise HTTPException(status_code=409, detail="다른 사용자가 먼저 수정했습니다. 새로고침 후 다시 시도해 주세요.")
+    changed_fields = []
+    for field, label, new_value in (
+        ("title", "제목", title),
+        ("content", "내용", payload.content),
+        ("doc_type", "문서 유형", doc_type),
+        ("is_shared", "공유 설정", payload.is_shared if is_owner else doc.get("is_shared", False)),
+        ("editor_ids", "함께 수정할 사람", payload.editor_ids if is_owner else doc.get("editor_ids", [])),
+        ("tags", "태그", _normalize_tags(payload.tags)),
+        ("parent_id", "상위 문서", payload.parent_id if is_owner else doc.get("parent_id")),
+        ("folder_id", "폴더", payload.folder_id if is_owner else doc.get("folder_id")),
+    ):
+        if doc.get(field) != new_value:
+            changed_fields.append(label)
+    await record_drive_document_history(
+        document_id, title, "수정", actor_id=user_id,
+        actor_name=current_user.full_name or current_user.email,
+        owner_id=doc.get("owner_id", user_id), details={"changed_fields": changed_fields},
+        version=updated.get("version", doc.get("version", 1)),
+    )
     return _to_out(updated)
 
 

@@ -12,7 +12,7 @@ from PIL import Image, UnidentifiedImageError
 from app.db.mongo import MongoClientManager
 from app.models.user import UserPublic
 from app.routers.auth import get_current_user
-from app.routers.drive import get_accessible_drive_document
+from app.routers.drive import get_accessible_drive_document, record_drive_document_history
 
 router = APIRouter()
 
@@ -67,6 +67,17 @@ async def _document(document_id: str, user: UserPublic, *, require_edit: bool = 
     if doc.get("kind") != "spreadsheet":
         raise HTTPException(status_code=404, detail="스프레드시트 문서를 찾을 수 없습니다.")
     return doc
+
+
+async def _record_sheet_history(
+    document_id: str, user: UserPublic, action: str, details: dict | None = None,
+) -> None:
+    doc = await _document(document_id, user)
+    await record_drive_document_history(
+        document_id, doc.get("title", ""), action,
+        actor_id=str(user.id), actor_name=user.full_name or user.email,
+        owner_id=doc.get("owner_id", str(user.id)), details=details,
+    )
 
 
 async def _get_tab(document_id: str, tab: str, user: UserPublic, *, require_edit: bool = False) -> str:
@@ -125,6 +136,7 @@ async def add_sheet_tab(document_id: str, user: UserPublic = Depends(get_current
         "_id": _sheet_id(document_id, tab["id"]), "document_id": document_id,
         "tab": tab["id"], "rows": 20, "columns": 8, "version": 0, "cells": {},
     })
+    await _record_sheet_history(document_id, user, "시트 추가", {"sheet_name": tab["name"]})
     return tab
 
 
@@ -160,6 +172,9 @@ async def delete_sheet_tab(
     await collection.delete_one({"_id": target_id, "document_id": document_id})
     await db["drive_sheet_images"].delete_many({"document_id": document_id, "tab": tab_id})
     await db["drive_sheet_presence"].delete_many({"document_id": document_id, "tab": tab_id})
+    await _record_sheet_history(document_id, user, "시트 삭제", {"sheet_name": next(
+        (item.get("name", "") for item in tabs if item.get("id") == tab_id), "",
+    )})
     return {"deleted": True}
 
 
@@ -251,6 +266,7 @@ async def update_cells_batch(
     await MongoClientManager.get_db()["drive_sheet_images"].delete_many({
         "_id": {"$in": [image_id for image_id in old_images if image_id]}, "document_id": document_id,
     })
+    await _record_sheet_history(document_id, user, "스프레드시트 수정", {"changed_cells": len(updates), "sheet": tab})
     return {"updated": len(updates)}
 
 
@@ -286,6 +302,7 @@ async def update_cell(
     old_image = sheet.get("cells", {}).get(key, {}).get("image")
     if old_image:
         await MongoClientManager.get_db()["drive_sheet_images"].delete_one({"_id": old_image, "document_id": document_id})
+    await _record_sheet_history(document_id, user, "스프레드시트 수정", {"changed_cells": 1, "sheet": tab})
     return {"revision": payload.expected_revision + 1}
 
 
@@ -347,6 +364,7 @@ async def upload_cell_image(
         raise HTTPException(status_code=409, detail="다른 사용자가 셀을 수정했습니다. 새로고침 후 다시 시도해 주세요.")
     if existing.get("image"):
         await db["drive_sheet_images"].delete_one({"_id": existing["image"], "document_id": document_id})
+    await _record_sheet_history(document_id, user, "시트 이미지 추가", {"sheet": tab, "cell": key})
     return {"image": image_id, "revision": expected_revision + 1}
 
 
@@ -390,6 +408,7 @@ async def delete_cell_image(
     if not result.modified_count:
         raise HTTPException(status_code=409, detail="다른 사용자가 셀을 수정했습니다. 새로고침 후 다시 시도해 주세요.")
     await MongoClientManager.get_db()["drive_sheet_images"].delete_one({"_id": image_id, "document_id": document_id})
+    await _record_sheet_history(document_id, user, "시트 이미지 삭제", {"sheet": tab, "cell": f"{row}:{column}"})
     return {"revision": expected_revision + 1}
 
 
@@ -415,4 +434,5 @@ async def extend_sheet(
     )
     if not result.modified_count:
         raise HTTPException(status_code=409, detail="시트가 변경되었습니다. 새로고침한 뒤 다시 시도해 주세요.")
+    await _record_sheet_history(document_id, user, "시트 크기 변경", {"dimension": dimension})
     return await get_sheet(document_id, tab, user)

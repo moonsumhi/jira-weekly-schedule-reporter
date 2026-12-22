@@ -21,6 +21,10 @@ class DriveAccessTests(unittest.IsolatedAsyncioTestCase):
         self.owner.is_admin = False
         self.editor.is_admin = False
         self.now = datetime.now(timezone.utc)
+        self.history_collection = SimpleNamespace(insert_one=AsyncMock())
+        self.history_patcher = patch.object(drive, "_history_collection", return_value=self.history_collection)
+        self.history_patcher.start()
+        self.addCleanup(self.history_patcher.stop)
 
     async def test_private_document_rejects_editor_ids(self):
         payload = drive.DriveDocumentInput(kind="post", title="개인 문서", editor_ids=["editor"])
@@ -225,13 +229,16 @@ class DriveAccessTests(unittest.IsolatedAsyncioTestCase):
             find_one_and_update=AsyncMock(return_value=moved),
         )
         payload = drive.DriveDocumentMoveInput(folder_id="folder", expected_version=3)
+        folders = SimpleNamespace(find_one=AsyncMock(return_value={"title": "Folder"}))
         with patch.object(drive, "_collection", return_value=collection), \
+             patch.object(drive, "_folder_collection", return_value=folders), \
              patch.object(drive, "parse_oid", return_value="document"), \
              patch.object(drive, "_validate_document_folder", new=AsyncMock()) as validate_folder:
             result = await drive.move_document("document", payload, self.owner)
         self.assertEqual(result["folder_id"], "folder")
         validate_folder.assert_awaited_once_with("folder", False, "owner")
         self.assertEqual(collection.find_one_and_update.await_args.args[1]["$set"]["folder_id"], "folder")
+        self.assertEqual(self.history_collection.insert_one.await_args.args[0]["action"], "폴더 이동")
 
     async def test_shared_child_can_have_independent_editors_from_parent(self):
         parent = {"_id": "parent", "owner_id": "owner", "is_shared": True, "editor_ids": ["other"]}

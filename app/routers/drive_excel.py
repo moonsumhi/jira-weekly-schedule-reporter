@@ -19,7 +19,7 @@ from openpyxl import Workbook, load_workbook
 from app.db.mongo import MongoClientManager
 from app.models.user import UserPublic
 from app.routers.auth import get_current_user
-from app.routers.drive import get_accessible_drive_document
+from app.routers.drive import get_accessible_drive_document, record_drive_document_history
 from app.utils.mongo import oid as parse_oid
 
 router = APIRouter()
@@ -92,6 +92,8 @@ async def excel_config(document_id: str, view_only: bool = False,
     read_token = jwt.encode({"scope": "read", "document": document_id,
                              "exp": now + timedelta(hours=12)}, secret, algorithm="HS256")
     callback_token = jwt.encode({"scope": "callback", "document": document_id,
+                                 "actor_id": str(user.id),
+                                 "actor_name": user.full_name or user.email,
                                  "exp": now + timedelta(days=7)}, secret, algorithm="HS256")
     editable = _can_edit(doc, user) and not view_only
     config = {
@@ -114,13 +116,14 @@ async def excel_config(document_id: str, view_only: bool = False,
             "editable": editable}
 
 
-def _decode_token(token: str, scope: str, document_id: str) -> None:
+def _decode_token(token: str, scope: str, document_id: str) -> dict:
     try:
         claims = jwt.decode(token, _secret(), algorithms=["HS256"])
     except jwt.InvalidTokenError as exc:
         raise HTTPException(status_code=403, detail="문서 접근 토큰이 유효하지 않습니다.") from exc
     if claims.get("scope") != scope or claims.get("document") != document_id:
         raise HTTPException(status_code=403, detail="문서 접근 권한이 없습니다.")
+    return claims
 
 
 def _callback_cache_path(callback_url: str) -> str | None:
@@ -198,6 +201,12 @@ async def upload_excel(document_id: str, file: UploadFile = File(...),
         {"_id": doc["_id"], "kind": "excel", "owner_id": str(user.id)},
         {"$set": {"search_text": search_text, "search_indexed": True,
                   "updated_at": datetime.now(timezone.utc)}},
+    )
+    await record_drive_document_history(
+        document_id, doc.get("title", ""), "엑셀 파일 가져오기",
+        actor_id=str(user.id), actor_name=user.full_name or user.email,
+        owner_id=doc.get("owner_id", str(user.id)),
+        details={"file_name": Path(file.filename or "").name},
     )
     return {"uploaded": True}
 
@@ -279,7 +288,7 @@ def _workbook_search_text(content: bytes) -> str:
 @router.post("/documents/{document_id}/excel/callback")
 async def excel_callback(document_id: str, request: Request, token: str,
                          authorization: str | None = Header(default=None)):
-    _decode_token(token, "callback", document_id)
+    callback_claims = _decode_token(token, "callback", document_id)
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=403, detail="문서 서버 서명이 필요합니다.")
     try:
@@ -312,6 +321,11 @@ async def excel_callback(document_id: str, request: Request, token: str,
     except Exception as exc:
         raise HTTPException(status_code=400, detail="엑셀 파일을 읽을 수 없습니다.") from exc
     path = _path(document_id)
+    try:
+        previous_content = await asyncio.to_thread(path.read_bytes)
+    except FileNotFoundError:
+        previous_content = None
+    content_changed = previous_content != content
     STORAGE.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".tmp")
     temporary.write_bytes(content)
@@ -321,4 +335,11 @@ async def excel_callback(document_id: str, request: Request, token: str,
         {"$set": {"search_text": search_text, "search_indexed": True,
                   "updated_at": datetime.now(timezone.utc)}},
     )
+    if content_changed:
+        await record_drive_document_history(
+            document_id, doc.get("title", ""), "엑셀 저장",
+            actor_id=callback_claims.get("actor_id"),
+            actor_name=callback_claims.get("actor_name") or "엑셀 편집기",
+            owner_id=doc.get("owner_id", ""),
+        )
     return {"error": 0}

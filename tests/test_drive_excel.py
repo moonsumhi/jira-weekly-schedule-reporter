@@ -11,7 +11,7 @@ import jwt
 from fastapi import HTTPException, UploadFile
 from openpyxl import Workbook, load_workbook
 
-from app.routers import drive_excel
+from app.routers import drive, drive_excel
 
 
 DOCUMENT_ID = "507f1f77bcf86cd799439011"
@@ -20,6 +20,10 @@ SECRET = "a" * 64
 
 class DriveExcelTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
+        self.history_collection = SimpleNamespace(insert_one=AsyncMock())
+        self.history_patcher = patch.object(drive, "_history_collection", return_value=self.history_collection)
+        self.history_patcher.start()
+        self.addCleanup(self.history_patcher.stop)
         self.owner = SimpleNamespace(id="owner", full_name="작성자", email="owner@example.com")
         self.editor = SimpleNamespace(id="editor", full_name="편집자", email="editor@example.com")
         self.document = {
