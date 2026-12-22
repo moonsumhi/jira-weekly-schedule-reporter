@@ -380,6 +380,7 @@
       v-model="issueOpen"
       :issue="selectedIssue"
       :project-id="selectedIssue.projectId"
+      :inspection-completion="selectedCompletion"
       @updated="load"
       @deleted="load"
     />
@@ -401,7 +402,7 @@ import {
   thisMonth,
   type InspectionTask,
 } from 'src/services/inspection';
-import { getIssue, updateIssue, type Issue, type IssueStatus } from 'src/services/pm/issue';
+import { getIssue, updateIssue, type InspectionCompletion, type Issue, type IssueStatus } from 'src/services/pm/issue';
 import InspectionMonthPicker from 'src/components/inspection/InspectionMonthPicker.vue';
 import InspectionTaskDialog from 'src/components/inspection/InspectionTaskDialog.vue';
 import InspectionResultDialog from 'src/components/inspection/InspectionResultDialog.vue';
@@ -439,6 +440,16 @@ const planTask = ref<InspectionTask | null>(null),
   planOpen = ref(false);
 const selectedIssue = ref<Issue | null>(null),
   issueOpen = ref(false);
+const selectedSourceMonth = ref('');
+function completionFor(task: InspectionTask, destination = month.value): InspectionCompletion {
+  return { source_month: task.month, month: destination, version: task.taskVersion };
+}
+const selectedCompletion = computed(() => {
+  const sameIssue = items.value.filter(t => t.issueId === selectedIssue.value?.id && t.state === 'ACTIVE');
+  const row = sameIssue.find(t => t.month === selectedSourceMonth.value)
+    ?? sameIssue.find(t => t.month === month.value);
+  return row ? completionFor(row) : undefined;
+});
 const sourcePlan = ref<InspectionWorkPlan | null>(null),
   sourcePlanOpen = ref(false);
 const canViewAssets = computed(
@@ -577,7 +588,10 @@ async function load() {
   try {
     const params: Record<string, string | boolean> = {};
     if (assetId.value) params.asset_id = assetId.value;
-    if (issueId.value) params.issue_id = issueId.value;
+    if (issueId.value) {
+      params.issue_id = issueId.value;
+      params.include_overdue = false;
+    }
     const result = await getInspectionTasks(month.value, params);
     if (token !== request) return;
     items.value = result.items;
@@ -599,7 +613,8 @@ watch(
   { immediate: true },
 );
 watch(month, (value) => {
-  if (validMonth(value)) void router.replace({ query: { ...route.query, month: value } });
+  if (validMonth(value) && route.query.month !== value)
+    void router.replace({ query: { ...route.query, month: value } });
 });
 watch(
   () => route.query.month,
@@ -620,8 +635,8 @@ watch(
     }
   },
 );
-watch([assetId, issueId], () => {
-  if (assetId.value || issueId.value) {
+watch([assetId, issueId, () => route.query.month], ([asset, issue], [oldAsset]) => {
+  if (issue || (asset && asset !== oldAsset)) {
     search.value = '';
     mine.value = route.query.mine === '1';
     overdueOnly.value = false;
@@ -686,6 +701,7 @@ async function openIssue(t: InspectionTask) {
   }
   try {
     selectedIssue.value = await getIssue(t.issue.projectId, t.issueId);
+    selectedSourceMonth.value = t.month;
     issueOpen.value = true;
   } catch (e) {
     $q.notify({ type: 'negative', message: inspectionError(e) });
@@ -694,22 +710,32 @@ async function openIssue(t: InspectionTask) {
 async function setStatus(t: InspectionTask, status: IssueStatus, undo = false) {
   if (busyIssues.value.includes(t.issueId) || t.issue.status === status) return;
   const previous = t.issue.status;
-  const preservesHistory = t.month < thisMonth() && status === 'DONE';
+  const completion = t.sourceType !== 'WORK_PLAN' && status === 'DONE'
+    ? completionFor(t, undo ? t.month : month.value)
+    : null;
+  const preservesHistory = (completion?.month ?? t.month) < thisMonth() && status === 'DONE';
   busyIssues.value.push(t.issueId);
   try {
     let taskVersion = t.taskVersion;
     if (t.sourceType === 'WORK_PLAN')
       taskVersion = (await changePlanInspection(t, { status })).version;
-    else await updateIssue(t.issue.projectId, t.issueId, { status });
+    else await updateIssue(t.issue.projectId, t.issueId,
+      completion ? { status, inspection_completion: completion } : { status });
     await load();
+    if (t.sourceType !== 'WORK_PLAN' && previous === 'DONE') {
+      const reopened = items.value.find(row => row.issueId === t.issueId && row.month === t.month);
+      taskVersion = reopened?.taskVersion ?? taskVersion;
+    }
     if (!undo)
       $q.notify({
         type: 'positive',
-        message: preservesHistory
-          ? '작업을 완료했습니다. 해당 월의 완료 기록도 저장했습니다.'
-          : status === 'DONE'
-            ? '작업을 완료했습니다.'
-            : '작업 상태를 변경했습니다.',
+        message: completion && completion.month !== t.month
+          ? `${Number(completion.month.slice(5))}월 점검으로 이월하여 완료했습니다.`
+          : preservesHistory
+            ? '작업을 완료했습니다. 해당 월의 완료 기록도 저장했습니다.'
+            : status === 'DONE'
+              ? '작업을 완료했습니다.'
+              : '작업 상태를 변경했습니다.',
         timeout: 5000,
         actions: preservesHistory
           ? []
@@ -721,7 +747,7 @@ async function setStatus(t: InspectionTask, status: IssueStatus, undo = false) {
                   void setStatus(
                     {
                       ...t,
-                      ...(taskVersion !== undefined ? { taskVersion } : {}),
+                      taskVersion,
                       issue: { ...t.issue, status },
                     },
                     previous,

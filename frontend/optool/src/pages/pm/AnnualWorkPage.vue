@@ -1,7 +1,7 @@
 <template>
   <q-page class="bo-page q-pa-md annual-page">
     <div class="bo-page-heading">
-      <h1 class="bo-page-title">연간 업무관리</h1>
+      <h1 class="bo-page-title">연간 업무</h1>
       <div class="period-picker" role="group" aria-label="조회 기간">
         <q-btn flat dense round icon="chevron_left" aria-label="이전 연도" :disable="year <= 1901" @click="year--" />
         <q-select v-model="year" dense borderless :options="years" :display-value="year + '년'" aria-label="조회 연도" />
@@ -127,7 +127,6 @@
           <template #body-cell-state="p">
             <q-td :props="p" class="status">
               <q-badge :color="colorFor(p.row)">{{ workLabel(p.row.state) }}</q-badge>
-              <div v-if="!p.row.active" class="muted">미사용</div>
               <div v-if="p.row.missing" class="text-negative">미생성 {{ p.row.missing }}건</div>
             </q-td>
           </template>
@@ -157,7 +156,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ref, computed, nextTick, watch, onMounted, onUnmounted } from 'vue'
 import { useQuasar, type QDialog, type QTableProps } from 'quasar'
 import { getIssue, type Issue } from 'src/services/pm/issue'
 import IssueDetailDialog from './components/IssueDetailDialog.vue'
@@ -176,7 +175,7 @@ const $q = useQuasar()
 const panelNames = { detail: '연간 업무 상세', new: '연간 업무 등록', edit: '연간 업무 수정', templates: '반복업무 연결', issues: '스케줄 추가' }
 const view = ref<keyof typeof panelNames>('detail')
 const workDialog = ref<QDialog>()
-const panel = ref<{ cancel: () => void }>()
+const panel = ref<{ cancel: () => void; $el: unknown }>()
 watch(view, () => workDialog.value?.focus(), { flush: 'post' })
 const issue = ref<Issue>()
 const now = () => dateStringDayKey(fmtDateKst(new Date().toISOString()))!
@@ -215,7 +214,7 @@ const filtered = computed(() => {
   const search = query.value?.trim().toLowerCase()
   return search ? rows.value.filter(r => r.name.toLowerCase().includes(search)) : rows.value
 })
-const needsSchedule = computed(() => rows.value.some(r => r.editable && r.active && !r.linked))
+const needsSchedule = computed(() => rows.value.some(r => r.editable && !r.linked))
 function clearSearch() { query.value = '' }
 watch([query, year, month], () => { pagination.value.page = 1 })
 function colorFor(row: WorkRow) { return stateColors[row.state] }
@@ -235,7 +234,9 @@ const columns: NonNullable<QTableProps['columns']> = [
   { name: 'detail', label: '', field: 'id', align: 'right' },
 ]
 
-const loading = ref(false)
+const fetching = ref(false)
+// 등록 후 갱신 중에는 팝업의 저장 표시만 유지한다.
+const loading = computed(() => fetching.value && view.value !== 'new')
 const error = ref('')
 const copying = ref(false)
 const exporting = ref(false)
@@ -243,7 +244,7 @@ let request = 0
 let createdId = ''
 async function reload() {
   const id = ++request
-  loading.value = true
+  fetching.value = true
   try {
     const result = await listAnnualWork(year.value)
     if (id !== request) return
@@ -255,7 +256,7 @@ async function reload() {
     if (id === request) error.value = getErrorMessage(e, '연간 업무 조회에 실패했습니다.')
   } finally {
     if (id === request) {
-      loading.value = false
+      fetching.value = false
       if (createdId) openCreatedWork()
     }
   }
@@ -270,8 +271,22 @@ function openCreatedWork() {
     return
   }
   if (!matchesPlannedMonth(work, month.value)) month.value = work.plannedMonths[0] ?? 0
+  clearSearch()
   selected.value = work.id
   justCreated.value = true
+  // Vue가 등록 양식을 상세로 교체하기 전에 실제 높이를 기록한다.
+  const editor = panel.value?.$el
+  if (!(editor instanceof HTMLElement) || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  const height = editor.offsetHeight
+  void nextTick(() => {
+    const card = panel.value?.$el
+    if (!(card instanceof HTMLElement) || selected.value !== work.id || view.value !== 'detail') return
+    const timing = { duration: 220, easing: 'cubic-bezier(.3, 0, .2, 1)' }
+    card.animate([{ height: height + 'px' }, { height: card.offsetHeight + 'px' }], timing)
+    for (const section of card.children) {
+      section.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], timing)
+    }
+  })
 }
 function back() { view.value = 'detail' }
 function changed() {
@@ -281,7 +296,6 @@ function changed() {
 function saved(y: number, id?: string) {
   if (view.value === 'new' && id) {
     createdId = id
-    clearSearch()
   } else {
     if (!id) selected.value = ''
     back()
@@ -292,7 +306,7 @@ function saved(y: number, id?: string) {
 function copy() {
   const to = year.value
   $q.dialog({ title: '전년도 업무 복사', cancel: '취소', ok: '복사',
-    message: `${to - 1}년 업무를 ${to}년으로 복사합니다. 사용 중인 업무의 활성 반복 규칙은 그대로 연결합니다. 일회성 일정과 전년도 완료 내역은 복사하지 않습니다. 이미 등록된 업무는 건너뜁니다.`,
+    message: `${to - 1}년 업무를 ${to}년으로 복사합니다. 활성 반복 규칙은 그대로 연결합니다. 일회성 일정과 전년도 완료 내역은 복사하지 않습니다. 이미 등록된 업무는 건너뜁니다.`,
   }).onOk(() => {
     copying.value = true
     void copyWork(to).then(r => {
@@ -336,12 +350,12 @@ function closeIssue() {
 watch(month, clearSearch)
 watch(year, () => {
   clearSearch()
-  data.value = []
+  if (!createdId) data.value = []
   selected.value = ''
   void reload()
 }, { immediate: true })
 function refreshVisible() {
-  if (!document.hidden && !loading.value) void reload()
+  if (!document.hidden && !fetching.value) void reload()
 }
 let timer: number
 onMounted(() => {

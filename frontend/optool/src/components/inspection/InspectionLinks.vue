@@ -5,14 +5,14 @@
       dense
       no-caps
       class="inspection-link-trigger"
-      :class="{ 'has-links': tasks.length }"
+      :class="{ 'has-links': !isHistory && tasks.length }"
       :aria-label="triggerLabel"
       aria-haspopup="dialog"
       :aria-expanded="expanded"
     >
-      <q-icon name="event_available" size="17px" />
-      <span><slot name="trigger-label">서버 점검</slot></span>
-      <span class="inspection-link-count">
+      <q-icon :name="isHistory ? 'history' : 'event_available'" :size="isHistory ? '18px' : '17px'" />
+      <span><slot name="trigger-label">{{ title }}</slot></span>
+      <span :class="isHistory ? 'inspection-history-count' : 'inspection-link-count'">
         <q-spinner v-if="loading && !hasLoaded" size="13px" />
         <q-icon
           v-else-if="error && !hasLoaded"
@@ -20,9 +20,11 @@
           size="15px"
           class="text-warning"
         />
+        <template v-else-if="isHistory">{{ tasks.length }}건</template>
         <template v-else>{{ tasks.length > 99 ? '99+' : tasks.length }}</template>
       </span>
-      <q-icon name="expand_more" size="16px" class="inspection-link-chevron" />
+      <q-icon :name="isHistory && expanded ? 'expand_less' : 'expand_more'"
+        :size="isHistory ? '18px' : '16px'" class="inspection-link-chevron" />
       <q-tooltip v-if="!expanded">{{ triggerLabel }}</q-tooltip>
       <q-menu
         v-model="expanded"
@@ -31,14 +33,14 @@
         :offset="[0, 8]"
         class="inspection-links-menu"
         role="dialog"
-        aria-label="서버 점검 연결"
+        :aria-label="triggerName"
         @before-show="load()"
       >
         <section class="inspection-link-panel" :aria-busy="loading">
           <header class="inspection-link-header">
             <div>
               <h3>
-                서버 점검
+                {{ title }}
                 <q-spinner
                   v-if="loading && hasLoaded"
                   size="13px"
@@ -46,7 +48,7 @@
                   aria-label="최신 정보 확인 중"
                 />
               </h3>
-              <p>
+              <p v-if="!isHistory">
                 {{ issueId ? '이 이슈' : workPlanId ? '이 작업계획서' : workResultId ? '이 작업결과서' : '이 자산' }}에 연결된
                 작업<span v-if="hasLoaded" class="inspection-link-total">
                   {{ tasks.length }}건</span
@@ -78,7 +80,10 @@
           </div>
           <template v-else-if="tasks.length">
             <div class="inspection-link-summary">
-              <span>{{ pendingCount ? `미완료 ${pendingCount}건` : '미완료 작업 없음' }}</span>
+              <span>
+                <template v-if="isHistory">전체 {{ tasks.length }}건 · </template>
+                {{ pendingCount ? `미완료 ${pendingCount}건` : '미완료 작업 없음' }}
+              </span>
               <span v-if="tasks.length > previewTasks.length"
                 >{{ previewTasks.length }}건 미리보기</span
               >
@@ -170,10 +175,14 @@ const props = withDefaults(
     workPlanId?: string | undefined;
     workResultId?: string | undefined;
     allowAdd?: boolean;
+    beforeNavigate?: () => Promise<void>;
   }>(),
   { allowAdd: true },
 );
 const emit = defineEmits<{ navigate: [] }>();
+const isHistory = computed(() => !!props.issueId && !props.allowAdd);
+const title = computed(() => isHistory.value ? '점검 이력' : '서버 점검');
+const triggerName = computed(() => isHistory.value ? '점검 이력' : '서버 점검 연결');
 const router = useRouter();
 const expanded = ref(false),
   open = ref(false);
@@ -196,10 +205,10 @@ const previewTasks = computed(() =>
 );
 const triggerLabel = computed(() =>
   loading.value && !hasLoaded.value
-    ? '서버 점검 연결 확인 중'
+    ? `${triggerName.value} 확인 중`
     : error.value && !hasLoaded.value
-      ? '서버 점검 연결 확인 실패. 눌러서 다시 확인'
-      : `서버 점검 연결 ${tasks.value.length}건${pendingCount.value ? `, 미완료 ${pendingCount.value}건` : ''}. 점검 작업 목록 열기`,
+      ? `${triggerName.value} 확인 실패. 눌러서 다시 확인`
+      : `${triggerName.value} ${tasks.value.length}건${pendingCount.value ? `, 미완료 ${pendingCount.value}건` : ''}. 점검 작업 목록 열기`,
 );
 const formatMonth = (month: string) => `${month.slice(0, 4)}년 ${Number(month.slice(5))}월`;
 function statusLabel(task: InspectionTask) {
@@ -258,8 +267,8 @@ async function startAdd() {
   await nextTick();
   open.value = true;
 }
-defineExpose({ load, tasks, loading, error });
-function navigate(task?: InspectionTask) {
+defineExpose({ load, tasks, loading, error, expanded });
+async function navigate(task?: InspectionTask) {
   const query: LocationQueryRaw = {
     month: task?.month || previewTasks.value[0]?.month || thisMonth(),
   };
@@ -267,6 +276,7 @@ function navigate(task?: InspectionTask) {
   else if (props.issueId) query.issue_id = props.issueId;
   else if (props.assetId) query.asset_id = props.assetId;
   expanded.value = false;
+  if (props.beforeNavigate) await props.beforeNavigate();
   emit('navigate');
   void router.push({ path: '/inspection/tasks', query });
 }
@@ -311,6 +321,11 @@ onBeforeUnmount(() => {
 .inspection-link-trigger.has-links {
   color: #365f87;
   background: #edf4fb;
+}
+.inspection-history-count {
+  margin-left: auto;
+  color: var(--bo-muted);
+  font-variant-numeric: tabular-nums;
 }
 .inspection-link-count {
   display: inline-flex;

@@ -8,8 +8,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import jwt
-from fastapi import HTTPException
-from openpyxl import Workbook
+from fastapi import HTTPException, UploadFile
+from openpyxl import Workbook, load_workbook
 
 from app.routers import drive_excel
 
@@ -49,6 +49,23 @@ class DriveExcelTests(unittest.IsolatedAsyncioTestCase):
                 await drive_excel.excel_callback(DOCUMENT_ID, None, token, None)
         self.assertEqual(raised.exception.status_code, 403)
 
+    def test_callback_cache_path_normalizes_public_virtual_path(self):
+        with patch.object(drive_excel, "PUBLIC_URL", "http://10.32.95.10:9000/onlyoffice"):
+            path = drive_excel._callback_cache_path(
+                "http://10.32.95.10:9000/onlyoffice/cache/files/data/file.xlsx?token=ignored"
+            )
+        self.assertEqual(path, "/cache/files/data/file.xlsx")
+
+    def test_callback_cache_path_accepts_internal_onlyoffice_url(self):
+        with patch.object(drive_excel, "PUBLIC_URL", "http://10.32.95.10:9000/onlyoffice"):
+            path = drive_excel._callback_cache_path("http://drive-onlyoffice/cache/files/data/file.xlsx")
+        self.assertEqual(path, "/cache/files/data/file.xlsx")
+
+    def test_callback_cache_path_rejects_untrusted_origin(self):
+        with patch.object(drive_excel, "PUBLIC_URL", "http://10.32.95.10:9000/onlyoffice"):
+            path = drive_excel._callback_cache_path("http://attacker.example/onlyoffice/cache/files/data/file.xlsx")
+        self.assertIsNone(path)
+
     def test_workbook_text_is_searchable(self):
         workbook = Workbook()
         workbook.active["A1"] = "서버 자산"
@@ -56,3 +73,43 @@ class DriveExcelTests(unittest.IsolatedAsyncioTestCase):
         stream = BytesIO()
         workbook.save(stream)
         self.assertIn("서버 자산", drive_excel._workbook_search_text(stream.getvalue()))
+
+    def test_csv_converts_to_excel_and_keeps_formula_like_values_as_text(self):
+        csv_content = "이름,수식\n홍길동,=1+1\n".encode("utf-8-sig")
+        workbook_bytes = drive_excel._csv_to_xlsx(csv_content)
+        workbook = load_workbook(BytesIO(workbook_bytes), data_only=False)
+        sheet = workbook.active
+        self.assertEqual(sheet["A1"].value, "이름")
+        self.assertEqual(sheet["A2"].value, "홍길동")
+        self.assertEqual(sheet["B2"].value, "=1+1")
+        self.assertEqual(sheet["B2"].data_type, "s")
+        self.assertIn("홍길동", drive_excel._workbook_search_text(workbook_bytes))
+        workbook.close()
+
+    def test_csv_cp949_encoding_converts_to_excel(self):
+        workbook_bytes = drive_excel._csv_to_xlsx("이름,부서\n홍길동,운영팀".encode("cp949"))
+        workbook = load_workbook(BytesIO(workbook_bytes), data_only=False)
+        self.assertEqual(workbook.active["A2"].value, "홍길동")
+        self.assertEqual(workbook.active["B2"].value, "운영팀")
+        workbook.close()
+
+    async def test_csv_upload_is_saved_as_searchable_xlsx_document(self):
+        collection = SimpleNamespace(update_one=AsyncMock())
+        database = {"drive_documents": collection}
+        csv_file = UploadFile(
+            filename="자산목록.csv",
+            file=BytesIO("호스트명,IP\n서버-01,10.0.0.1".encode("utf-8-sig")),
+        )
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(drive_excel, "STORAGE", Path(directory)), \
+             patch.object(drive_excel, "_excel_document", new=AsyncMock(return_value=self.document)), \
+             patch.object(drive_excel.MongoClientManager, "get_db", return_value=database):
+            result = await drive_excel.upload_excel(DOCUMENT_ID, csv_file, self.owner)
+            path = Path(directory, f"{DOCUMENT_ID}.xlsx")
+            self.assertEqual(result, {"uploaded": True})
+            self.assertTrue(path.is_file())
+            workbook = load_workbook(path, data_only=False)
+            self.assertEqual(workbook.active["A2"].value, "서버-01")
+            workbook.close()
+            updated = collection.update_one.await_args.args[1]["$set"]
+            self.assertIn("서버-01", updated["search_text"])

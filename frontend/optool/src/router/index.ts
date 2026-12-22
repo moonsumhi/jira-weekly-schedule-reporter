@@ -9,6 +9,7 @@ import { Notify } from 'quasar'
 import routes from './routes'
 import { useAuthStore } from 'stores/auth'
 import { routeScrollBehavior } from 'src/utils/routeScroll'
+import { api } from 'boot/axios'
 
 export default defineRouter(function () {
   const createHistory = import.meta.env.QUASAR_SERVER
@@ -59,6 +60,12 @@ export default defineRouter(function () {
       }
     }
 
+    if (to.meta.requiresSrOperator && !auth.me?.isAdmin &&
+        !auth.me?.permissions?.some(p => p === 'sr_operator' || p === 'sr_manager')) {
+      Notify.create({ type: 'negative', message: 'SR 처리 권한이 필요합니다.' })
+      return { name: 'app-home' }
+    }
+
     // 4) 메뉴 권한 체크
     if (to.meta.requiresPermission) {
       const perm = to.meta.requiresPermission as string
@@ -69,6 +76,12 @@ export default defineRouter(function () {
     }
 
     return true
+  })
+
+  Router.afterEach((to, from, failure) => {
+    if (failure || to.path === from.path || to.path === '/app' || to.path === '/admin/audit-log') return
+    if (!useAuthStore().isLoggedIn) return
+    void api.post('/auth/page-view', { path: to.path }).catch(() => undefined)
   })
 
   return Router

@@ -182,6 +182,9 @@ async def patch_issue(
 
     old = await get_issue_or_404(project_id, issue_id)
     patch = body.model_dump(exclude_unset=True)
+    completion = patch.pop("inspection_completion", None)
+    if completion is not None and patch != {"status": "DONE"}:
+        raise HTTPException(422, "점검 완료 요청에는 완료 상태만 지정할 수 있습니다.")
 
     update: dict = {}
     if 'asset_ids' in patch:
@@ -216,11 +219,15 @@ async def patch_issue(
             )
     update["updated_at"] = datetime.now(timezone.utc)
 
-    new_doc = await col.find_one_and_update(
-        {"_id": ObjectId(issue_id)},
-        {"$set": update},
-        return_document=True,
-    )
+    if completion is not None:
+        from app.services.inspection_service import complete_in_month
+        new_doc = await complete_in_month(old, current_user, update["updated_at"], **completion)
+    else:
+        new_doc = await col.find_one_and_update(
+            {"_id": ObjectId(issue_id)},
+            {"$set": update},
+            return_document=True,
+        )
 
     # 모든 변경 필드 이력 기록
     uid = ObjectId(current_user.id)
@@ -284,9 +291,9 @@ async def patch_issue(
             new_display = await _resolve(field, new_val)
             await record_history(iid, uid, field, old_display, new_display)
 
-    if "status" in update:
+    if "status" in update and completion is None and old.get("status") != new_doc["status"]:
         from app.services.inspection_service import capture_completion
-        await capture_completion(new_doc)
+        await capture_completion(new_doc, previous_status=old.get("status"))
 
     enriched = await enrich_issue(new_doc)
 

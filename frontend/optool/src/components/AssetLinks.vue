@@ -78,6 +78,7 @@ const props = withDefaults(defineProps<{
   editing?: boolean; disable?: boolean; label?: string; hint: string;
   expanded?: boolean; formStyle?: boolean; fixedCategory?: AssetCategory | ''; assetNoun?: string; emptyText?: string;
   searchAssets: (search: string, category?: AssetCategory) => Promise<AssetLink[]>
+  beforeNavigate?: () => Promise<void>
 }>(), { expanded: false, formStyle: false, fixedCategory: '', assetNoun: '자산', emptyText: '연결된 자산 없음 · 수정 화면에서 연결할 수 있습니다.' })
 const assets = defineModel<AssetLink[]>({ required: true })
 const emit = defineEmits<{ navigate: [] }>()
@@ -108,8 +109,9 @@ function reloadCategory() {
   options.value = []
   void search(searchValue.value, callback => callback())
 }
-function openAsset(asset: AssetLink) {
+async function openAsset(asset: AssetLink) {
   if (asset.isDeleted || !canOpenAsset.value) return
+  if (props.beforeNavigate) await props.beforeNavigate()
   emit('navigate')
   void router.push({ path: '/asset/list', query: { category: asset.category || '서버', assetId: asset.id } })
 }

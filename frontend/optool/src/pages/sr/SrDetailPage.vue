@@ -1074,7 +1074,7 @@
               <q-item>
                 <q-item-section side class="side-label">우선순위</q-item-section>
                 <q-item-section>
-                  <q-badge :color="priorityChipColor(sr.priority)" :label="priorityLabel(sr.priority)" outline />
+                  <q-badge class="self-start" :color="priorityChipColor(sr.priority)" :label="priorityLabel(sr.priority)" outline />
                 </q-item-section>
               </q-item>
               <q-item v-if="sr.isUrgent">
@@ -1092,19 +1092,24 @@
               <q-item>
                 <q-item-section side class="side-label">희망 완료일</q-item-section>
                 <q-item-section>
-                  <span :class="sr.isDelayed && !sr.plannedDueDate ? 'text-negative text-weight-medium' : ''">
-                    {{ fmtDate(sr.desiredDueDate) }}
-                  </span>
-                  <span v-if="dDay !== null" class="q-ml-xs text-caption"
-                    :class="dDay <= 3 ? 'text-negative text-weight-bold' : 'text-grey-5'">
-                    ({{ dDayLabel }})
-                  </span>
+                  <div class="row items-baseline">
+                    <span :class="sr.isDelayed && !sr.plannedDueDate ? 'text-negative text-weight-medium' : ''">
+                      {{ fmtDate(sr.desiredDueDate) }}
+                    </span>
+                    <span v-if="dDay !== null" class="q-ml-xs text-caption"
+                      :class="dDay <= 3 ? 'text-negative text-weight-bold' : 'text-grey-5'">
+                      ({{ dDayLabel }})
+                    </span>
+                  </div>
                 </q-item-section>
               </q-item>
               <q-item v-if="sr.desiredDeployDate">
                 <q-item-section side class="side-label">희망 배포일</q-item-section>
                 <q-item-section>{{ fmtDate(sr.desiredDeployDate) }}</q-item-section>
               </q-item>
+              <DeploymentLinks :sr-id="sr.id">
+                <q-item-section side top class="side-label">배포 일정</q-item-section>
+              </DeploymentLinks>
               <q-separator class="q-my-xs" />
               <q-item>
                 <q-item-section side class="side-label">담당자</q-item-section>
@@ -1348,7 +1353,7 @@
             <q-input v-model="statusForm.processResult" outlined type="textarea" rows="3"
               placeholder="처리 결과를 입력하세요." hide-bottom-space class="q-mb-md" />
 
-            <q-toggle v-model="statusForm.deployed" color="positive" size="sm" class="q-mb-sm">
+            <q-toggle v-if="!sr?.deploymentManaged" v-model="statusForm.deployed" color="positive" size="sm" class="q-mb-sm">
               <template #default><span class="text-body2 q-ml-xs">배포 완료</span></template>
             </q-toggle>
 
@@ -1379,6 +1384,7 @@
 </template>
 
 <script setup lang="ts">
+import DeploymentLinks from 'src/components/DeploymentLinks.vue'
 import { useSrIssueCompletion } from 'src/composables/useSrIssueCompletion'
 import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import MarkdownContent from 'src/components/MarkdownContent.vue'
@@ -2331,7 +2337,7 @@ watch(() => route.params.id, (newId) => {
 /* 요약 패널 */
 .summary-panel { position: sticky; top: 16px; }
 
-.side-label { min-width: 72px; font-size: 0.75rem; color: #9e9e9e; padding-right: 4px; }
+.side-label { min-width: 72px; font-size: 0.75rem; line-height: 22px; color: var(--bo-muted); padding-right: 4px; }
 
 /* 다이얼로그 공통 */
 .dialog-card { min-width: 440px; border-radius: 12px !important; overflow: hidden; display: flex; flex-direction: column; max-height: 90vh; }

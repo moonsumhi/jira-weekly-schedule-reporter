@@ -253,6 +253,11 @@ const routes: RouteRecordRaw[] = [
             component: () => import('pages/sr/SrManagePage.vue')
           },
           {
+            path: 'sr/deployments/:roundId?',
+            meta: { requiresPermission: 'sr', requiresSrOperator: true, activeMenuLink: '/pm/sr/deployments' },
+            component: () => import('pages/sr/SrDeploymentsPage.vue')
+          },
+          {
             path: 'sr/guide',
             meta: { requiresPermission: 'sr' },
             component: () => import('pages/guide/SrGuidePage.vue')

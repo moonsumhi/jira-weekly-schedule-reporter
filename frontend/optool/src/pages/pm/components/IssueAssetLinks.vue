@@ -7,6 +7,10 @@
         <div v-if="assetsChanged && !selected.length" class="link-message" role="status">
           저장하면 이슈의 자산 연결이 모두 해제됩니다.
         </div>
+        <AssetLinks v-if="linked.length && !showActions" class="link-details"
+          :model-value="linked" :search-assets="searchAssets" hint="" :before-navigate="beforeNavigate">
+          <template #trigger-label>자산 상세</template>
+        </AssetLinks>
       </template>
       <template #inspection-notice>
         <div v-if="includeInspection && inspections?.error" class="link-message" role="alert">
@@ -22,16 +26,9 @@
       <q-btn unelevated color="primary" :label="saveLabel" :loading="saving"
         :disable="!canSave" @click="save" />
     </div>
-    <div v-show="!showActions && (linked.length || tasks.length || inspections?.error)" class="link-summary">
-      <AssetLinks v-if="linked.length" :model-value="linked" :search-assets="searchAssets" hint=""
-        @navigate="emit('navigate')">
-        <template #trigger-label>자산 상세</template>
-      </AssetLinks>
-      <InspectionLinks v-if="canInspect" v-show="tasks.length || inspections?.error" ref="inspections"
-        :issue-id="issue.id" :allow-add="false" @navigate="emit('navigate')">
-        <template #trigger-label>점검 이력</template>
-      </InspectionLinks>
-    </div>
+    <InspectionLinks v-if="canInspect" v-show="showHistory"
+      ref="inspections" class="link-details q-mt-sm" :issue-id="issue.id" :allow-add="false"
+      :before-navigate="beforeNavigate" />
   </section>
 </template>
 
@@ -48,8 +45,8 @@ import type { AssetLink } from 'src/services/assetLinks'
 import { useAuthStore } from 'src/stores/auth'
 import { getErrorMessage } from 'src/utils/http/error'
 
-const props = defineProps<{ issue: Issue }>()
-const emit = defineEmits<{ saved: [issue: Issue]; navigate: [] }>()
+const props = defineProps<{ issue: Issue; beforeNavigate: () => Promise<void> }>()
+const emit = defineEmits<{ saved: [issue: Issue] }>()
 const auth = useAuthStore()
 const panel = ref<HTMLElement>()
 const canInspect = computed(() => !!(auth.me?.isAdmin || auth.me?.permissions?.includes('server_check')))
@@ -71,6 +68,9 @@ const includeInspection = computed(() => canInspect.value && enabled.value)
 const assetsChanged = computed(() => !sameAssetIds(selected.value, linked.value))
 const showActions = computed(() => assetsChanged.value || includeInspection.value || saving.value)
 const tasks = computed(() => inspections.value?.tasks ?? [])
+// 재조회 중에도 열린 메뉴가 기준으로 삼는 버튼을 유지한다.
+const showHistory = computed(() => !showActions.value &&
+  (tasks.value.length > 0 || inspections.value?.error || inspections.value?.expanded))
 const hasActive = computed(() => tasks.value.some(t => t.state === 'ACTIVE'))
 const occurrence = computed(() => tasks.value.find(t => t.month === month.value))
 const active = computed(() => occurrence.value?.state === 'ACTIVE' ? occurrence.value : undefined)
@@ -123,6 +123,9 @@ function reset() {
 }
 watch([selected, month, enabled], () => { error.value = '' })
 watch(includeInspection, on => { if (on) void inspections.value?.load() })
+watch(() => props.issue.status, () => {
+  if (tasks.value.length || inspections.value?.loading) void inspections.value?.load(true)
+})
 
 let disposed = false
 onBeforeUnmount(() => { disposed = true })
@@ -165,9 +168,28 @@ async function save() {
 </script>
 
 <style scoped>
-.link-summary, .link-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
-.link-actions { justify-content: flex-end; }
-.link-summary > .asset-links { margin: 0; min-width: 0; }
-.link-summary :deep(.linked-assets-trigger) { color: var(--bo-secondary); }
+.link-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 12px; }
+.link-details { width: 100%; min-width: 0; }
+.link-details.asset-links { margin: 0; max-width: none; }
+.link-details :deep(.q-btn) {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--bo-border);
+  border-radius: var(--bo-control-radius);
+  background: var(--bo-surface);
+  color: var(--bo-secondary);
+  font-size: 13px;
+  font-weight: 500;
+}
+.link-details :deep(.q-btn__content) { gap: 8px; justify-content: flex-start; }
+.link-details :deep(.q-icon) { color: var(--bo-muted); }
+.link-details :deep(.linked-assets-trigger .q-icon) { font-size: 18px; }
+.link-details :deep(.linked-assets-trigger .ellipsis) { margin-right: auto; }
+.link-details :deep(.q-btn:hover),
+.link-details :deep(.q-btn:focus-visible) { border-color: var(--bo-border-strong); }
+@media (max-width: 599px), (pointer: coarse) {
+  .link-details :deep(.q-btn) { min-height: 44px; }
+}
 .link-message { font-size: 13px; color: var(--bo-secondary); word-break: keep-all; overflow-wrap: anywhere; }
 </style>

@@ -1,6 +1,6 @@
 import { api } from 'boot/axios'
 
-export type DriveKind = 'post' | 'mindmap' | 'diagram' | 'spreadsheet' | 'excel'
+export type DriveKind = 'post' | 'mindmap' | 'diagram' | 'spreadsheet' | 'excel' | 'archive'
 
 export interface DriveDocument {
   id: string
@@ -20,6 +20,10 @@ export interface DriveDocument {
   version: number
   createdAt: string
   updatedAt: string
+  deletedAt?: string | null
+  deletedBy?: string | null
+  fileName?: string | null
+  fileSize?: number | null
 }
 
 export interface DriveDocumentInput {
@@ -46,6 +50,13 @@ export interface DriveFolder {
   parentId: string | null
   createdAt: string
   updatedAt: string
+  deletedAt?: string | null
+  deletedBy?: string | null
+}
+
+export interface DriveTrash {
+  documents: DriveDocument[]
+  folders: DriveFolder[]
 }
 
 export interface DriveFolderInput {
@@ -53,21 +64,6 @@ export interface DriveFolderInput {
   parent_id: string | null
   is_shared: boolean
   editor_ids: string[]
-}
-
-export interface DriveDeletionRequest {
-  id: string
-  targetType: 'document' | 'folder'
-  targetId: string
-  targetTitle: string
-  reason: string
-  requesterId: string
-  requesterName: string
-  requesterEmail: string
-  status: 'pending' | 'approved' | 'rejected'
-  createdAt: string
-  reviewedBy: string | null
-  reviewedAt: string | null
 }
 
 export interface DriveDocumentTypeOption {
@@ -104,19 +100,26 @@ export const driveService = {
     expected_version: expectedVersion,
   }).then((response) => response.data),
   removeFolder: (id: string) => api.delete(`/drive/folders/${id}`),
-  listDeletionRequests: () => api.get<DriveDeletionRequest[]>('/drive/deletion-requests').then((response) => response.data),
-  createDeletionRequest: (targetType: DriveDeletionRequest['targetType'], targetId: string, reason: string) => api.post<DriveDeletionRequest>('/drive/deletion-requests', {
-    target_type: targetType,
-    target_id: targetId,
-    reason,
-  }).then((response) => response.data),
-  reviewDeletionRequest: (id: string, decision: 'approve' | 'reject') => api.patch<DriveDeletionRequest>(`/drive/deletion-requests/${id}`, { decision }).then((response) => response.data),
+  listTrash: () => api.get<DriveTrash>('/drive/trash').then((response) => response.data),
+  restoreDocument: (id: string) => api.post<DriveDocument>(`/drive/trash/documents/${id}/restore`).then((response) => response.data),
+  restoreFolder: (id: string) => api.post<DriveFolder>(`/drive/trash/folders/${id}/restore`).then((response) => response.data),
   create: (input: DriveDocumentInput) => api.post<DriveDocument>('/drive/documents', input).then((response) => response.data),
+  duplicate: (id: string) => api.post<DriveDocument>(`/drive/documents/${id}/duplicate`).then((response) => response.data),
   uploadExcel: (id: string, file: File) => {
     const form = new FormData()
     form.append('file', file)
     return api.post(`/drive/documents/${id}/excel/upload`, form)
   },
+  uploadArchive: (file: File, options: { isShared: boolean; editorIds: string[]; tags: string[]; folderId: string | null }) => {
+    const form = new FormData()
+    form.append('file', file)
+    form.append('is_shared', String(options.isShared))
+    form.append('editor_ids', JSON.stringify(options.editorIds))
+    form.append('tags', JSON.stringify(options.tags))
+    if (options.folderId) form.append('folder_id', options.folderId)
+    return api.post<DriveDocument>('/drive/archives', form).then((response) => response.data)
+  },
+  downloadArchive: (id: string) => api.get<Blob>(`/drive/documents/${id}/archive`, { responseType: 'blob' }).then((response) => response.data),
   update: (id: string, input: DriveDocumentInput) => api.put<DriveDocument>(`/drive/documents/${id}`, input).then((response) => response.data),
   remove: (id: string) => api.delete(`/drive/documents/${id}`),
   listDocumentTypes: () => api.get<DriveDocumentTypeOption[]>('/drive/document-types').then((response) => response.data),

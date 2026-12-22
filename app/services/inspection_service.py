@@ -97,6 +97,9 @@ def effective_issue(occurrence, live):
         return occurrence.get('issue_snapshot') or live
     if occurrence['month'] < current_month() and occurrence.get('completed_snapshot'):
         return occurrence['completed_snapshot']
+    # 다른 회차의 완료로 PM 상태가 바뀌어도 별도로 예정된 점검은 미완료다.
+    if live['status'] == 'DONE' and occurrence.get('pending_status'):
+        return {**live, 'status': occurrence['pending_status']}
     return live
 
 
@@ -298,10 +301,12 @@ async def change_occurrence(issue_id, month, action, reason, user, assets=None, 
                 raise HTTPException(409, '이월할 월에 이미 같은 작업이 등록되어 있습니다.')
             items.append({'month': target, 'assets': deepcopy(item['assets']), 'common': item['common'],
                           'work_plans': deepcopy(item.get('work_plans', [])), 'work_plans_version': 0,
-                          'state': 'ACTIVE', 'issue_snapshot': info if is_plan_task(doc) else snapshot, 'from_month': month,
+                          'state': 'ACTIVE', 'issue_snapshot': info, 'from_month': month,
                           'reason': reason, 'created_by': user.id, 'created_at': datetime.now(timezone.utc), 'history': []})
             if is_plan_task(doc):
                 items[-1].update(work_plan_snapshot=deepcopy(live), planned_on=target_date)
+            elif item.get('pending_status'):
+                items[-1]['pending_status'] = item.pop('pending_status')
             item.update(state='ROLLED', to_month=target, issue_snapshot=info, reason=reason)
         elif action == 'exclude':
             item.update(state='EXCLUDED', issue_snapshot=info, reason=reason)
@@ -316,18 +321,89 @@ async def change_occurrence(issue_id, month, action, reason, user, assets=None, 
     await mutate(issue_id, doc.get('project_id'), change)
 
 
-async def capture_completion(issue):
-    """이슈가 다시 열려도 지난달 완료 기록을 보존한다."""
+async def complete_in_month(issue, user, at, *, source_month, month, version):
+    """조회 월에서 완료한 PM 점검은 그 월에만 완료 기록을 남긴다."""
+    if not user.is_admin and 'server_check' not in user.permissions:
+        raise HTTPException(403, '서버 점검 메뉴 권한이 필요합니다.')
+    if source_month > month:
+        raise HTTPException(422, '점검 등록 월보다 앞선 달에 완료할 수 없습니다.')
+    key = {'_id': issue['_id'], 'project_id': issue['project_id']}
+    doc = await collection().find_one(key)
+    if not doc or is_plan_task(doc) or doc['version'] != version:
+        raise HTTPException(409, '점검 작업이 변경되었습니다. 새로고침 후 다시 시도해 주세요.')
+    live = await issue_snapshot(issue)
+    items = deepcopy(doc['occurrences'])
+    pending = sorted((o for o in items if o['state'] == 'ACTIVE'
+                      and effective_issue(o, live)['status'] != 'DONE'), key=lambda o: o['month'])
+    by_month = {o['month']: o for o in pending}
+    if source_month not in by_month:
+        raise HTTPException(409, '이미 처리되었거나 이월할 수 없는 점검입니다.')
+    target = by_month.get(month)
+    if not target:
+        if any(o['month'] == month for o in items):
+            raise HTTPException(409, '해당 월에 이미 완료, 이월 또는 제외된 점검이 있습니다.')
+        source = by_month[source_month]
+        target = {'month': month, 'state': 'ACTIVE', 'issue_snapshot': effective_issue(source, live),
+                  'assets': deepcopy(source['assets']), 'common': source['common'],
+                  'work_plans': deepcopy(source.get('work_plans', [])), 'work_plans_version': 0,
+                  'reason': '', 'created_at': at, 'created_by': user.id, 'history': []}
+        items.append(target)
+
+    # 이미 이월·제외되거나 완료된 회차와 각 회차의 결과서는 변경하지 않는다.
+    previous = [o for o in pending if o['month'] < month]
+    for old, following in zip(previous, previous[1:] + [target]):
+        reason = f'{month} 점검에서 완료하여 이월'
+        old.update(state='ROLLED', to_month=following['month'], reason=reason,
+                   issue_snapshot=effective_issue(old, live))
+        old.pop('pending_status', None)
+        old.setdefault('history', []).append({'action': 'rollover', 'reason': reason, 'actor': user.id,
+                                              'at': at, 'to_month': following['month']})
+        following.setdefault('from_month', old['month'])
+    for future in pending:
+        if future['month'] > month:
+            future['pending_status'] = effective_issue(future, live)['status']
+    target.pop('pending_status', None)
+    target['completed_snapshot'] = {**live, 'status': 'DONE'}
+    target.setdefault('history', []).append({'action': 'complete', 'actor': user.id, 'at': at,
+                                            'source_month': source_month})
+
+    # 단독 MongoDB에서도 이월과 완료를 한 번에 반영하고, PM 갱신 실패 시 이 변경만 되돌린다.
+    result = await collection().update_one({**key, 'version': version}, {
+        '$set': {'occurrences': items, 'updated_at': at}, '$inc': {'version': 1}})
+    if not result.matched_count:
+        raise HTTPException(409, '점검 작업이 변경되었습니다. 새로고침 후 다시 시도해 주세요.')
+    try:
+        updated = await M.get_pm_issues_collection().find_one_and_update(
+            {**key, 'status': issue['status']}, {'$set': {'status': 'DONE', 'updated_at': at}},
+            return_document=True)
+        if not updated:
+            raise HTTPException(409, '이슈 상태가 변경되었습니다. 새로고침 후 다시 시도해 주세요.')
+        return updated
+    except Exception:
+        await collection().update_one({**key, 'version': version + 1}, {
+            '$set': {'occurrences': doc['occurrences'], 'updated_at': doc.get('updated_at')},
+            '$inc': {'version': 1}})
+        raise
+
+
+async def capture_completion(issue, previous_status=None):
+    """점검 월을 지정하지 않은 PM 완료는 이번 달까지 등록한 가장 최근 회차에만 반영한다."""
     doc = await collection().find_one({'_id': issue['_id']})
     if not doc:
         return
     snapshot = await issue_snapshot(issue)
+    today = current_month()
     def change(items):
-        for o in items:
-            if o['state'] != 'ACTIVE':
-                continue
-            if issue['status'] == 'DONE' and not o.get('completed_snapshot'):
-                o['completed_snapshot'] = snapshot
-            elif issue['status'] != 'DONE' and o['month'] >= current_month():
-                o.pop('completed_snapshot', None)
+        active = [o for o in items if o['state'] == 'ACTIVE']
+        target = max((o['month'] for o in active if o['month'] <= today), default=None)
+        for o in active:
+            if issue['status'] != 'DONE':
+                o.pop('pending_status', None)
+                if o['month'] >= today:
+                    o.pop('completed_snapshot', None)
+            elif o['month'] == target:
+                o.pop('pending_status', None)
+                o.setdefault('completed_snapshot', snapshot)
+            elif not o.get('completed_snapshot'):
+                o['pending_status'] = previous_status or o['issue_snapshot']['status']
     await mutate(str(issue['_id']), str(issue['project_id']), change)

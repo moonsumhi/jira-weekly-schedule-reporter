@@ -65,7 +65,7 @@
     </template>
     <p v-if="!loading && !loadError && (rules.length || projects.length)" class="notice">
       <q-icon name="info_outline" size="16px" />
-      <span>이 규칙의 {{ work.year }}년 일정이 반영됩니다. 업무와 규칙이 활성 상태면 다음 해에도 자동 연결됩니다.</span>
+      <span>이 규칙의 {{ work.year }}년 일정이 반영됩니다. 규칙이 활성 상태면 다음 해에도 자동 연결됩니다.</span>
     </p>
   </q-card>
   <RecurringIssueFormDialog ref="ruleForm" embedded :projects="projects" @cancel="creating = false" @saved="emit('changed')" />

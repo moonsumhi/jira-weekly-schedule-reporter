@@ -11,7 +11,7 @@ from httpx import ASGITransport, AsyncClient
 from app.db.mongo import MongoClientManager as M
 from app.models.user import UserPublic
 from app.routers.auth import get_current_user
-from app.routers.inspection_resources import router, SETTING
+from app.routers.inspection_resources import router, SETTING, RESOURCE_MAPPINGS, RESOURCE_HOST_ALIASES
 from app.routers.monthly_inspection_reports import Preview
 from app.services import monthly_inspection_reports as reports
 from test_monthly_inspection_reports import PrefixDB
@@ -124,7 +124,7 @@ class ResourceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(snapshot['servers'][0]['asset']['id'], str(self.aid))
         self.assertEqual(snapshot['servers'][0]['mapping_state'], 'automatic')
 
-    async def test_preview_exception_is_request_only_and_never_changes_inventory_or_targets(self):
+    async def test_confirmed_resource_preview_mapping_persists_without_changing_inventory_or_targets(self):
         await self.save([str(self.aid), str(self.bid)])
         await M.get_assets_servers_collection().update_one({'_id': self.aid}, {'$set': {'name': 'old-host'}})
         data = await self.month()
@@ -133,15 +133,83 @@ class ResourceTests(unittest.IsolatedAsyncioTestCase):
         response = await self.client.post('/resources/preview', json=body)
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['items'][1]['records'][0]['mapping_state'], 'manual')
-        self.assertEqual(await self.month(), data)
+        current = await self.month()
+        self.assertEqual(current['records'][0]['mapping_state'], 'manual')
+        self.assertEqual(current['records'][0]['asset']['id'], str(self.bid))
         self.assertEqual((await M.get_assets_servers_collection().find_one({'_id': self.aid}))['name'], 'old-host')
         self.assertEqual(await M.get_db()[M.HEALTH_REPORTS].find_one({'_id': self.sid}), self.source)
+        self.assertEqual(await M.get_db()[RESOURCE_MAPPINGS].count_documents({'source_id': str(self.sid)}), 1)
+        self.assertEqual(await M.get_db()[RESOURCE_HOST_ALIASES].count_documents({'short_hostname': 'web-01'}), 1)
         self.assertEqual(await M.get_db()[reports.MAPPINGS].count_documents({}), 0)
         self.assertEqual(await M.get_db()[reports.PREVIEWS].count_documents({}), 0)
         for override in ({'month': '2026-10'}, {'source_id': ''}, {'mappings': body['mappings'] * 2}):
             response = await self.client.post('/resources/preview', json={**body, **override})
             self.assertEqual(response.status_code, 422, response.text)
-        self.assertEqual((await self.client.put(f'/resources/{self.sid}/mappings', json=body)).status_code, 410)
+        self.assertEqual((await self.client.put(f'/resources/{self.sid}/mappings', json=body)).status_code, 422)
+
+    async def test_confirmed_mapping_survives_reload_and_reuses_hostname_for_future_upload(self):
+        await self.save([str(self.aid), str(self.bid)])
+        await M.get_assets_servers_collection().update_one({'_id': self.aid}, {'$set': {'name': 'renamed-inventory-host'}})
+        first = await self.month()
+        row = first['records'][0]
+        self.assertIsNone(row['asset'])
+
+        response = await self.client.put(f'/resources/{self.sid}/mappings', json={
+            'month': '2026-09', 'row_key': row['key'], 'asset_id': str(self.aid),
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['records'][0]['mapping_state'], 'manual')
+        self.assertEqual(response.json()['records'][0]['asset']['id'], str(self.aid))
+
+        # A fresh GET restores the saved selection without browser/session state.
+        reloaded = await self.month()
+        self.assertEqual(reloaded['records'][0]['asset']['id'], str(self.aid))
+        self.assertEqual(await M.get_db()[RESOURCE_MAPPINGS].count_documents({'source_id': str(self.sid)}), 1)
+        self.assertEqual(await M.get_db()[RESOURCE_HOST_ALIASES].count_documents({'short_hostname': 'web-01'}), 1)
+
+        later = deepcopy(self.source)
+        later.update(_id=ObjectId(), report_date='2026-10-15')
+        later['summary'][0]['ip'] = '198.51.100.8'
+        newly_registered = ObjectId()
+        await M.get_assets_servers_collection().insert_one({
+            '_id': newly_registered, 'name': 'web-01.ncdc.example', 'ip': '198.51.100.9',
+        })
+        await M.get_db()[M.HEALTH_REPORTS].insert_one(later)
+        future = await self.month('2026-10')
+        self.assertEqual(future['records'][0]['mapping_state'], 'manual')
+        self.assertEqual(future['records'][0]['asset']['id'], str(self.aid))
+
+    async def test_confirmed_hostname_alias_is_not_reused_when_current_source_is_ambiguous(self):
+        await self.save([str(self.aid), str(self.bid)])
+        await M.get_assets_servers_collection().update_one({'_id': self.aid}, {'$set': {'name': 'renamed-inventory-host'}})
+        row = (await self.month())['records'][0]
+        response = await self.client.put(f'/resources/{self.sid}/mappings', json={
+            'month': '2026-09', 'row_key': row['key'], 'asset_id': str(self.aid),
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+
+        duplicate = deepcopy(self.source)
+        duplicate.update(_id=ObjectId(), report_date='2026-10-15')
+        duplicate['summary'].append({'host_name': 'web-01', 'ip': '192.0.2.9'})
+        await M.get_db()[M.HEALTH_REPORTS].insert_one(duplicate)
+        future = await self.month('2026-10')
+        self.assertTrue(all(record['asset'] is None for record in future['records']))
+
+    async def test_clearing_mapping_removes_source_alias(self):
+        await self.save([str(self.aid)])
+        await M.get_assets_servers_collection().update_one({'_id': self.aid}, {'$set': {'name': 'renamed-inventory-host'}})
+        row = (await self.month())['records'][0]
+        linked = await self.client.put(f'/resources/{self.sid}/mappings', json={
+            'month': '2026-09', 'row_key': row['key'], 'asset_id': str(self.aid),
+        })
+        self.assertEqual(linked.status_code, 200, linked.text)
+        cleared = await self.client.put(f'/resources/{self.sid}/mappings', json={
+            'month': '2026-09', 'row_key': row['key'], 'asset_id': None,
+        })
+        self.assertEqual(cleared.status_code, 200, cleared.text)
+        self.assertIsNone(cleared.json()['records'][0]['asset'])
+        self.assertEqual(await M.get_db()[RESOURCE_MAPPINGS].count_documents({}), 0)
+        self.assertEqual(await M.get_db()[RESOURCE_HOST_ALIASES].count_documents({}), 0)
 
     async def test_preview_can_connect_each_non_server_category(self):
         await M.get_assets_servers_collection().update_one({'_id': self.aid}, {'$set': {'name': 'old-host'}})

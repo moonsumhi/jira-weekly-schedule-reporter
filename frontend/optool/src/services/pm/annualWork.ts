@@ -34,7 +34,6 @@ export interface WorkFields {
   category: string
   description: string
   ownerId: string
-  active: boolean
   plannedMonths: number[]
 }
 
@@ -58,8 +57,8 @@ export async function listAnnualWork(year: number) {
 }
 
 export async function saveWork(id: string | undefined, fields: WorkFields) {
-  const { year, name, category, description, active, ownerId, plannedMonths } = fields
-  const data = { year, name, category, description, active, owner_id: ownerId,
+  const { year, name, category, description, ownerId, plannedMonths } = fields
+  const data = { year, name, category, description, owner_id: ownerId,
     planned_months: [...plannedMonths].sort((a, b) => a - b) }
   const response = id ? await api.put<{ id: string }>(path + '/' + id, data) : await api.post<{ id: string }>(path, data)
   return response.data.id

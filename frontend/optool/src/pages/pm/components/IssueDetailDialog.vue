@@ -126,7 +126,14 @@
               <!-- ── 하위 작업 (EPIC·SUB_TASK 제외) ── -->
               <template v-if="localIssue?.type === 'EPIC'">
                 <q-separator class="q-mb-md" />
-                <div class="text-subtitle2 q-mb-sm">하위 작업 {{ epicTasks.length ? `(${epicTasks.length})` : '' }}</div>
+                <div class="row items-center q-mb-sm">
+                  <div class="text-subtitle2">하위 작업 {{ epicTasks.length ? `(${epicTasks.length})` : '' }}</div>
+                  <q-space />
+                  <q-btn
+                    flat dense size="sm" icon="add" label="하위 작업 추가" color="primary"
+                    @click="localIssue && emit('add-child', localIssue.id)"
+                  />
+                </div>
                 <div v-if="epicTasks.length === 0" class="text-grey-6 text-caption q-mb-md">하위 작업이 없습니다.</div>
                 <div v-for="task in epicTasks" :key="task.id" class="row items-center q-px-sm q-py-xs sub-task-row cursor-pointer" @click="drillDown(task)">
                   <q-icon :name="TYPE_ICON[task.type]" color="primary" class="q-mr-sm" />
@@ -502,7 +509,7 @@
           </div>
 
           <IssueAssetLinks v-if="modelValue && localIssue" ref="assetEditor" :key="localIssue.id" :issue="localIssue"
-            @saved="assetsSaved" @navigate="emit('update:modelValue', false)" />
+            :before-navigate="closeBeforeNavigation" @saved="assetsSaved" />
 
           <div class="sidebar-delete">
             <q-btn flat dense color="negative" icon="delete" label="이슈 삭제" :disable="!!assetEditor?.saving" @click="confirmDelete" />
@@ -557,7 +564,7 @@ import {
   getIssueHistory,
   ISSUE_STATUSES, STATUS_LABEL, STATUS_COLOR,
   TYPE_ICON,
-  type Issue, type IssueStatus, type IssueType, type IssuePriority,
+  type Issue, type IssueStatus, type IssueType, type IssuePriority, type InspectionCompletion,
   type IssueComment, type IssueHistory, type Attachment,
   type CommentReaction,
 } from 'src/services/pm/issue'
@@ -578,11 +585,13 @@ const props = defineProps<{
   projectId: string
   projectKey?: string
   issue: Issue | null
+  inspectionCompletion?: InspectionCompletion | undefined
   initialCommentId?: string | null
 }>()
 
 const emit = defineEmits<{
   'update:modelValue': [boolean]
+  'add-child': [string]
   'updated': [Issue]
   'deleted': [string]
 }>()
@@ -1147,7 +1156,10 @@ async function onTypeChange(nextType: IssueType) {
 async function patchField(field: string, value: unknown) {
   if (!localIssue.value) return
   try {
-    const updated = await updateIssue(props.projectId, localIssue.value.id, { [field]: value })
+    const completion = field === 'status' && value === 'DONE' && localIssue.value.id === props.issue?.id
+      ? props.inspectionCompletion : undefined
+    const updated = await updateIssue(props.projectId, localIssue.value.id,
+      completion ? { status: 'DONE', inspection_completion: completion } : { [field]: value })
     localIssue.value = updated
     emit('updated', updated)
     void reloadHistory()
