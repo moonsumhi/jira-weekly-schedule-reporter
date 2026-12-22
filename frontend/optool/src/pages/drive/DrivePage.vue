@@ -130,6 +130,10 @@
               </q-item-section>
             </q-item>
             <q-item v-for="doc in pagedDocuments" :key="doc.id" clickable @click="open(doc)">
+              <q-menu context-menu>
+                <DriveDocumentActions :can-move="doc.ownerId === String(auth.me?.id)" :can-remove="doc.ownerId === String(auth.me?.id) || !!auth.me?.isAdmin" :duplicating="duplicatingId === doc.id"
+                  @duplicate="duplicateDocument(doc)" @copy-link="copyDocumentLink(doc)" @move="openMoveDialog(doc)" @remove="moveDocumentToTrash(doc)" />
+              </q-menu>
               <q-item-section avatar><q-icon :name="iconFor(doc.kind)" color="primary" /></q-item-section>
               <q-item-section>
                 <q-item-label class="text-weight-medium"><q-icon v-if="doc.parentId" name="subdirectory_arrow_right" />{{ doc.title }}</q-item-label>
@@ -139,8 +143,11 @@
               </q-item-section>
               <q-item-section side class="row items-center no-wrap q-gutter-xs">
                 <q-chip dense :color="doc.isShared ? 'blue-1' : 'grey-3'" :text-color="doc.isShared ? 'blue-9' : 'grey-9'">{{ doc.isShared ? '공유' : '개인' }}</q-chip>
-                <q-btn v-if="doc.ownerId === String(auth.me?.id)" flat round dense icon="drive_file_move" aria-label="폴더 이동" @click.stop="openMoveDialog(doc)">
-                  <q-tooltip>폴더 이동</q-tooltip>
+                <q-btn flat round dense icon="more_vert" aria-label="파일 메뉴" @click.stop>
+                  <q-menu>
+                    <DriveDocumentActions :can-move="doc.ownerId === String(auth.me?.id)" :can-remove="doc.ownerId === String(auth.me?.id) || !!auth.me?.isAdmin" :duplicating="duplicatingId === doc.id"
+                      @duplicate="duplicateDocument(doc)" @copy-link="copyDocumentLink(doc)" @move="openMoveDialog(doc)" @remove="moveDocumentToTrash(doc)" />
+                  </q-menu>
                 </q-btn>
               </q-item-section>
             </q-item>
@@ -164,14 +171,19 @@
               </q-card-section>
             </q-card>
             <q-card v-for="doc in pagedDocuments" :key="`grid-doc-${doc.id}`" flat bordered class="drive-grid-card" clickable @click="open(doc)">
+              <q-menu context-menu>
+                <DriveDocumentActions :can-move="doc.ownerId === String(auth.me?.id)" :can-remove="doc.ownerId === String(auth.me?.id) || !!auth.me?.isAdmin" :duplicating="duplicatingId === doc.id"
+                  @duplicate="duplicateDocument(doc)" @copy-link="copyDocumentLink(doc)" @move="openMoveDialog(doc)" @remove="moveDocumentToTrash(doc)" />
+              </q-menu>
               <q-card-section class="row items-center no-wrap q-gutter-sm">
                 <q-icon :name="iconFor(doc.kind)" color="primary" size="24px" />
                 <div class="ellipsis text-weight-medium">{{ doc.title }}</div>
                 <q-space />
                 <q-btn flat round dense icon="more_vert" aria-label="문서 메뉴" @click.stop>
-                  <q-menu><q-list>
-                    <q-item v-if="doc.ownerId === String(auth.me?.id)" clickable v-close-popup @click="openMoveDialog(doc)"><q-item-section avatar><q-icon name="drive_file_move" /></q-item-section><q-item-section>폴더 이동</q-item-section></q-item>
-                  </q-list></q-menu>
+                  <q-menu>
+                    <DriveDocumentActions :can-move="doc.ownerId === String(auth.me?.id)" :can-remove="doc.ownerId === String(auth.me?.id) || !!auth.me?.isAdmin" :duplicating="duplicatingId === doc.id"
+                      @duplicate="duplicateDocument(doc)" @copy-link="copyDocumentLink(doc)" @move="openMoveDialog(doc)" @remove="moveDocumentToTrash(doc)" />
+                  </q-menu>
                 </q-btn>
               </q-card-section>
               <q-card-section class="drive-grid-card__meta text-caption text-grey-7">
@@ -242,6 +254,12 @@
           <div v-if="selected.kind === 'post'" class="drive-post-view" v-html="safePostContent" />
           <DriveSpreadsheetEditor v-else-if="selected.kind === 'spreadsheet'" :document-id="selected.id" :editable="false" @changed="scheduleLoad" />
           <DriveExcelEditor v-else-if="selected.kind === 'excel'" :document-id="selected.id" :view-only="!canEdit" :auto-open="true" @closed="scheduleLoad" />
+          <div v-else-if="selected.kind === 'archive'" class="q-pa-lg text-center">
+            <q-icon name="folder_zip" size="64px" color="primary" />
+            <div class="text-subtitle1 q-mt-md">{{ selected.fileName }}</div>
+            <div class="text-caption text-grey-7">{{ selected.fileSize ? `${(selected.fileSize / 1024 / 1024).toFixed(1)} MB` : '' }}</div>
+            <q-btn class="q-mt-lg" color="primary" icon="download" label="원본 다운로드" @click="downloadArchive(selected)" />
+          </div>
           <VisualDocumentEditor v-else :model-value="selected.content" :kind="selected.kind" readonly />
         </q-card-section>
         <q-separator />
@@ -249,6 +267,7 @@
           <q-btn v-if="isOwner || auth.me?.isAdmin" flat color="negative" icon="delete_outline" label="휴지통으로 이동"
             :loading="deleting" @click="remove" />
           <q-btn flat label="닫기" @click="viewerOpen = false" />
+          <q-btn v-if="selected.kind === 'archive'" outline color="primary" icon="download" label="다운로드" @click="downloadArchive(selected)" />
           <q-btn v-if="canEdit" color="primary" icon="edit" :label="selected.kind === 'excel' ? '기본정보 수정' : '수정'" @click="editSelected" />
         </q-card-actions>
       </q-card>
@@ -311,6 +330,7 @@
           </div>
           <div v-else-if="form.kind === 'spreadsheet'" class="text-grey-7 q-pa-lg">제목과 공유 설정을 저장하면 스프레드시트 편집기가 열립니다.</div>
           <div v-else-if="form.kind === 'excel'" class="text-grey-7 q-pa-lg">제목과 공유 설정을 저장하면 엑셀 편집기가 열립니다.</div>
+          <div v-else-if="form.kind === 'archive'" class="text-grey-7 q-pa-lg">원본 파일은 그대로 보관됩니다. 제목·태그·공유 설정을 수정할 수 있습니다.</div>
           <VisualDocumentEditor v-else v-model="form.content" :kind="form.kind" />
         </q-card-section>
         <q-separator />
@@ -377,10 +397,10 @@
       <q-card class="drive-import-card" :class="{ 'drive-editor--dark': $q.dark.isActive }">
         <q-card-section>
           <div class="text-h6">{{ importMode === 'folder' ? '폴더 업로드' : '파일 업로드' }}</div>
-          <div class="text-caption text-grey-7">TXT·HWP·HWPX·DOC·DOCX는 문서로 변환하고 XLSX·CSV는 편집 가능한 엑셀 문서로 등록합니다. 폴더 업로드는 선택한 폴더 구조를 유지합니다. 일반 문서는 파일당 최대 50MB, 엑셀·CSV는 32MB, 한 번에 최대 {{ MAX_IMPORT_FILES }}개</div>
+          <div class="text-caption text-grey-7">TXT·HWP·HWPX·DOC·DOCX는 문서로 변환하고 XLSX·CSV는 엑셀 문서로 등록합니다. ZIP·7Z·RAR·TAR·GZ는 원본 그대로 보관합니다. 폴더 구조와 태그도 유지됩니다. 일반 문서 50MB, 엑셀·CSV 32MB, 압축파일 100MB, 한 번에 최대 {{ MAX_IMPORT_FILES }}개</div>
         </q-card-section>
         <q-card-section class="q-pt-none">
-          <q-file v-if="importMode === 'files'" v-model="importFiles" outlined multiple append use-chips accept=".txt,.hwp,.hwpx,.doc,.docx,.xlsx,.csv"
+          <q-file v-if="importMode === 'files'" v-model="importFiles" outlined multiple append use-chips accept=".txt,.hwp,.hwpx,.doc,.docx,.xlsx,.csv,.zip,.7z,.rar,.tar,.gz,.tgz"
             label="문서 파일 선택" :disable="importing" />
           <div v-else class="text-body2">{{ importFiles.length }}개 파일을 {{ selectedFolderName || '선택한 폴더' }}에서 가져옵니다.</div>
           <div v-if="importFiles.length" class="q-mt-md">
@@ -404,7 +424,7 @@
             option-label="label" option-value="value"
             :options="importUserOptions" input-debounce="250" label="함께 수정할 사람" :disable="importing" @filter="filterImportUsers" />
           <q-select v-model="importTags" class="q-mt-md" outlined dense multiple use-input use-chips new-value-mode="add-unique"
-            label="태그 (선택)" :hint="`업로드하는 모든 게시물에 적용됩니다. 최대 ${MAX_DRIVE_TAGS}개, 각 40자 이내`" :disable="importing" />
+            label="태그 (선택)" :hint="`업로드하는 모든 파일에 적용됩니다. 최대 ${MAX_DRIVE_TAGS}개, 각 40자 이내`" :disable="importing" />
           <div v-if="importing" class="text-caption q-mt-sm">{{ importProgress }} / {{ importFiles.length }}개 처리 중</div>
           <div v-for="error in importErrors" :key="error" class="text-negative text-caption q-mt-sm">{{ error }}</div>
         </q-card-section>
@@ -426,6 +446,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import DOMPurify from 'dompurify'
 import { marked } from 'marked'
 import { useQuasar } from 'quasar'
+import { useRoute, useRouter } from 'vue-router'
 import { getErrorMessage } from 'src/utils/http/error'
 import { api } from 'boot/axios'
 import { searchMentionUsers } from 'src/services/mention'
@@ -434,9 +455,12 @@ import { useAuthStore } from 'stores/auth'
 import VisualDocumentEditor from 'src/components/drive/VisualDocumentEditor.vue'
 import DriveSpreadsheetEditor from 'src/components/drive/DriveSpreadsheetEditor.vue'
 import DriveExcelEditor from 'src/components/drive/DriveExcelEditor.vue'
+import DriveDocumentActions from 'src/components/drive/DriveDocumentActions.vue'
 import { createVisualDocument, parseVisualDocument, serializeVisualDocument } from 'src/components/drive/visualDocument'
 
 const $q = useQuasar()
+const route = useRoute()
+const router = useRouter()
 const auth = useAuthStore()
 const kinds: { value: DriveKind; label: string; icon: string }[] = [
   { value: 'post', label: '문서', icon: 'article' },
@@ -444,8 +468,9 @@ const kinds: { value: DriveKind; label: string; icon: string }[] = [
   { value: 'diagram', label: '다이어그램', icon: 'schema' },
   { value: 'spreadsheet', label: '공동 편집 표', icon: 'grid_on' },
   { value: 'excel', label: '엑셀', icon: 'table_chart' },
+  { value: 'archive', label: '압축파일', icon: 'folder_zip' },
 ]
-const createKinds = kinds.filter((kind) => kind.value !== 'spreadsheet')
+const createKinds = kinds.filter((kind) => kind.value !== 'spreadsheet' && kind.value !== 'archive')
 const viewOptions = [
   { label: '목록 보기', value: 'list', icon: 'view_list' },
   { label: '그리드 보기', value: 'grid', icon: 'grid_view' },
@@ -453,6 +478,7 @@ const viewOptions = [
 const kindFilterOptions = [
   { label: '전체', value: 'all' }, { label: '엑셀', value: 'excel' }, { label: '문서', value: 'document' },
   { label: '마인드맵', value: 'mindmap' }, { label: '다이어그램', value: 'diagram' },
+  { label: '압축파일', value: 'archive' },
 ]
 const documents = ref<DriveDocument[]>([])
 const folders = ref<DriveFolder[]>([])
@@ -486,6 +512,7 @@ const loading = ref(false)
 let searchRefreshTimers: ReturnType<typeof setTimeout>[] = []
 const saving = ref(false)
 const deleting = ref(false)
+const duplicatingId = ref<string | null>(null)
 const editorOpen = ref(false)
 const viewerOpen = ref(false)
 const importOpen = ref(false)
@@ -543,6 +570,7 @@ const presetOptions = computed(() => presets.value.map((preset) => ({ label: pre
 const selectedPreset = computed(() => presets.value.find((preset) => preset.id === selectedPresetId.value) ?? null)
 const normalizeSearch = (value: string) => value.normalize('NFKC').toLocaleLowerCase().replace(/\s+/g, ' ').trim()
 const documentText = (doc: DriveDocument) => {
+  if (doc.kind === 'archive') return doc.fileName || ''
   if (doc.kind === 'spreadsheet' || doc.kind === 'excel') return doc.searchText || ''
   const visual = parseVisualDocument(doc.content)
   if (visual) return visual.nodes.map((node) => node.text).join(' ')
@@ -573,6 +601,7 @@ const filteredDocuments = computed(() => documents.value.filter((doc) => {
   if (kindFilter.value === 'document' && doc.kind !== 'post') return false
   if (kindFilter.value === 'mindmap' && doc.kind !== 'mindmap') return false
   if (kindFilter.value === 'diagram' && doc.kind !== 'diagram') return false
+  if (kindFilter.value === 'archive' && doc.kind !== 'archive') return false
   return matchesDocument(doc, term)
 }))
 const currentFolder = computed(() => folders.value.find((folder) => folder.id === currentFolderId.value) ?? null)
@@ -733,7 +762,7 @@ async function loadEditorOptions() {
 function create(kind: DriveKind) {
   selected.value = null
   autoInsertedTemplate = null
-  form.value = { kind, title: '', content: kind === 'post' || kind === 'spreadsheet' || kind === 'excel' ? '' : serializeVisualDocument(createVisualDocument(kind)), docType: 'none', isShared: false, editorIds: [], tags: [], parentId: null }
+  form.value = { kind, title: '', content: kind === 'mindmap' || kind === 'diagram' ? serializeVisualDocument(createVisualDocument(kind)) : '', docType: 'none', isShared: false, editorIds: [], tags: [], parentId: null }
   selectedPresetId.value = null
   personalReferenceId.value = null
   personalReferenceSearch.value = ''
@@ -835,6 +864,90 @@ async function moveDocument() {
 function open(doc: DriveDocument) {
   selected.value = doc
   viewerOpen.value = true
+}
+
+async function downloadArchive(doc: DriveDocument) {
+  try {
+    const blob = await driveService.downloadArchive(doc.id)
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = doc.fileName || doc.title
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  } catch (error) {
+    $q.notify({ type: 'negative', message: getErrorMessage(error, '파일을 내려받지 못했습니다.') })
+  }
+}
+
+function openLinkedDocument() {
+  const documentId = route.query.document
+  if (typeof documentId !== 'string') return
+  const doc = documents.value.find((item) => item.id === documentId)
+  if (doc) open(doc)
+  else $q.notify({ type: 'warning', message: '문서를 찾을 수 없거나 접근 권한이 없습니다.' })
+}
+
+async function copyDocumentLink(doc: DriveDocument) {
+  const href = router.resolve({ path: '/drive', query: { document: doc.id } }).href
+  const link = new URL(href, window.location.href).href
+  try {
+    if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(link)
+    else {
+      const input = document.createElement('textarea')
+      input.value = link
+      input.style.position = 'fixed'
+      input.style.opacity = '0'
+      document.body.appendChild(input)
+      input.select()
+      const copied = document.execCommand('copy')
+      input.remove()
+      if (!copied) throw new Error('복사 실패')
+    }
+    $q.notify({ type: 'positive', message: '파일 링크를 복사했습니다.' })
+  } catch {
+    $q.notify({ type: 'negative', message: '링크를 복사하지 못했습니다.' })
+  }
+}
+
+async function duplicateDocument(doc: DriveDocument) {
+  if (duplicatingId.value) return
+  duplicatingId.value = doc.id
+  try {
+    const duplicated = await driveService.duplicate(doc.id)
+    await load()
+    search.value = ''
+    kindFilter.value = 'all'
+    filter.value = 'personal'
+    currentFolderId.value = null
+    listPage.value = 1
+    $q.notify({ type: 'positive', message: `‘${duplicated.title}’ 파일을 개인 문서에 복제했습니다.` })
+  } catch (error) {
+    $q.notify({ type: 'negative', message: getErrorMessage(error, '파일을 복제하지 못했습니다.') })
+  } finally { duplicatingId.value = null }
+}
+
+function moveDocumentToTrash(doc: DriveDocument) {
+  $q.dialog({ title: '휴지통으로 이동', message: `‘${doc.title}’ 파일을 휴지통으로 이동할까요?`, cancel: true, persistent: true })
+    .onOk(() => { void deleteDocument(doc) })
+}
+
+async function deleteDocument(doc: DriveDocument) {
+  deleting.value = true
+  try {
+    await driveService.remove(doc.id)
+    if (selected.value?.id === doc.id) {
+      editorOpen.value = false
+      viewerOpen.value = false
+      selected.value = null
+    }
+    await load()
+    $q.notify({ type: 'positive', message: '문서를 휴지통으로 이동했습니다.' })
+  } catch (error) {
+    $q.notify({ type: 'negative', message: getErrorMessage(error, '문서를 삭제하지 못했습니다.') })
+  } finally { deleting.value = false }
 }
 
 function editSelected() {
@@ -1072,6 +1185,7 @@ async function importDocuments() {
   const failed: File[] = []
   let created = 0
   let createdExcel = 0
+  let createdArchives = 0
   const importedFolderIds = new Map<string, string | null>()
   const sharedFolderPaths = new Set<string>()
   if (importMode.value === 'folder') {
@@ -1087,13 +1201,25 @@ async function importDocuments() {
   for (const file of importFiles.value) {
     try {
       const extension = file.name.split('.').pop()?.toLowerCase() || ''
-      if (!['txt', 'hwp', 'hwpx', 'doc', 'docx', 'xlsx', 'csv'].includes(extension)) throw new Error('지원하지 않는 파일 형식입니다.')
+      const isArchive = ['zip', '7z', 'rar', 'tar', 'gz', 'tgz'].includes(extension)
+      if (!['txt', 'hwp', 'hwpx', 'doc', 'docx', 'xlsx', 'csv'].includes(extension) && !isArchive) throw new Error('지원하지 않는 파일 형식입니다.')
       if (extension === 'xlsx' || extension === 'csv') {
         if (file.size > 32 * 1024 * 1024) throw new Error('엑셀 및 CSV 파일은 32MB 이하만 업로드할 수 있습니다.')
+      } else if (isArchive) {
+        if (file.size > 100 * 1024 * 1024) throw new Error('압축파일은 100MB 이하만 업로드할 수 있습니다.')
       } else if (file.size > 50 * 1024 * 1024) {
         throw new Error('일반 문서는 50MB 이하만 업로드할 수 있습니다.')
       }
       if (isImportShared(file) && !canShareInCurrentFolder.value) throw new Error('공유 문서는 공유 폴더 안에 업로드해 주세요.')
+      if (isArchive) {
+        const folderId = await ensureImportFolder(file, importedFolderIds, sharedFolderPaths)
+        await driveService.uploadArchive(file, {
+          isShared: isImportShared(file), editorIds: isImportShared(file) ? importEditorIds.value : [], tags, folderId,
+        })
+        createdArchives++
+        importProgress.value++
+        continue
+      }
       if (extension === 'xlsx' || extension === 'csv') {
         const folderId = await ensureImportFolder(file, importedFolderIds, sharedFolderPaths)
         const doc = await driveService.create({
@@ -1125,9 +1251,9 @@ async function importDocuments() {
   importFiles.value = failed
   importSharedFiles.value = importSharedFiles.value.filter((file) => failed.includes(file))
   importing.value = false
-  if (created || createdExcel) {
+  if (created || createdExcel || createdArchives) {
     await load()
-    const summary = [created ? `${created}개 문서` : '', createdExcel ? `${createdExcel}개 엑셀 문서` : ''].filter(Boolean).join(', ')
+    const summary = [created ? `${created}개 문서` : '', createdExcel ? `${createdExcel}개 엑셀 문서` : '', createdArchives ? `${createdArchives}개 압축파일` : ''].filter(Boolean).join(', ')
     $q.notify({ type: 'positive', message: `${summary}를 등록했습니다.` })
   }
   if (!failed.length) {
@@ -1187,9 +1313,10 @@ async function deleteSelected() {
 }
 
 onMounted(() => {
-  void load()
+  void load().then(openLinkedDocument)
   void loadEditorOptions()
 })
+watch(() => route.query.document, () => { void load().then(openLinkedDocument) })
 onUnmounted(() => { searchRefreshTimers.forEach(clearTimeout) })
 </script>
 

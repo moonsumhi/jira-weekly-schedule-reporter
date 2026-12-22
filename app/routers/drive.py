@@ -1,11 +1,18 @@
 """Personal and explicitly shared documents in the shared drive."""
 
 import asyncio
+import json
+import os
+from copy import deepcopy
 from datetime import datetime, timezone
+from pathlib import Path
+from shutil import copyfile
+from uuid import uuid4
 from typing import Literal
 
 from bson import ObjectId
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from app.db.mongo import MongoClientManager
@@ -16,10 +23,18 @@ from app.utils.mongo import oid as parse_oid
 
 router = APIRouter()
 MAX_DRIVE_TAGS = 50
+MAX_ARCHIVE_BYTES = 100 * 1024 * 1024
+ARCHIVE_EXTENSIONS = {".zip", ".7z", ".rar", ".tar", ".gz", ".tgz"}
+ARCHIVE_STORAGE = Path(os.getenv("DRIVE_ARCHIVE_DIR", "/app/uploads/drive-archives"))
+
+
+def _archive_path(document_id: str) -> Path:
+    parse_oid(document_id, "잘못된 문서 ID입니다.")
+    return ARCHIVE_STORAGE / document_id
 
 
 class DriveDocumentInput(BaseModel):
-    kind: Literal["post", "mindmap", "diagram", "spreadsheet", "excel"]
+    kind: Literal["post", "mindmap", "diagram", "spreadsheet", "excel", "archive"]
     title: str = Field(min_length=1, max_length=200)
     content: str = Field(default="", max_length=200000)
     doc_type: str = Field(default="none", max_length=80)
@@ -144,6 +159,8 @@ def _to_out(doc: dict) -> dict:
         "updated_at": doc["updated_at"],
         "deleted_at": doc.get("deleted_at"),
         "deleted_by": doc.get("deleted_by"),
+        "file_name": doc.get("file_name"),
+        "file_size": doc.get("file_size"),
     }
 
 
@@ -603,6 +620,8 @@ async def delete_post_preset(preset_id: str, current_user: UserPublic = Depends(
 
 @router.post("/documents", status_code=201)
 async def create_document(payload: DriveDocumentInput, current_user: UserPublic = Depends(get_current_user)):
+    if payload.kind == "archive":
+        raise HTTPException(status_code=400, detail="압축파일은 파일 업로드로 등록해 주세요.")
     owner_id = str(current_user.id)
     doc_type = await _configured_drive_doc_type(payload.doc_type) if payload.kind == "post" else "none"
     if payload.kind != "post" and payload.doc_type != "none":
@@ -644,6 +663,72 @@ async def create_document(payload: DriveDocumentInput, current_user: UserPublic 
     return _to_out(doc)
 
 
+@router.post("/archives", status_code=201)
+async def upload_archive(
+    file: UploadFile = File(...), is_shared: bool = Form(False),
+    editor_ids: str = Form("[]"), tags: str = Form("[]"),
+    folder_id: str | None = Form(None),
+    current_user: UserPublic = Depends(get_current_user),
+):
+    file_name = Path(file.filename or "").name
+    if not file_name or Path(file_name).suffix.lower() not in ARCHIVE_EXTENSIONS or len(file_name) > 255:
+        raise HTTPException(status_code=400, detail="ZIP·7Z·RAR·TAR·GZ 파일만 업로드할 수 있습니다.")
+    try:
+        editors = json.loads(editor_ids)
+        parsed_tags = json.loads(tags)
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=400, detail="편집자 또는 태그 형식이 올바르지 않습니다.")
+    if not isinstance(editors, list) or not all(isinstance(value, str) for value in editors):
+        raise HTTPException(status_code=400, detail="편집자 목록이 올바르지 않습니다.")
+    if not isinstance(parsed_tags, list) or len(parsed_tags) > MAX_DRIVE_TAGS or not all(isinstance(value, str) for value in parsed_tags):
+        raise HTTPException(status_code=400, detail="태그 목록이 올바르지 않습니다.")
+    user_id = str(current_user.id)
+    if not is_shared and editors:
+        raise HTTPException(status_code=400, detail="공유를 켠 뒤 편집자를 선택해 주세요.")
+    editor_names = await _validated_editors(editors, user_id) if is_shared else {}
+    await _validate_document_folder(folder_id, is_shared, user_id)
+    document_id = str(ObjectId())
+    path = _archive_path(document_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    size = 0
+    try:
+        with path.open("xb") as target:
+            while chunk := await file.read(1024 * 1024):
+                size += len(chunk)
+                if size > MAX_ARCHIVE_BYTES:
+                    raise HTTPException(status_code=413, detail="압축파일은 100MB 이하만 업로드할 수 있습니다.")
+                target.write(chunk)
+        if not size:
+            raise HTTPException(status_code=400, detail="빈 파일은 업로드할 수 없습니다.")
+        now = datetime.now(timezone.utc)
+        doc = {
+            "_id": ObjectId(document_id), "kind": "archive", "title": file_name[:200],
+            "content": "", "doc_type": "none", "file_name": file_name, "file_size": size,
+            "owner_id": user_id, "owner_name": current_user.full_name or current_user.email,
+            "is_shared": is_shared, "editor_ids": editors, "editor_names": editor_names,
+            "tags": _normalize_tags(parsed_tags), "parent_id": None, "folder_id": folder_id,
+            "version": 1, "created_at": now, "updated_at": now,
+        }
+        await _collection().insert_one(doc)
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
+    finally:
+        await file.close()
+    return _to_out(doc)
+
+
+@router.get("/documents/{document_id}/archive")
+async def download_archive(document_id: str, current_user: UserPublic = Depends(get_current_user)):
+    doc = await get_accessible_drive_document(document_id, current_user)
+    if doc.get("kind") != "archive":
+        raise HTTPException(status_code=404, detail="압축파일을 찾을 수 없습니다.")
+    path = _archive_path(document_id)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="저장된 파일을 찾을 수 없습니다.")
+    return FileResponse(path, media_type="application/octet-stream", filename=doc["file_name"])
+
+
 @router.get("/documents/{document_id}")
 async def get_document(document_id: str, current_user: UserPublic = Depends(get_current_user)):
     doc = await _collection().find_one({
@@ -654,6 +739,88 @@ async def get_document(document_id: str, current_user: UserPublic = Depends(get_
         raise HTTPException(status_code=404, detail="문서를 찾을 수 없습니다.")
     await _enrich_editor_names([doc])
     return _to_out(doc)
+
+
+@router.post("/documents/{document_id}/duplicate", status_code=201)
+async def duplicate_document(document_id: str, current_user: UserPublic = Depends(get_current_user)):
+    """Copy the saved document and its backing data into a private document."""
+    source = await get_accessible_drive_document(document_id, current_user)
+    user_id = str(current_user.id)
+    new_id = ObjectId()
+    new_document_id = str(new_id)
+    now = datetime.now(timezone.utc)
+    duplicate = {
+        "_id": new_id,
+        "kind": source["kind"],
+        "title": f"{source['title'][:193]} - 복사본" if len(source["title"]) > 193 else f"{source['title']} - 복사본",
+        "content": source.get("content", ""),
+        "doc_type": source.get("doc_type", "none"),
+        "owner_id": user_id,
+        "owner_name": current_user.full_name or current_user.email,
+        "is_shared": False,
+        "editor_ids": [],
+        "editor_names": {},
+        "tags": deepcopy(source.get("tags", [])),
+        "parent_id": None,
+        "folder_id": None,
+        "version": 1,
+        "created_at": now,
+        "updated_at": now,
+    }
+    if source.get("search_text"):
+        duplicate["search_text"] = source["search_text"]
+    if source["kind"] == "archive":
+        duplicate["file_name"] = source["file_name"]
+        duplicate["file_size"] = source["file_size"]
+
+    db = MongoClientManager.get_db()
+    copied_excel = False
+    try:
+        if source["kind"] == "archive":
+            source_path = _archive_path(document_id)
+            if not source_path.is_file():
+                raise HTTPException(status_code=404, detail="저장된 파일을 찾을 수 없습니다.")
+            target_path = _archive_path(new_document_id)
+            target_path.parent.mkdir(parents=True, exist_ok=True)
+            await asyncio.to_thread(copyfile, source_path, target_path)
+        elif source["kind"] == "excel":
+            from app.routers.drive_excel import _path
+            from shutil import copyfile
+            source_path = _path(document_id)
+            if source_path.exists():
+                target_path = _path(new_document_id)
+                target_path.parent.mkdir(parents=True, exist_ok=True)
+                await asyncio.to_thread(copyfile, source_path, target_path)
+                copied_excel = True
+        elif source["kind"] == "spreadsheet":
+            sheets = deepcopy(await db["drive_sheets"].find({"document_id": document_id}).to_list(length=None))
+            images = deepcopy(await db["drive_sheet_images"].find({"document_id": document_id}).to_list(length=None))
+            image_ids = {image["_id"]: uuid4().hex for image in images}
+            for image in images:
+                image["_id"] = image_ids[image["_id"]]
+                image["document_id"] = new_document_id
+                image["sheet_id"] = f"{new_document_id}:{image['tab']}"
+            if images:
+                await db["drive_sheet_images"].insert_many(images)
+            for sheet in sheets:
+                sheet["_id"] = f"{new_document_id}:{sheet['tab']}"
+                sheet["document_id"] = new_document_id
+                for cell in sheet.get("cells", {}).values():
+                    if cell.get("image") in image_ids:
+                        cell["image"] = image_ids[cell["image"]]
+            if sheets:
+                await db["drive_sheets"].insert_many(sheets)
+        await _collection().insert_one(duplicate)
+    except Exception:
+        await db["drive_sheets"].delete_many({"document_id": new_document_id})
+        await db["drive_sheet_images"].delete_many({"document_id": new_document_id})
+        if copied_excel:
+            from app.routers.drive_excel import remove_excel_file
+            await asyncio.to_thread(remove_excel_file, new_document_id)
+        if source["kind"] == "archive":
+            _archive_path(new_document_id).unlink(missing_ok=True)
+        raise
+    return _to_out(duplicate)
 
 
 @router.put("/documents/{document_id}")

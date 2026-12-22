@@ -2,10 +2,14 @@
 
 import unittest
 from datetime import datetime, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
+from io import BytesIO
 
 from fastapi import HTTPException
+from starlette.datastructures import UploadFile
 
 from app.routers import drive
 
@@ -41,6 +45,88 @@ class DriveAccessTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(HTTPException) as raised:
                 await drive.get_accessible_drive_document("document", viewer, require_edit=True)
         self.assertEqual(raised.exception.status_code, 403)
+
+    async def test_duplicate_shared_document_is_private_and_preserves_content(self):
+        source = {
+            "kind": "post", "title": "공유 문서", "content": "본문", "doc_type": "none",
+            "owner_id": "other", "is_shared": True, "editor_ids": ["editor"],
+            "tags": ["운영"], "parent_id": "parent", "folder_id": "folder",
+            "search_text": "검색어",
+        }
+        documents = SimpleNamespace(insert_one=AsyncMock())
+        db = {
+            "drive_sheets": SimpleNamespace(delete_many=AsyncMock()),
+            "drive_sheet_images": SimpleNamespace(delete_many=AsyncMock()),
+        }
+        with patch.object(drive, "get_accessible_drive_document", new=AsyncMock(return_value=source)), \
+             patch.object(drive, "_collection", return_value=documents), \
+             patch.object(drive.MongoClientManager, "get_db", return_value=db):
+            result = await drive.duplicate_document("507f1f77bcf86cd799439011", self.editor)
+        saved = documents.insert_one.await_args.args[0]
+        self.assertEqual(result["title"], "공유 문서 - 복사본")
+        self.assertEqual(saved["content"], "본문")
+        self.assertEqual(saved["search_text"], "검색어")
+        self.assertEqual(saved["owner_id"], "editor")
+        self.assertFalse(saved["is_shared"])
+        self.assertEqual(saved["editor_ids"], [])
+        self.assertIsNone(saved["folder_id"])
+        self.assertIsNone(saved["parent_id"])
+        self.assertEqual(saved["version"], 1)
+
+    async def test_archive_upload_keeps_binary_and_tags(self):
+        collection = SimpleNamespace(insert_one=AsyncMock())
+        with TemporaryDirectory() as temp, \
+             patch.object(drive, "ARCHIVE_STORAGE", Path(temp)), \
+             patch.object(drive, "_collection", return_value=collection):
+            file = UploadFile(file=BytesIO(b"PK\x03\x04binary"), filename="backup.zip")
+            result = await drive.upload_archive(file, False, "[]", '["백업"]', None, self.owner)
+            self.assertEqual(Path(temp, result["id"]).read_bytes(), b"PK\x03\x04binary")
+            self.assertEqual(result["tags"], ["백업"])
+            self.assertEqual(result["file_name"], "backup.zip")
+
+    async def test_archive_upload_rejects_oversize_and_removes_partial_file(self):
+        with TemporaryDirectory() as temp, \
+             patch.object(drive, "ARCHIVE_STORAGE", Path(temp)), \
+             patch.object(drive, "MAX_ARCHIVE_BYTES", 4):
+            file = UploadFile(file=BytesIO(b"12345"), filename="large.zip")
+            with self.assertRaises(HTTPException) as raised:
+                await drive.upload_archive(file, False, "[]", "[]", None, self.owner)
+            self.assertEqual(raised.exception.status_code, 413)
+            self.assertEqual(list(Path(temp).iterdir()), [])
+
+    async def test_duplicate_spreadsheet_copies_tabs_and_cell_images(self):
+        source = {"kind": "spreadsheet", "title": "시트", "owner_id": "owner"}
+        sheet = {"_id": "old:main", "document_id": "old", "tab": "main", "cells": {"0:0": {"image": "old-image"}}}
+        image = {"_id": "old-image", "document_id": "old", "sheet_id": "old:main", "tab": "main", "content": b"png"}
+        sheets = SimpleNamespace(find=lambda query: SimpleNamespace(to_list=AsyncMock(return_value=[sheet])), insert_many=AsyncMock(), delete_many=AsyncMock())
+        images = SimpleNamespace(find=lambda query: SimpleNamespace(to_list=AsyncMock(return_value=[image])), insert_many=AsyncMock(), delete_many=AsyncMock())
+        documents = SimpleNamespace(insert_one=AsyncMock())
+        with patch.object(drive, "get_accessible_drive_document", new=AsyncMock(return_value=source)), \
+             patch.object(drive, "_collection", return_value=documents), \
+             patch.object(drive.MongoClientManager, "get_db", return_value={"drive_sheets": sheets, "drive_sheet_images": images}):
+            result = await drive.duplicate_document("old", self.owner)
+        copied_sheet = sheets.insert_many.await_args.args[0][0]
+        copied_image = images.insert_many.await_args.args[0][0]
+        self.assertEqual(copied_sheet["document_id"], result["id"])
+        self.assertEqual(copied_image["document_id"], result["id"])
+        self.assertEqual(copied_sheet["cells"]["0:0"]["image"], copied_image["_id"])
+        self.assertEqual(sheet["_id"], "old:main")
+        self.assertEqual(image["_id"], "old-image")
+
+    async def test_duplicate_excel_copies_saved_workbook(self):
+        from app.routers import drive_excel
+
+        source = {"kind": "excel", "title": "예산", "owner_id": "owner"}
+        documents = SimpleNamespace(insert_one=AsyncMock())
+        with TemporaryDirectory() as temp:
+            with patch.object(drive_excel, "_path", side_effect=lambda document_id: Path(temp) / f"{document_id}.xlsx"), \
+                 patch.object(drive, "get_accessible_drive_document", new=AsyncMock(return_value=source)), \
+                 patch.object(drive, "_collection", return_value=documents), \
+                 patch.object(drive.MongoClientManager, "get_db", return_value={"drive_sheets": None, "drive_sheet_images": None}):
+                Path(temp, "old.xlsx").write_bytes(b"saved-workbook")
+                result = await drive.duplicate_document("old", self.owner)
+                self.assertEqual(Path(temp, f"{result['id']}.xlsx").read_bytes(), b"saved-workbook")
+                self.assertEqual(Path(temp, "old.xlsx").read_bytes(), b"saved-workbook")
 
     async def test_editor_cannot_change_share_settings(self):
         doc = {
