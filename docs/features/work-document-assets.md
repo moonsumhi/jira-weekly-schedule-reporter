@@ -22,6 +22,15 @@
 - 동일 이슈의 월별 회차를 각각 보관하고 과거 완료·이월·제외 기록은 월간 작업과 동일한 스냅샷 규칙을 따른다. 이슈나 자산이 삭제되어도 기록을 보존한다. 대상이 없는 공통 작업이나 다른 회차에서만 이 자산이 지정된 기록은 포함하지 않는다.
 - 서버 점검 권한과 해당 프로젝트 멤버십을 모두 확인한 후 전체 건수와 페이지를 계산한다. 관리자는 전체 연결 기록을 볼 수 있다.
 
+## 자원 점검 조치 이력
+
+- 자산 상세의 `운영 이력`에서 `자원 점검 조치` 항목으로 점검일, 조치 상태, 당시 문제, 조치 내용, 조치자와 최종 기록 시각을 확인한다.
+- 항목을 누르면 해당 서버와 점검일의 `자원 점검 상세` 팝업에서 `조치 내역` 탭이 열린다. 자원 사용량, 점검 항목, 추이와 증빙 이미지도 확인할 수 있다. 자원 점검 화면과 동일한 권한으로 조치를 수정하거나 삭제하면 운영 이력 목록과 건수가 갱신된다. 닫으면 기존 자산의 운영 이력으로 돌아온다.
+- 당시 문제는 조치를 등록한 점검 자료에서 가져온다. 사용률이 80% 이상인 CPU·RAM·디스크는 당시 수치와 함께 표시하며 디스크는 확인 가능한 경우 파일시스템도 표시한다. 로그·보안·서비스 이상 및 점검표의 조치 사항을 함께 표시한다. 정상 수치와 전체 점검표는 표시하지 않는다.
+- 저장한 조치만 점검 자료와 호스트별 한 건으로 표시한다. 상태나 메모를 수정하면 같은 항목에 반영한다. 미조치 상태에 메모와 증빙이 모두 없거나 원본 자료 또는 조치를 삭제한 경우 목록과 건수에서 제외한다.
+- 현재 자원 점검 화면의 자산 연결을 따른다. 자료별 수동 연결, 승인한 별칭, 서버 호스트명 일치 순으로 적용한다. IP만 일치하거나 호스트가 중복되어 조치 대상을 구분할 수 없는 경우에는 연결하지 않는다.
+- 관리자 또는 자산과 서버 점검 권한을 모두 가진 사용자가 조회할 수 있다. 증빙 이미지 조회 시에도 자산 연결과 권한을 확인한다.
+
 ## 스케줄 이슈와 자산 연결
 
 - 새 이슈는 **자산 연결**이 기본으로 꺼져 있다. 이슈 등록·수정 시 **자산 연결**을 켜면 **자산 선택**에서 자산명·관리번호·IP로 모든 유형의 자산을 한 번에 검색할 수 있다. 자산은 최대 100개까지 연결한다. 점검 권한이 없는 프로젝트 멤버에게는 **자산 연결**만 표시된다.
@@ -45,7 +54,9 @@
 - `GET /form-entries/asset-options?search=...`: 작업 관리 권한으로 최소 서버 정보를 검색한다.
 - `GET /form-entries/by-asset/{id}?offset=0&limit=20`: 작업 관리 권한으로 연결된 모든 작업 관리 문서 이력을 최근 등록순으로 조회한다.
 - `/job/forms/{templateId}?entryId={entryId}`: 문서 상세 직접 이동.
-- `GET /assets/{id}/work-history?offset=0&limit=20`: 권한에 맞는 문서·이슈·점검·운영 메모를 합쳐 정렬·페이지 나눔한다. 항목의 `type`은 `document`, `issue`, `inspection`, `note`이며 점검 항목 ID는 `이슈ID:점검월`이다. 페이지 내 점검 기록만 현재 이슈·자산과 병합 조회한다.
+- `GET /assets/{id}/work-history?offset=0&limit=20`은 권한에 맞는 문서·이슈·점검·자원 점검 조치·운영 메모를 합쳐 정렬하고 페이지를 나눈다. 항목의 `type`은 `document`, `issue`, `inspection`, `resource_action`, `note`이며 점검 항목 ID는 `이슈ID:점검월`이다. 자원 점검 조치에는 증빙 개수만 포함한다.
+- `GET /assets/{id}/resource-actions/{actionId}/images`로 선택한 조치의 증빙 이미지를 조회한다.
+- `GET /assets/{id}/resource-actions/{actionId}`는 현재 자산 연결과 권한을 확인한 뒤 조치가 속한 점검 자료 ID와 점검일, 해당 서버 한 대의 상세 정보와 조치 내역을 반환한다. 같은 달에 자료를 여러 번 올려도 선택한 기록을 기준으로 조회한다.
 - `GET /pm/projects/{projectId}/asset-options?search=...`: 프로젝트 멤버가 연결 가능한 서버를 검색한다.
 - `POST /pm/projects/{projectId}/issues`, `PATCH /pm/projects/{projectId}/issues/{issueId}`: 선택적 `asset_ids`를 저장하고 `linked_assets`로 현재 자산 이름/IP·삭제 여부를 반환한다. PATCH에서 생략하면 유지, 빈 배열이면 해제한다. 삭제된 기존 연결은 유지·해제할 수 있다. `pm_issues.asset_ids + created_at` 인덱스는 시작 시 생성한다.
 - `POST /assets/{id}/notes`: `content`, `occurred_on`, `client_id`로 운영 메모 등록.
@@ -62,6 +73,8 @@
 `WORK_DOCUMENT_TEST_MONGO=1 python -m unittest discover -s tests -p test_asset_notes.py -v`
 
 `WORK_DOCUMENT_TEST_MONGO=1 python -m unittest discover -s tests -p test_issue_assets.py -v`
+
+`INSPECTION_TEST_MONGO=1 python -m unittest discover -s tests -p test_inspection_resources.py -v`
 
 실제 MongoDB를 사용하되 UUID 접두사가 있는 테스트 컬렉션과 임시 문서 디렉터리만 생성하고 정리한다. 모든 작업 문서 종류와 새 양식의 연결, 양식 이름 변경, 반입신청서 요약, 양방향 조회, 연결·해제, 삭제 자산·문서·양식, 동시 수정, 권한, 검색, 혼합 이력 페이지 나눔 및 본문·원본 파일 보존을 검증한다.
 

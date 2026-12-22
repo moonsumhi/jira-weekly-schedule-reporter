@@ -65,12 +65,35 @@ function serviceCategory(service: string, rules: [string, string][]) {
   return '';
 }
 
-export function reportFields(report: Report, notes = report.notes) {
+export function reportFields(
+  report: Report,
+  notes = report.notes,
+  imageChanges: Record<string, string[]> = {},
+) {
   const plan = report.kind === 'PLAN';
+  // Use the edition's original links, including photos hidden from the printed table.
+  const photos = new Map<string, Set<string>>();
+  for (const link of report.snapshot.links || []) {
+    if (plan || link.unavailable || !link.reportData) continue;
+    for (const side of ['before', 'after'] as const) {
+      const sources = link.reportData[`${side}Images`];
+      if (!sources?.length) continue;
+      for (const id of link.srIds) {
+        const key = side + id;
+        const paths = photos.get(key) ?? new Set<string>();
+        sources.forEach((src) => paths.add(src));
+        photos.set(key, paths);
+      }
+    }
+  }
   function field(name: string, title: string, hint: string, scope = '', original = '', srNo = '') {
+    const key = name + scope;
     return {
       name,
-      key: name + scope,
+      key,
+      linkedImages: [...(photos.get(key) || [])],
+      savedExcluded: report.excludedImages?.[key] || [],
+      imagesChanged: key in imageChanges,
       title,
       editorLabel: srNo ? srNo + ' · ' + title : title,
       placeholder: title + ' 입력',
@@ -134,11 +157,25 @@ export function reportFields(report: Report, notes = report.notes) {
       ...confirmation,
       ...requests.flatMap((r) => (r.worker ? [...r.fields, r.worker] : r.fields)),
     ];
+    // 결과서 대상 표에서만 작업자를 모은다. 개별 SR의 편집값은 그대로 둔다.
+    const workerFields = requests.flatMap((r) => (r.worker ? [r.worker] : []));
+    const names = workerFields
+      .flatMap((f) => (notes[f.key] || f.original).split('\n'))
+      .map((line) => line.trim())
+      .filter((line) => line && line !== '—');
+    const sharedWorkers =
+      workerFields.length > 1
+        ? {
+            ...field('workers', '작업자', '작업자 선택', scope, [...new Set(names)].join('\n') || '—'),
+            keys: workerFields.map((f) => f.key),
+          }
+        : undefined;
     return {
       scope,
       members,
       common,
       confirmation,
+      sharedWorkers,
       requests,
       label: multi ? 'SR ' + members.length + '건' : first.srNo,
       name: defaults.service || first.system || first.title,

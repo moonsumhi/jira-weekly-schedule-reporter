@@ -4,31 +4,12 @@ import type {
   ResourceServer,
 } from 'src/services/inspectionReports';
 
+import { actionStates, actionStatus, inspectionActionNote } from './inspectionResources';
+
+export { inspectionActionNote };
+
 const metricKinds = ['cpu', 'ram', 'disk'] as const;
 const metricLabels = { cpu: 'CPU', ram: 'RAM', disk: '디스크' };
-
-export function inspectionActionNote(value?: string) {
-  const text = (value || '').trim();
-  const normalized = text.replace(/\s+/g, '').toLowerCase();
-  return /^[-–—]+$/.test(normalized) ||
-    [
-      '',
-      '없음',
-      '정상',
-      '양호',
-      'ok',
-      'n/a',
-      'na',
-      'none',
-      'null',
-      '0',
-      '이상없음',
-      '해당없음',
-      '특이사항없음',
-    ].includes(normalized)
-    ? ''
-    : text;
-}
 
 export function resourceReview(snapshot: Pick<ReportSnapshot, 'servers' | 'thresholds'>) {
   return snapshot.servers
@@ -39,7 +20,7 @@ export function resourceReview(snapshot: Pick<ReportSnapshot, 'servers' | 'thres
         (finding) => !/^(CPU|RAM|디스크)\s+[\d.]+%$/.test(finding.label.trim()),
       ),
       pendingAction:
-        server.action?.isResolved === false ||
+        (server.action && server.action.isResolved !== true) ||
         (!server.action && !!inspectionActionNote(server.actionItems)),
       metrics: metricKinds
         .filter((kind) => {
@@ -59,6 +40,29 @@ export function resourceReview(snapshot: Pick<ReportSnapshot, 'servers' | 'thres
         resourcePriority(a.server, snapshot.thresholds, a.findings) -
         resourcePriority(b.server, snapshot.thresholds, b.findings),
     );
+}
+
+// A completed action can outlive the finding. The full snapshot is authoritative
+// even when the measurement table is collapsed or the appendix is disabled.
+export function reportActionRows(servers: ResourceServer[], review: ReturnType<typeof resourceReview>) {
+  const byKey = new Map(review.map((row) => [row.server.key, row]));
+  return servers
+    .flatMap((server) => {
+      const row = byKey.get(server.key);
+      const status = actionStatus(server, !!row);
+      if (!status) return [];
+      const note = inspectionActionNote(server.actionItems);
+      const reasons = note
+        ? [note]
+        : [
+            ...(row?.metrics.map(({ label, metric }) =>
+              metric.value == null ? `${label} 측정값 없음` : `${label} ${metric.value}%`,
+            ) || []),
+            ...(row?.findings.map((item) => item.label) || []),
+          ];
+      return [{ server, actionStatus: status, reasons }];
+    })
+    .sort((a, b) => actionStates[a.actionStatus].rank - actionStates[b.actionStatus].rank);
 }
 
 export function resourceMetricLevel(

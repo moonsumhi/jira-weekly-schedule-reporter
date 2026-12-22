@@ -39,6 +39,13 @@ class RecurringInspectionTests(unittest.IsolatedAsyncioTestCase):
             p.start()
             self.addCleanup(p.stop)
 
+    async def test_retired_type_is_shown_and_generated_as_task(self):
+        self.template['blueprint']['type'] = 'BUG'
+        self.assertEqual(recurring.to_out(self.template)['blueprint']['type'], 'TASK')
+        await recurring.generate_month(self.template, 2026, 11)
+        self.assertEqual(self.issues[0]['type'], 'TASK')
+        self.assertEqual(self.template['blueprint']['type'], 'BUG')
+
     async def test_manual_generation_registers_once_and_preserves_exclusion(self):
         result = await recurring.generate_month(self.template, 2026, 11)
         self.assertEqual(len(result['created']), 1)

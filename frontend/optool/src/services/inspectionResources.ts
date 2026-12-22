@@ -2,6 +2,7 @@ import { api } from 'boot/axios';
 import type { InspectionAsset } from './inspection';
 import type { ResourceServer, ReportSource, ResourceMapping } from './inspectionReports';
 import { useAuthStore } from 'src/stores/auth';
+import type { ResourceActionStatus } from 'src/utils/inspectionResources';
 
 export interface ResourceTarget {
   asset: InspectionAsset;
@@ -18,6 +19,44 @@ export interface ResourceMonth {
   records: ResourceServer[];
 }
 const base = '/inspection-resources';
+export interface ResourceActionHistoryItem {
+  type: 'resource_action';
+  id: string;
+  hostName: string;
+  reportDate: string;
+  problems: string[];
+  isResolved: boolean | null;
+  memo: string;
+  actor: string;
+  createdAt: string | null;
+  updatedAt: string | null;
+  imageCount: number;
+}
+
+export async function getServerActionHistory(sourceId: string, rowKey: string) {
+  return (await api.get<ResourceActionHistoryItem[]>(`${base}/${sourceId}/action-history`, {
+    params: { row_key: rowKey },
+  })).data;
+}
+
+export async function getServerActionImages(sourceId: string, rowKey: string, actionId: string) {
+  return (await api.get<{ images: string[] }>(
+    `${base}/${sourceId}/action-history/${actionId}/images`, { params: { row_key: rowKey } },
+  )).data.images;
+}
+
+export async function changeResourceActionStatus(
+  month: string,
+  sourceId: string,
+  rowKey: string,
+  previous: ResourceActionStatus,
+  change:
+    | { status: 'resolved'; memo: string; previous_memo: string; additional_images: string[] }
+    | { status: Exclude<ResourceActionStatus, 'resolved'> },
+) {
+  await api.patch(`${base}/${sourceId}/action-status`, { month, row_key: rowKey, previous, ...change });
+}
+
 // In-memory only: never persist exceptions as aliases or browser storage.
 const sessionMappings = new Map<string, ResourceMapping[]>();
 const scope = (month: string, sourceId: string) => `${useAuthStore().me?.id}:${month}:${sourceId}`;

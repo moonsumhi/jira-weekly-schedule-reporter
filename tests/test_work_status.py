@@ -12,7 +12,7 @@ from httpx import ASGITransport, AsyncClient
 from app.db.mongo import MongoClientManager as M
 from app.models.user import UserPublic
 from app.routers.auth import get_current_user
-from app.routers.pm import work_status
+from app.routers.pm import board, issues, report_agg, work_status
 
 
 @unittest.skipUnless(os.environ.get('WORK_DOCUMENT_TEST_MONGO') == '1', 'Explicit isolated MongoDB run required')
@@ -41,8 +41,11 @@ class WorkStatusTests(unittest.IsolatedAsyncioTestCase):
         self.old = self.start - timedelta(days=10)
 
         user = UserPublic(id=str(ObjectId()), email='work-status@example.com', permissions=['pm'])
+        self.uid = ObjectId(user.id)
         app = FastAPI()
         app.include_router(work_status.router, prefix='/pm')
+        app.include_router(issues.router, prefix='/pm/projects')
+        app.include_router(board.router, prefix='/pm/projects')
         app.dependency_overrides[get_current_user] = lambda: user
         self.client = AsyncClient(transport=ASGITransport(app=app), base_url='http://test')
 
@@ -106,11 +109,40 @@ class WorkStatusTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_non_task_children_do_not_hide_epics(self):
         epics = []
-        for child_type in ('STORY', 'BUG', 'SUB_TASK'):
+        for child_type in ('STORY', 'SUB_TASK'):
             epic = await self.add_issue('EPIC')
             epics.append(epic)
             await self.add_issue(child_type, epic_id=epic['_id'], updated_at=self.old)
         self.assert_issues(await self.fetch(), *epics)
+
+    async def test_legacy_bug_uses_task_hierarchy_without_rewriting_the_record(self):
+        epic = await self.add_issue('EPIC')
+        task = await self.add_issue('BUG', epic_id=epic['_id'])
+        rows = await self.fetch()
+        self.assert_issues(rows, task)
+        self.assertEqual(rows[0]['type'], 'TASK')
+        child = await self.add_issue('SUB_TASK', parent_issue_id=task['_id'])
+        self.assert_issues(await self.fetch(), child)
+        self.assertEqual((await self.issues.find_one({'_id': task['_id']}))['type'], 'BUG')
+
+    async def test_legacy_tasks_are_available_in_backlog_board_and_reports(self):
+        await M.get_pm_projects_collection().insert_one({'_id': self.pid, 'key': 'QA', 'name': '테스트'})
+        await M.get_pm_project_members_collection().insert_one({'project_id': self.pid, 'user_id': self.uid})
+        current = await self.add_issue('BUG', due_date=self.start)
+        upcoming = await self.add_issue('BUG', due_date=self.end + timedelta(days=1))
+        base = f'/pm/projects/{self.pid}'
+        backlog = await self.client.get(base + '/issues', params={'type': 'TASK'})
+        board_response = await self.client.get(base + '/board')
+        for rows in (backlog.json(), board_response.json()['TODO']):
+            self.assert_issues(rows, current, upcoming)
+            self.assertEqual({row['type'] for row in rows}, {'TASK'})
+        for monthly in (False, True):
+            items, future, *_ = await report_agg.aggregate_period(
+                self.start, self.end - timedelta(seconds=1), self.end, self.end + timedelta(days=7),
+                monthly_actuals=monthly,
+            )
+            self.assertEqual([(row.issue_id, row.type) for row in items], [(str(current['_id']), 'TASK')])
+            self.assertEqual([(row.issue_id, row.type) for row in future], [(str(upcoming['_id']), 'TASK')])
 
     async def test_subtasks_replace_parent_once_and_keep_epic_hidden(self):
         epic = await self.add_issue('EPIC')

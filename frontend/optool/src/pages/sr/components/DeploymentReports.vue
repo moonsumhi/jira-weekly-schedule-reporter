@@ -1,6 +1,10 @@
 <template>
   <template v-if="current">
-    <div class="release-toolbar report-tools">
+    <div
+      ref="toolbar"
+      class="release-toolbar report-tools"
+      :class="{ 'preview-toolbar': !(editable && editing) }"
+    >
       <div class="report-header">
         <q-select
           :model-value="edition"
@@ -40,7 +44,8 @@
           icon="edit_note"
           :label="editing ? '편집 닫기' : '내용 편집'"
           :disable="uploading"
-          @click="editing = !editing"
+          :aria-expanded="editing"
+          @click="toggleEditor"
         />
       </div>
       <div class="report-files">
@@ -109,6 +114,9 @@
         class="wrap"
       >
         저장된 {{ field.title }} · {{ current.notes[field.key] || field.original || '비어 있음' }}
+      </div>
+      <div v-for="field in allFields.filter((f) => f.imagesChanged)" :key="field.key + '-photos'">
+        {{ field.editorLabel }} · 저장된 이미지 제외 {{ field.savedExcluded.length }}장
       </div>
       <template #action>
         <q-btn flat label="저장된 값 사용" :disable="uploading" @click="reset" />
@@ -197,7 +205,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, provide, ref, watch } from 'vue';
+import { computed, nextTick, provide, ref, watch, watchEffect } from 'vue';
 import { exportFile, useQuasar } from 'quasar';
 import { api } from 'src/boot/axios';
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router';
@@ -227,7 +235,7 @@ const props = defineProps<{
 const emit = defineEmits<{ items: []; schedule: [] }>();
 const images = usePlanImages();
 provide(planImagesKey, images);
-const { uploading, sizing } = images;
+const { uploading, sizing, imageChanges } = images;
 const busy = computed(() => props.busy || uploading.value);
 const route = useRoute(),
   router = useRouter(),
@@ -243,6 +251,9 @@ const reports = computed(() =>
       ),
       workerIds: Object.fromEntries(
         Object.entries(report.workerIds || {}).map(([key, value]) => [key.toLowerCase(), value]),
+      ),
+      excludedImages: Object.fromEntries(
+        Object.entries(report.excludedImages || {}).map(([key, value]) => [key.toLowerCase(), value]),
       ),
     })),
 );
@@ -263,6 +274,14 @@ const editable = computed(() => allowed.value && current.value && !current.value
 const notes = ref<Record<string, string>>({}),
   conflict = ref(false);
 const editing = ref(false);
+const toolbar = ref<HTMLElement>();
+async function toggleEditor() {
+  editing.value = !editing.value;
+  if (editing.value) {
+    await nextTick();
+    toolbar.value?.scrollIntoView({ block: 'nearest' });
+  }
+}
 const downloadFormats = [
   { extension: 'hwpx', label: '한글', icon: 'download' },
   { extension: 'md', label: 'MD', icon: 'description' },
@@ -272,14 +291,14 @@ const downloading = ref<DownloadFormat['extension'] | null>(null);
 const selection = ref('');
 const workerChanges = ref<Record<string, string[] | null>>({});
 const workerTarget = ref<{
-  key: string;
+  keys: string[];
   title: string;
   text: string;
   ids: string[] | undefined;
 } | null>(null);
 const fields = computed(() =>
   current.value
-    ? reportFields(current.value, notes.value)
+    ? reportFields(current.value, notes.value, imageChanges.value)
     : { overview: [], services: [], plan: false },
 );
 const allFields = computed(() => [
@@ -290,8 +309,17 @@ const allFields = computed(() => [
 ]);
 const inlineDraft = computed<ReportDraft | undefined>(() => {
   if (!editable.value || !current.value) return undefined;
+  const inlineFields = Object.fromEntries(allFields.value.map((f) => [f.key, f]));
+  for (const { sharedWorkers, name } of fields.value.services) {
+    if (sharedWorkers) {
+      inlineFields[sharedWorkers.key] = {
+        ...sharedWorkers,
+        title: `${name} · 작업자 (SR ${sharedWorkers.keys.length}건 공통)`,
+      };
+    }
+  }
   return {
-    fields: Object.fromEntries(allFields.value.map((f) => [f.key, f])),
+    fields: inlineFields,
     notes: notes.value,
     saved: current.value.notes,
     busy: props.busy,
@@ -303,6 +331,7 @@ const dirty = computed(
   () =>
     editable.value &&
     (Object.keys(workerChanges.value).length > 0 ||
+      Object.keys(imageChanges.value).length > 0 ||
       allFields.value.some(
         (f) => (notes.value[f.key] || '') !== (current.value?.notes[f.key] || ''),
       )),
@@ -321,30 +350,42 @@ watch(
 );
 function chooseWorkers(key: string) {
   if (busy.value || !editable.value) return;
-  const field = allFields.value.find((f) => f.key === key);
+  const field = inlineDraft.value?.fields[key];
   if (!field) return;
+  const shared = fields.value.services.find((s) => s.sharedWorkers?.key === key)?.sharedWorkers;
+  const keys = shared?.keys ?? [key];
+  const selections = keys.map((k) =>
+    k in workerChanges.value ? workerChanges.value[k] : current.value?.workerIds[k],
+  );
   workerTarget.value = {
-    key,
+    keys,
     title: field.title,
     text: notes.value[key] || field.original,
-    ids:
-      key in workerChanges.value
-        ? (workerChanges.value[key] ?? undefined)
-        : current.value?.workerIds[key],
+    ids: selections.every((ids) => ids != null) ? [...new Set(selections.flat())] : undefined,
   };
 }
 function setWorkers(users: WorkerChoice[]) {
   if (!workerTarget.value) return;
-  const { key } = workerTarget.value;
+  const target = workerTarget.value;
   const ids = users.map((user) => user.id);
   const text = users.map((user) => user.label).join('\n') || '—';
-  notes.value[key] = text;
+  // 공통 칸을 열어 확인만 했을 때 SR별로 다른 기존 선택을 덮어쓰지 않는다.
   if (
-    text === current.value?.notes[key] &&
-    JSON.stringify(ids) === JSON.stringify(current.value.workerIds[key])
+    target.keys.length > 1 &&
+    text === target.text &&
+    (!target.ids || JSON.stringify(ids) === JSON.stringify(target.ids))
   ) {
-    delete workerChanges.value[key];
-  } else workerChanges.value[key] = ids;
+    return;
+  }
+  for (const key of target.keys) {
+    notes.value[key] = text;
+    if (
+      text === current.value?.notes[key] &&
+      JSON.stringify(ids) === JSON.stringify(current.value.workerIds[key])
+    ) {
+      delete workerChanges.value[key];
+    } else workerChanges.value[key] = ids;
+  }
 }
 function updateNote(key: string, value: string) {
   if (key.startsWith('workers') && !value) {
@@ -456,6 +497,7 @@ function remember() {
 function reset() {
   notes.value = { ...current.value?.notes };
   workerChanges.value = {};
+  imageChanges.value = {};
   workerTarget.value = null;
   conflict.value = false;
 }
@@ -469,12 +511,14 @@ watch(
       !old.final &&
       v?.edition === old.edition &&
       (Object.keys(workerChanges.value).length ||
+        Object.keys(imageChanges.value).length ||
         JSON.stringify(notes.value) !== JSON.stringify(old.notes))
     ) {
       if (v.final) reset();
       else if (
         JSON.stringify(v.notes) !== JSON.stringify(old.notes) ||
-        JSON.stringify(v.workerIds) !== JSON.stringify(old.workerIds)
+        JSON.stringify(v.workerIds) !== JSON.stringify(old.workerIds) ||
+        JSON.stringify(v.excludedImages) !== JSON.stringify(old.excludedImages)
       )
         conflict.value = true;
     } else reset();
@@ -510,6 +554,7 @@ async function change(action: string) {
   }
   const input = { ...notes.value };
   const changes = { ...workerChanges.value };
+  const excluded = { ...imageChanges.value };
   const text = Object.fromEntries(
     Object.entries(input).filter(([key]) => !key.startsWith('workers')),
   );
@@ -520,15 +565,18 @@ async function change(action: string) {
     action,
     notes: text,
     worker_ids: changes,
+    excluded_images: excluded,
   });
   saving = false;
   if (!ok && !current.value?.final) {
     conflict.value =
       version !== props.round.version &&
       (Object.keys(changes).length > 0 ||
+        Object.keys(excluded).length > 0 ||
         JSON.stringify(input) !== JSON.stringify(current.value?.notes));
     notes.value = input;
     workerChanges.value = changes;
+    imageChanges.value = excluded;
   }
 }
 function confirmationMessage() {
@@ -577,6 +625,29 @@ async function download({ extension, label }: DownloadFormat) {
     downloading.value = null;
   }
 }
+// Browsers also use the tab title for PDF metadata and the suggested filename.
+watchEffect((onCleanup) => {
+  const report = current.value;
+  const heading = report?.pages[0]?.[0];
+  if (report?.kind !== 'RESULT' || heading?.type !== 'title') return;
+  let previousTitle: string | undefined;
+  const beforePrint = () => {
+    previousTitle ??= document.title;
+    document.title = heading.text;
+  };
+  const afterPrint = () => {
+    if (previousTitle === undefined) return;
+    document.title = previousTitle;
+    previousTitle = undefined;
+  };
+  window.addEventListener('beforeprint', beforePrint);
+  window.addEventListener('afterprint', afterPrint);
+  onCleanup(() => {
+    window.removeEventListener('beforeprint', beforePrint);
+    window.removeEventListener('afterprint', afterPrint);
+    afterPrint();
+  });
+});
 function print() {
   window.print();
 }
@@ -644,6 +715,9 @@ function print() {
 }
 @media (min-width: 1150px) {
   .report-tools {
+    scroll-margin-top: 64px;
+  }
+  .preview-toolbar {
     position: sticky;
     top: 64px;
     z-index: 3;

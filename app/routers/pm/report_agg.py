@@ -7,7 +7,7 @@ from typing import Optional
 from bson import ObjectId
 
 from app.db.mongo import MongoClientManager
-from app.models.pm.issue import canonical_issue_status
+from app.models.pm.issue import STORED_TASK_TYPES, canonical_issue_status, canonical_issue_type
 from app.services.pm.issue_service import assignee_display_name
 from app.models.pm.reports import (
     PersonBreakdown, ProjectBreakdown, ReportStats, WorkItem,
@@ -133,7 +133,7 @@ async def aggregate_period(
                 if doc.get("type") == "SUB_TASK" and parent and parent.get("title")
                 else doc["title"]
             ),
-            type=doc["type"],
+            type=canonical_issue_type(doc["type"]),
             project_id=str(proj["_id"]),
             project_name=proj["name"],
             org_name=org["name"] if org else None,
@@ -161,8 +161,9 @@ async def aggregate_period(
     # 업무현황과 동일한 기준: TASK/SUB_TASK 타입만 집계
     # 시작일 또는 마감일이 기간 내에 있는 이슈 + 날짜 무관 진행 중 이슈
     _in_range = {"$gte": start_dt, "$lte": end_dt}
+    report_types = [*STORED_TASK_TYPES, "SUB_TASK"]
     query = {
-        "type": {"$in": ["TASK", "SUB_TASK"]},
+        "type": {"$in": report_types},
         "$or": [
             {"start_date": _in_range},
             {"due_date":   _in_range},
@@ -173,7 +174,7 @@ async def aggregate_period(
     if monthly_actuals:
         cutoff = min(now, end_dt)
         docs = await issues_col.find({
-            "type": {"$in": ["TASK", "SUB_TASK"]},
+            "type": {"$in": report_types},
             "$or": [{"created_at": {"$lte": cutoff}}, {"created_at": {"$exists": False}}],
         }).sort("number", 1).to_list(None)
         history_col = MongoClientManager.get_pm_issue_history_collection()
@@ -228,7 +229,7 @@ async def aggregate_period(
     if next_start_dt and next_end_dt:
         existing_ids = {i.issue_id for i in all_items}
         uq = {
-            "type": "TASK",
+            "type": {"$in": STORED_TASK_TYPES},
             "status": {"$in": ["TODO", "BACKLOG"]},
             "$or": [
                 {"start_date": {"$gte": next_start_dt, "$lte": next_end_dt}},
@@ -236,7 +237,7 @@ async def aggregate_period(
             ],
         }
         if monthly_actuals:
-            udocs = [doc for doc in monthly_candidates if doc.get("type") == "TASK"
+            udocs = [doc for doc in monthly_candidates if doc.get("type") in STORED_TASK_TYPES
                      and doc.get("status") in {"TODO", "BACKLOG"}
                      and any(next_start_dt <= aware(doc.get(field)) <= next_end_dt
                              for field in ("start_date", "due_date") if doc.get(field))]

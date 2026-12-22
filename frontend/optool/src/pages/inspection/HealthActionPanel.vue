@@ -38,7 +38,7 @@
       <div class="action-content">
         <div class="action-byline">
           <span class="action-status" :class="{ resolved: action.isResolved }">{{
-            action.isResolved ? '조치 완료' : '조치 중'
+            actionStates[savedActionStatus(action.isResolved)].label
           }}</span
           ><span>{{ action.actor }}</span
           ><time>{{ displayDate(action.updatedAt || action.createdAt) }}</time>
@@ -81,58 +81,35 @@
     </div>
     <div v-if="editing" class="action-editor">
       <div class="action-editor-heading">
-        <strong>{{ action ? '조치 수정' : '조치 등록' }}</strong
-        ><q-toggle v-model="form.isResolved" label="조치 완료" dense size="sm" :disable="saving" />
-      </div>
-      <q-input
-        v-model="form.memo"
-        type="textarea"
-        outlined
-        autogrow
-        @paste="onMemoPaste"
-        label="조치 내용"
-        placeholder="확인한 내용과 수행한 조치를 작성해 주세요."
-        hint="이미지를 붙여넣으면 아래 증빙 이미지에 추가됩니다."
-        :disable="saving || processingImages"
-      />
-      <div class="action-upload">
-        <q-btn
-          flat
+        <strong>{{ action ? '조치 수정' : '조치 등록' }}</strong>
+        <q-btn-toggle
+          v-model="form.isResolved"
+          aria-label="조치 상태"
+          unelevated
           dense
           no-caps
-          icon="add_photo_alternate"
-          label="증빙 이미지 추가"
-          color="primary"
-          :disable="saving || processingImages"
-          @click="triggerImgInput"
-        />
-        <input
-          ref="imgInput"
-          type="file"
-          accept="image/png,image/jpeg,image/webp,image/gif,image/bmp"
-          multiple
-          class="hidden"
-          @change="onImgChange"
+          toggle-color="primary"
+          :disable="saving"
+          :options="actionOptions"
         />
       </div>
-      <div v-if="form.images.length" class="action-images">
-        <div v-for="(img, i) in form.images" :key="i" class="img-wrap">
-          <q-img :src="img" class="action-thumb" fit="cover" />
-          <q-btn
-            round
-            dense
-            unelevated
-            icon="close"
-            size="xs"
-            color="white"
-            text-color="grey-8"
-            class="img-remove"
-            :aria-label="`증빙 이미지 ${i + 1} 삭제`"
-            :disable="saving || processingImages"
-            @click="removeImg(i)"
-          />
-        </div>
-      </div>
+      <ActionEvidenceInput
+        v-model="form.images"
+        v-model:reading="processingImages"
+        :disabled="saving"
+        allow-bmp
+      >
+        <q-input
+          v-model="form.memo"
+          type="textarea"
+          outlined
+          autogrow
+          :label="form.isResolved ? '조치 내용 (필수)' : '조치 내용'"
+          :aria-required="form.isResolved === true"
+          placeholder="확인한 내용과 수행한 조치를 작성해 주세요."
+          :disable="saving"
+        />
+      </ActionEvidenceInput>
       <div class="action-editor-footer">
         <q-btn flat no-caps label="취소" :disable="saving || processingImages" @click="cancelEdit" /><q-btn
           unelevated
@@ -140,6 +117,7 @@
           color="primary"
           label="저장"
           @click="save"
+          :disable="needsMemo"
           :loading="saving || processingImages"
         />
       </div>
@@ -156,44 +134,43 @@ import { ref, computed, onBeforeUnmount, watch } from 'vue';
 import { useQuasar } from 'quasar';
 import { api } from 'boot/axios';
 import { useAuthStore } from 'stores/auth';
+import ActionEvidenceInput from 'src/components/inspection/ActionEvidenceInput.vue';
 import InspectionImagePreview from 'src/components/inspection/InspectionImagePreview.vue';
+import type { ReportAction } from 'src/services/inspectionReports';
+import { actionOptions, actionStates, savedActionStatus } from 'src/utils/inspectionResources';
 
-interface ActionOut {
-  id: string;
+const props = defineProps<{
   reportId: string;
   hostName: string;
-  memo: string;
-  images: string[];
-  actor: string;
-  createdAt: string | null;
-  updatedAt: string | null;
-  isResolved: boolean;
-}
-
-const props = defineProps<{ reportId: string; hostName: string }>();
+  initialAction?: ReportAction | null;
+}>();
+const emit = defineEmits<{ changed: [] }>();
 
 const $q = useQuasar();
 const auth = useAuthStore();
 const isInternal = computed(() => auth.me?.isInternal !== false);
-const action = ref<ActionOut | null>(null);
+const action = ref<ReportAction | null>(null);
 const editing = ref(false);
 const saving = ref(false);
-const imageLoads = ref(0);
-const processingImages = computed(() => imageLoads.value > 0);
+const processingImages = ref(false);
 const deleting = ref(false);
 const loading = ref(false),
   loadError = ref(false);
 let request = 0;
-const imgInput = ref<HTMLInputElement | null>(null);
 
-const form = ref({ memo: '', images: [] as string[], isResolved: true });
+const form = ref<Pick<ReportAction, 'memo' | 'images' | 'isResolved'>>({
+  memo: '', images: [], isResolved: true,
+});
+const needsMemo = computed(() => form.value.isResolved === true && !form.value.memo.trim());
 
 const previewDialog = ref(false);
 const previewImg = ref('');
 
-function displayDate(value: string | null) {
+function displayDate(value?: string | null) {
   if (!value) return '';
-  const date = new Date(value);
+  // The health action API formats UTC timestamps without a zone.
+  const utcTime = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(value);
+  const date = new Date(utcTime ? value.replace(' ', 'T') + 'Z' : value);
   return Number.isNaN(date.getTime())
     ? value
     : new Intl.DateTimeFormat('sv-SE', {
@@ -204,11 +181,18 @@ function displayDate(value: string | null) {
 }
 async function load() {
   const token = ++request;
+  // Asset history already supplies this one action, including its evidence.
+  if (props.initialAction) {
+    action.value = props.initialAction;
+    loading.value = false;
+    loadError.value = false;
+    return;
+  }
   loading.value = true;
   loadError.value = false;
   action.value = null;
   try {
-    const res = await api.get<ActionOut[]>(`/health-reports/${props.reportId}/actions`);
+    const res = await api.get<ReportAction[]>(`/health-reports/${props.reportId}/actions`);
     if (token === request)
       action.value = res.data.find((a) => a.hostName === props.hostName) ?? null;
   } catch {
@@ -236,15 +220,16 @@ function cancelEdit() {
 }
 
 async function save() {
-  if (processingImages.value) return;
+  if (processingImages.value || saving.value || needsMemo.value) return;
   saving.value = true;
   try {
-    const res = await api.post<ActionOut>(
+    const res = await api.post<ReportAction>(
       `/health-reports/${props.reportId}/actions/${encodeURIComponent(props.hostName)}`,
-      form.value,
+      { memo: form.value.memo, images: form.value.images, is_resolved: form.value.isResolved },
     );
     action.value = res.data;
     editing.value = false;
+    emit('changed');
     $q.notify({ type: 'positive', message: '조치 내역이 저장되었습니다.' });
   } catch {
     $q.notify({ type: 'negative', message: '저장에 실패했습니다.' });
@@ -267,6 +252,7 @@ function confirmDelete() {
           `/health-reports/${props.reportId}/actions/${encodeURIComponent(props.hostName)}`,
         );
         action.value = null;
+        emit('changed');
         $q.notify({ type: 'positive', message: '삭제되었습니다.' });
       } catch {
         $q.notify({ type: 'negative', message: '삭제에 실패했습니다.' });
@@ -277,81 +263,12 @@ function confirmDelete() {
   });
 }
 
-function triggerImgInput() {
-  imgInput.value?.click();
-}
-
-async function onImgChange(e: Event) {
-  const input = e.target as HTMLInputElement;
-  const files = Array.from(input.files ?? []);
-  input.value = '';
-  await addImages(files);
-}
-
-function onMemoPaste(event: ClipboardEvent) {
-  const clipboard = event.clipboardData;
-  if (!clipboard) return;
-  const itemFiles = Array.from(clipboard.items)
-    .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
-    .map((item) => item.getAsFile())
-    .filter((file): file is File => file !== null);
-  const files = itemFiles.length
-    ? itemFiles
-    : Array.from(clipboard.files).filter((file) => file.type.startsWith('image/'));
-  if (!files.length) return;
-  event.preventDefault();
-  void addImages(files);
-}
-
-const acceptedImageTypes = new Set([
-  'image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/bmp',
-]);
-
-async function addImages(files: File[]) {
-  imageLoads.value += 1;
-  try {
-    for (const file of files) {
-      if (!acceptedImageTypes.has(file.type)) {
-        $q.notify({ type: 'warning', message: `${file.name || '붙여넣은 이미지'}: 지원하지 않는 이미지 형식입니다.` });
-        continue;
-      }
-      if (file.size > 3 * 1024 * 1024) {
-        $q.notify({ type: 'warning', message: `${file.name || '붙여넣은 이미지'}: 3MB 이하 이미지만 업로드 가능합니다.` });
-        continue;
-      }
-      try {
-        form.value.images.push(await toBase64(file));
-      } catch {
-        $q.notify({ type: 'negative', message: `${file.name || '붙여넣은 이미지'}: 이미지를 읽지 못했습니다.` });
-      }
-    }
-  } finally {
-    imageLoads.value -= 1;
-  }
-}
-
-function toBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as string);
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
-}
-
-function removeImg(i: number) {
-  form.value.images.splice(i, 1);
-}
-
 watch(() => [props.reportId, props.hostName], load, { immediate: true });
 onBeforeUnmount(() => {
   ++request;
 });
 </script>
 <style scoped>
-.hidden {
-  display: none;
-}
 .action-panel {
   color: #25364a;
 }
@@ -460,15 +377,6 @@ button.action-thumb:focus-visible {
   border-radius: 4px;
   font-size: 10px;
 }
-.img-wrap {
-  position: relative;
-}
-.img-remove {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  box-shadow: 0 1px 5px #0002;
-}
 .action-feedback {
   padding: 28px 20px;
   display: flex;
@@ -484,6 +392,7 @@ button.action-thumb:focus-visible {
 }
 .action-editor-heading {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -493,16 +402,18 @@ button.action-thumb:focus-visible {
 .action-editor-heading strong {
   font-weight: 500;
 }
+.action-editor-heading :deep(.q-btn) {
+  font-size: 12px;
+  padding: 6px 10px;
+}
+.action-editor-heading :deep(.q-btn-toggle) {
+  border: 1px solid #c9d0db;
+  border-radius: 7px;
+}
 .action-editor :deep(textarea) {
   min-height: 104px;
   font-size: 14px;
   line-height: 1.8;
-}
-.action-upload {
-  margin: 14px 0;
-}
-.action-upload .q-btn {
-  font-size: 12px;
 }
 .action-editor-footer {
   display: flex;

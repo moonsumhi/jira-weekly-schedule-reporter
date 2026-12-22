@@ -619,27 +619,31 @@
     />
 
     <IssueDetailDialog
-      v-model="detailDialog.open"
+      routed
+      :model-value="!!detailIssue"
       :key="`detail:${filterScopeKey}`"
       :project-id="projectId"
       :project-key="project?.key ?? ''"
-      :issue="detailDialog.issue"
+      :issue="detailIssue"
+      :initial-comment-id="commentId"
+      @navigate="navigateDetail"
       @add-child="openEpicChildIssue"
       @updated="onIssueUpdated"
       @deleted="onIssueDeleted"
-      @update:model-value="!$event && loadIssues()"
+      @update:model-value="!$event && closeDetail()"
     />
   </q-page>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, reactive, onBeforeUnmount, nextTick } from 'vue'
+import { ref, computed, watch, reactive, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import draggable from 'vuedraggable'
 import {
   listIssues,
   ISSUE_STATUSES, STATUS_LABEL, STATUS_COLOR,
-  TYPE_ICON, TYPE_COLOR, PRIORITY_ICON, PRIORITY_COLOR, PRIORITY_LABEL,
+  TYPE_ICON, TYPE_COLOR, TYPE_LABEL, ISSUE_TYPE_OPTIONS as typeOptions,
+  PRIORITY_ICON, PRIORITY_COLOR, PRIORITY_LABEL,
   type Issue, type IssueStatus, type IssuePriority, type IssueType,
 } from 'src/services/pm/issue'
 import { getProject, listProjectMembers, type Project, type ProjectMember } from 'src/services/pm/project'
@@ -647,6 +651,7 @@ import IssueFormDialog from './components/IssueFormDialog.vue'
 import IssueTags from './components/IssueTags.vue'
 import { indexIssueTags } from 'src/utils/pm/issueTags'
 import IssueDetailDialog from './components/IssueDetailDialog.vue'
+import { useProjectIssueDialog } from 'src/composables/useProjectIssueDialog'
 import { getErrorMessage } from 'src/utils/http/error'
 import { useAuthStore } from 'src/stores/auth'
 import { backlogFilterKey, defaultBacklogFilters, hasBacklogFilters, matchesBacklogIssue, readBacklogFilters, writeBacklogFilters, type BacklogFilters } from 'src/utils/pm/backlogState'
@@ -672,7 +677,7 @@ let dataRequest = 0
 
 const collapsed = ref(new Set<string>())
 const createDialog = ref({ open: false, epicId: null as string | null })
-const detailDialog = ref({ open: false, issue: null as Issue | null })
+const { detailIssue, commentId, openDetail, navigateDetail, closeDetail } = useProjectIssueDialog(loadIssues)
 
 // ── 필터 ──────────────────────────────────────────────────────────────
 const filterSearch    = ref('')
@@ -928,20 +933,12 @@ const _epicMains = (epicId: unknown): Issue[] => orderedMainsByEpic[String(epicI
 const _subsByMain = (mainId: unknown): Issue[] => orderedSubsByMain[String(mainId)] ?? []
 
 // ── 옵션 목록 ─────────────────────────────────────────────────────────
-const TYPE_LABEL: Record<IssueType, string> = {
-  EPIC: 'Epic', STORY: 'Story', TASK: 'Task', BUG: 'Bug', SUB_TASK: 'Sub-task',
-}
 
 const statusOptions   = ISSUE_STATUSES.map(s => ({ label: STATUS_LABEL[s], value: s }))
 const priorityOptions = [
   { label: '최고', value: 'HIGHEST' as IssuePriority }, { label: '높음', value: 'HIGH' as IssuePriority },
   { label: '보통', value: 'MEDIUM' as IssuePriority  }, { label: '낮음', value: 'LOW' as IssuePriority  },
   { label: '최저', value: 'LOWEST' as IssuePriority  },
-]
-const typeOptions = [
-  { label: 'Epic',     value: 'EPIC'     as IssueType }, { label: 'Story', value: 'STORY'    as IssueType },
-  { label: 'Task',     value: 'TASK'     as IssueType }, { label: 'Bug',   value: 'BUG'      as IssueType },
-  { label: 'Sub-task', value: 'SUB_TASK' as IssueType },
 ]
 
 const memberOptions = computed(() => {
@@ -988,7 +985,6 @@ watch([projectId, userId], () => {
   loadError.value = ''
   collapsed.value = new Set()
   createDialog.value = { open: false, epicId: null }
-  detailDialog.value = { open: false, issue: null }
   const saved = readBacklogFilters(userId.value, projectId.value, localStorage)
   if (linkedTag.value) applyTagLink(linkedTag.value)
   else {
@@ -1003,16 +999,15 @@ watch([projectId, userId], () => {
 
 onBeforeUnmount(() => { ++dataRequest })
 
-function openDetail(issue: Issue) { detailDialog.value = { open: true, issue } }
-
 function openCreateIssue(epicId: string | null = null) {
   createDialog.value = { open: true, epicId }
 }
 
 function openEpicChildIssue(epicId: string) {
-  detailDialog.value.open = false
-  createDialog.value = { open: false, epicId }
-  void nextTick(() => { createDialog.value.open = true })
+  watch(detailIssue, issue => {
+    if (!issue) openCreateIssue(epicId)
+  }, { once: true, flush: 'post' })
+  closeDetail()
 }
 
 function onIssueCreated(issue: Issue) {

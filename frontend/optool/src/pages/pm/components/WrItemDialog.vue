@@ -352,7 +352,7 @@ import { addManualItem, updateManualItem, type ManualItem, type ManualItemCreate
 import { listPmUsers } from 'src/services/pm/users'
 import { getErrorMessage } from 'src/utils/http/error'
 import MarkdownEditor from 'src/components/MarkdownEditor.vue'
-import { attendanceRemaining, validAttendanceDays } from 'src/utils/reportAttendance'
+import { attendanceNote, attendanceRemaining, validAttendanceDays } from 'src/utils/reportAttendance'
 
 const $q = useQuasar()
 
@@ -472,7 +472,7 @@ watch(() => props.modelValue, (open) => {
     owner:               props.item.owner,
     include_in_report:   props.item.includeInReport,
     category:            props.item.category,
-    content:             props.item.content,
+    content:             props.section === 'ATTENDANCE' ? attendanceNote(props.item.content) : props.item.content,
     agenda_status:       props.item.agendaStatus,
     item_type:           props.item.itemType,
     impact:              props.item.impact,
@@ -503,7 +503,6 @@ async function save() {
   if (form.value.owner)              payload.owner = form.value.owner
   if (!form.value.include_in_report) payload.include_in_report = false
   if (form.value.category)           payload.category = form.value.category
-  if (form.value.content)            payload.content = form.value.content
   if (form.value.agenda_status)      payload.agenda_status = form.value.agenda_status
   if (form.value.item_type)          payload.item_type = form.value.item_type
   if (form.value.impact)             payload.impact = form.value.impact
@@ -518,6 +517,9 @@ async function save() {
     payload.category = form.value.category?.trim() || null
     payload.item_type = form.value.item_type?.trim() || null
     payload.action_plan = remainingDays.value
+    payload.content = attendanceNote(form.value.content)
+  } else if (form.value.content) {
+    payload.content = form.value.content
   }
 
   saving.value = true

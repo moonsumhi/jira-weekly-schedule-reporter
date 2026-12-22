@@ -129,7 +129,7 @@ class ReportActionEdit(Version):
     action_token: str | None = Field(default=None, max_length=64)
     memo: str = Field(default='', max_length=10000)
     images: list[str] = Field(default_factory=list)
-    is_resolved: bool = False
+    is_resolved: bool | None = False
 
 
 @router.get('/options')

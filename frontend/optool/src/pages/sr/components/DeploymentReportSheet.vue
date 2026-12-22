@@ -1,5 +1,5 @@
 <template>
-  <article class="deployment-sheet" :aria-label="report.filename">
+  <article class="deployment-sheet" :data-kind="report.kind" :aria-label="report.filename">
     <section v-for="(page, index) in report.pages" :key="index" class="paper">
       <template v-for="(part, i) in page" :key="i">
         <h2 v-if="part.type === 'title'">{{ part.text }}</h2>
@@ -44,12 +44,14 @@
                       </div>
                     </template>
                     <template v-else>{{ cell }}</template>
-                    <img
-                      v-for="(src, j) in part.images?.[r]?.[c]"
-                      :key="src"
-                      :src="src"
-                      :alt="(c ? '작업 후' : '작업 전') + ' 사진 ' + (j + 1)"
-                    />
+                    <template v-if="!draft || !part.edits?.[r]?.[c]">
+                      <img
+                        v-for="(src, j) in part.images?.[r]?.[c]"
+                        :key="src"
+                        :src="src"
+                        :alt="(c ? '작업 후' : '작업 전') + ' 사진 ' + (j + 1)"
+                      />
+                    </template>
                   </component>
                 </template>
               </tr>
@@ -309,6 +311,20 @@ td.prose {
     margin: 0;
     break-before: page;
   }
+  .deployment-sheet[data-kind='RESULT'] {
+    page: deployment-result;
+    .paper {
+      // Repeat the inset even when a long service table spans several printed pages.
+      padding: 20mm 15mm;
+      box-decoration-break: clone;
+    }
+    .comparison {
+      break-inside: avoid;
+    }
+    .stamp {
+      display: none;
+    }
+  }
   h2 {
     font-size: 20pt;
   }
@@ -341,6 +357,10 @@ td.prose {
   @page {
     size: A4;
     margin: 20mm 15mm;
+  }
+  /* Leave no page margin for the browser's title and URL on result reports. */
+  @page deployment-result {
+    margin: 0;
   }
   body:has(> .deployment-print) {
     overflow: visible !important;

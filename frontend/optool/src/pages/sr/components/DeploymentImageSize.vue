@@ -2,7 +2,7 @@
   <q-dialog v-model="open" aria-labelledby="plan-image-size-title" @hide="emit('close')">
     <q-card class="image-size">
       <header>
-        <h3 id="plan-image-size-title">이미지 크기 조절</h3>
+        <h3 id="plan-image-size-title">이미지 편집</h3>
         <q-btn flat round dense icon="close" aria-label="닫기" v-close-popup />
       </header>
       <div class="preview">
@@ -40,6 +40,15 @@
         </div>
       </div>
       <footer>
+        <q-btn
+          flat
+          dense
+          color="negative"
+          icon="delete_outline"
+          label="삭제"
+          aria-label="이미지 삭제"
+          @click="remove"
+        />
         <q-btn flat dense icon="restart_alt" label="자동 맞춤" @click="width = null" />
         <q-space />
         <q-btn flat label="취소" v-close-popup />
@@ -61,6 +70,10 @@ const width = ref(initial);
 
 function apply() {
   if (width.value !== initial) props.target.apply(width.value);
+  open.value = false;
+}
+function remove() {
+  props.target.remove();
   open.value = false;
 }
 </script>
@@ -140,6 +153,7 @@ input {
 }
 footer {
   padding: 12px 16px;
+  flex-wrap: wrap;
   border-top: 1px solid var(--bo-border);
   :deep(.q-icon) {
     font-size: 18px;

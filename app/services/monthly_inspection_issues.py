@@ -15,6 +15,12 @@ def _action_note(value):
     return text
 
 
+def _action_status(action):
+    if not action or action.get('is_resolved', True) is None:
+        return 'unregistered'
+    return 'resolved' if action.get('is_resolved', True) else 'pending'
+
+
 def summarize_inspection(doc):
     snapshot = doc.get('snapshot') or {}
     thresholds = snapshot.get('thresholds') or {}
@@ -39,7 +45,8 @@ def summarize_inspection(doc):
                 findings.append({'label': label, 'level': 'danger' if finding.get('level') == 'danger' else 'warning'})
         action = server.get('action') or None
         source_note = _action_note(server.get('action_items'))
-        pending = bool((action and action.get('is_resolved') is False) or (not action and source_note))
+        status = _action_status(action)
+        pending = status != 'resolved' and bool(action or source_note)
         if not findings and not pending:
             continue
         severity = ('danger' if any(item['level'] == 'danger' for item in findings) else
@@ -49,7 +56,7 @@ def summarize_inspection(doc):
             'key': str(server.get('key') or f'server-{index}'),
             'host_name': (server.get('asset') or {}).get('name') or server.get('host_name') or '이름 없음',
             'ip': server.get('ip') or '', 'severity': severity, 'findings': findings,
-            'action_status': 'resolved' if action and action.get('is_resolved') is True else 'pending' if action else 'unregistered',
+            'action_status': status,
             'source_note': source_note, 'action_memo': str((action or {}).get('memo') or '').strip(),
         })
     for index, asset in enumerate(snapshot.get('missing_asset_resources') or []):
@@ -58,11 +65,11 @@ def summarize_inspection(doc):
                        'findings': [{'label': '점검 데이터가 없는 작업 대상 서버', 'level': 'missing'}],
                        'action_status': 'unregistered', 'source_note': '', 'action_memo': ''})
     for index, action in enumerate(snapshot.get('unmatched_actions') or []):
-        if action.get('is_resolved') is not False:
+        if _action_status(action) == 'resolved':
             continue
         issues.append({'key': f"unmatched-{action.get('id') or index}", 'host_name': action.get('host_name') or '이름 없음',
                        'ip': '', 'severity': 'action', 'findings': [{'label': '대상 서버 확인 필요', 'level': 'warning'}],
-                       'action_status': 'pending', 'source_note': '', 'action_memo': str(action.get('memo') or '').strip()})
+                       'action_status': _action_status(action), 'source_note': '', 'action_memo': str(action.get('memo') or '').strip()})
     ranks = {'danger': 0, 'warning': 1, 'missing': 2, 'action': 3}
     issues.sort(key=lambda item: ranks[item['severity']])
 

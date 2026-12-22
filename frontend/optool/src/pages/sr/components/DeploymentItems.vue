@@ -6,7 +6,7 @@
       dense
       outlined
       v-model="filter"
-      placeholder="SR 번호 또는 제목 검색"
+      :placeholder="searchPlaceholder"
       aria-label="배포 대상 검색"
       @update:model-value="remember"
     >
@@ -226,43 +226,28 @@
     <q-card class="deployment-dialog sr-picker" style="width: 760px">
       <q-card-section>
         <div class="text-h6">{{ roundName(round.id) }} · SR 편성</div>
-        <div class="picker-search">
-          <q-field v-model="search" outlined dense clearable>
-            <template #prepend><q-icon name="search" /></template>
-            <template #control="{ id }">
-              <input
-                :id="id"
-                class="q-field__input self-center"
-                :value="search"
-                :placeholder="
-                  review ? '확인 대상에서 번호 또는 제목 검색' : 'SR 번호 또는 제목 검색'
-                "
-                aria-label="SR 번호·제목"
-                maxlength="200"
-                @input="syncSearchInput"
-              />
-            </template>
-          </q-field>
-          <q-toggle v-model="review" label="별도 확인 대상" />
-        </div>
-        <div class="picker-hint" role="status">
-          <template v-if="review"
-            >최종 완료 후 미배포 또는 배포 일시가 맞지 않는 요청입니다.</template
-          >
-          <template v-else>이미 편성된 SR은 목록에서 제외됩니다.</template>
-        </div>
+        <q-field v-model="search" class="picker-search" outlined dense clearable>
+          <template #prepend><q-icon name="search" /></template>
+          <template #control="{ id }">
+            <input
+              :id="id"
+              class="q-field__input self-center"
+              :value="search"
+              :placeholder="searchPlaceholder"
+              :aria-label="searchPlaceholder"
+              maxlength="200"
+              @input="syncSearchInput"
+            />
+          </template>
+        </q-field>
+        <div class="picker-hint">이미 편성된 SR은 목록에서 제외됩니다.</div>
         <q-linear-progress v-if="loading" class="picker-progress" size="2px" indeterminate />
       </q-card-section>
       <q-list ref="pickerList" separator class="scroll picker-list" :aria-busy="loading">
         <q-item v-for="c in candidates" :key="c.srId">
-          <q-item-section side
-            ><q-checkbox
-              v-model="ids"
-              :val="c.srId"
-              :aria-label="c.srNo"
-              :aria-describedby="!authorized(c) ? 'restriction-' + c.srId : undefined"
-              :disable="!authorized(c) && !ids.includes(c.srId)"
-          /></q-item-section>
+          <q-item-section side>
+            <q-checkbox v-model="ids" :val="c.srId" :aria-label="c.srNo" />
+          </q-item-section>
           <q-item-section>
             <q-item-label
               ><router-link :to="'/pm/sr/' + c.srId">{{ c.srNo }}</router-link> ·
@@ -270,24 +255,21 @@
             >
             <q-item-label caption>
               {{
-                [c.system, c.assignee || '미배정', SR_STATUS_LABEL[c.status]]
+                [
+                  c.system,
+                  c.requesterName && `요청자 ${c.requesterName}`,
+                  `담당자 ${c.assignee || '미배정'}`,
+                  SR_STATUS_LABEL[c.status],
+                ]
                   .filter(Boolean)
                   .join(' · ')
               }}
             </q-item-label>
-            <q-item-label
-              v-if="!authorized(c)"
-              :id="'restriction-' + c.srId"
-              caption
-              class="picker-reason"
-            >
-              본인 담당 SR만 편성할 수 있습니다.
-            </q-item-label>
           </q-item-section>
-          <q-item-section side
-            >희망 {{ c.desired || '미지정'
-            }}<span v-if="late(c)" class="text-negative">희망일 초과</span></q-item-section
-          >
+          <q-item-section side class="candidate-due" :class="{ 'text-negative': late(c) }">
+            <span>{{ late(c) ? '희망 완료일 초과' : '희망 완료일' }}</span>
+            <span>{{ c.desired || '—' }}</span>
+          </q-item-section>
         </q-item>
         <q-item v-if="!candidates.length && !loading" class="picker-empty">
           <q-item-section>{{
@@ -304,14 +286,8 @@
         />
       </q-list>
       <q-card-actions align="right">
-        <div class="picker-count">
-          <span
-            >{{ ids.length }}건 선택 · 대상 {{ round.count }} →
-            {{ round.count + ids.length }}건</span
-          >
-          <q-btn v-if="ids.length" flat dense label="선택 해제" @click="ids = []" />
-        </div>
-        <q-space /><q-btn flat label="닫기" v-close-popup /><q-btn
+        <q-btn flat label="닫기" v-close-popup />
+        <q-btn
           color="primary"
           unelevated
           label="편성 저장"
@@ -435,6 +411,7 @@ const emit = defineEmits<{
 const auth = useAuthStore(),
   q = useQuasar();
 const targets = computed(() => visibleTargets(props.round));
+const searchPlaceholder = 'SR 번호·제목·요청자·담당자 검색';
 const filter = ref(''),
   storageKey = 'deploy-filter-' + props.round.id;
 function remember() {
@@ -443,11 +420,13 @@ function remember() {
     '',
   );
 }
-const rows = computed(() =>
-  targets.value.filter((r) =>
-    (r.srNo + ' ' + r.title).toLowerCase().includes(filter.value.trim().toLowerCase()),
-  ),
-);
+const rows = computed(() => {
+  const text = filter.value.trim().toLowerCase();
+  if (!text) return targets.value;
+  return targets.value.filter((r) =>
+    [r.srNo, r.title, r.requesterName, r.assignee].join(' ').toLowerCase().includes(text),
+  );
+});
 const future = computed(() =>
   props.rounds
     .filter((r) => r.id > props.round.id && r.phase === 'DRAFT')
@@ -520,7 +499,6 @@ function note(r: Target, kind: Kind) {
 }
 const picker = ref(false),
   search = ref<string | null>(''),
-  review = ref(false),
   loading = ref(false),
   more = ref(false);
 const pickerList = ref<QList>();
@@ -533,10 +511,9 @@ function syncSearchInput(event: Event) {
 }
 const keyword = computed(() => search.value?.trim() || '');
 let request: AbortController;
-watch([picker, review, keyword], ([open, checking, text], [wasOpen, wasChecking], onCleanup) => {
+watch([picker, keyword], ([open, text], [wasOpen], onCleanup) => {
   if (!open) return;
-  const sameList = wasOpen && checking === wasChecking;
-  if (!sameList) {
+  if (!wasOpen) {
     candidates.value = [];
     more.value = false;
   }
@@ -544,7 +521,7 @@ watch([picker, review, keyword], ([open, checking, text], [wasOpen, wasChecking]
   const controller = new AbortController();
   request = controller;
   let timer: number | undefined;
-  if (sameList && text) timer = window.setTimeout(() => void load(), 180);
+  if (wasOpen && text) timer = window.setTimeout(() => void load(), 180);
   else void load();
   onCleanup(() => {
     window.clearTimeout(timer);
@@ -558,7 +535,6 @@ async function load(append = false) {
     const { data } = await api.get<{ items: Candidate[]; more: boolean }>(url + '/candidates', {
       params: {
         search: keyword.value,
-        review: review.value,
         offset: append ? candidates.value.length : 0,
       },
       signal,
@@ -581,7 +557,6 @@ async function load(append = false) {
 function begin(selected: string[]) {
   ids.value = [...selected];
   search.value = '';
-  review.value = false;
   picker.value = true;
 }
 onMounted(() => {
@@ -689,17 +664,7 @@ function resume(r: Target) {
     flex: none;
   }
 }
-.picker-count {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 32px;
-}
 .picker-search {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 12px;
   margin-top: 14px;
 }
 .picker-hint {
@@ -730,18 +695,15 @@ function resume(r: Target) {
   text-align: center;
   color: var(--bo-muted);
 }
-.picker-reason {
-  color: var(--bo-warning);
+.candidate-due {
+  white-space: nowrap;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.candidate-due span:last-child {
+  font-weight: 600;
 }
 @media (max-width: 560px) {
-  .picker-count {
-    flex-basis: 100%;
-    justify-content: space-between;
-  }
-  .picker-search {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 4px;
-  }
   .picker-list :deep(.q-item) {
     flex-wrap: wrap;
     padding-inline: 12px;

@@ -192,7 +192,7 @@
                 flat bordered
                 class="issue-card cursor-pointer"
                 :data-id="(el as Issue).id"
-                @click="openIssueDetail(el as Issue)"
+                @click="openDetail(el as Issue)"
               >
                 <q-card-section class="issue-card-section">
                   <div class="row items-center no-wrap issue-meta">
@@ -217,7 +217,7 @@
                       v-for="sub in (el as Issue).subtasks"
                       :key="(sub as SubtaskSummary).id"
                       class="subtask-row row items-center q-gutter-xs no-wrap"
-                      @click.stop="openSubtaskDetail((sub as SubtaskSummary).id)"
+                      @click.stop="openDetail((sub as SubtaskSummary).id)"
                     >
                       <q-icon
                         name="circle"
@@ -253,27 +253,30 @@
 
     <!-- 이슈 상세 다이얼로그 -->
     <IssueDetailDialog
-      v-model="detailDialog.open"
+      routed
+      :model-value="!!detailIssue"
       :project-id="projectId"
       :project-key="project?.key ?? ''"
-      :issue="detailDialog.issue"
-      :initial-comment-id="detailDialog.commentId"
+      :issue="detailIssue"
+      :initial-comment-id="commentId"
+      @navigate="navigateDetail"
       @updated="onIssueUpdated"
       @deleted="onIssueDeleted"
-      @update:model-value="!$event && loadBoard()"
+      @update:model-value="!$event && closeDetail()"
     />
   </q-page>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Notify, Dialog } from 'quasar'
 import draggable from 'vuedraggable'
 import {
-  getBoard, updateIssue, getIssue,
+  getBoard, updateIssue,
   ISSUE_STATUSES, STATUS_LABEL, STATUS_COLOR,
-  TYPE_ICON, TYPE_COLOR, PRIORITY_ICON, PRIORITY_COLOR, PRIORITY_LABEL,
+  TYPE_ICON, TYPE_COLOR, TYPE_LABEL, ISSUE_TYPE_OPTIONS as typeOptions,
+  PRIORITY_ICON, PRIORITY_COLOR, PRIORITY_LABEL,
   type Issue, type IssueStatus, type IssuePriority, type IssueType, type SubtaskSummary,
 } from 'src/services/pm/issue'
 import { getProject, listProjectMembers, type Project, type ProjectMember } from 'src/services/pm/project'
@@ -282,11 +285,12 @@ import IssueFormDialog from './components/IssueFormDialog.vue'
 import IssueTags from './components/IssueTags.vue'
 import { tagLocation } from 'src/utils/pm/issueTags'
 import IssueDetailDialog from './components/IssueDetailDialog.vue'
+import { useProjectIssueDialog } from 'src/composables/useProjectIssueDialog'
 import { getErrorMessage } from 'src/utils/http/error'
 
 const route = useRoute()
 const router = useRouter()
-const projectId = route.params.projectId as string
+const projectId = computed(() => String(route.params.projectId ?? ''))
 
 const visibleStatuses = ref(new Set<IssueStatus>(ISSUE_STATUSES))
 const titleClamp = ref(true)
@@ -297,18 +301,10 @@ const filterType      = ref<IssueType | null>(null)
 const filterAssigneeId = ref<string | null>(null)
 const members = ref<ProjectMember[]>([])
 
-const TYPE_LABEL: Record<IssueType, string> = {
-  EPIC: 'Epic', STORY: 'Story', TASK: 'Task', BUG: 'Bug', SUB_TASK: 'Sub-task',
-}
 const priorityOptions = [
   { label: '최고', value: 'HIGHEST' as IssuePriority }, { label: '높음', value: 'HIGH' as IssuePriority },
   { label: '보통', value: 'MEDIUM' as IssuePriority  }, { label: '낮음', value: 'LOW' as IssuePriority  },
   { label: '최저', value: 'LOWEST' as IssuePriority  },
-]
-const typeOptions = [
-  { label: 'Epic',     value: 'EPIC'     as IssueType }, { label: 'Story', value: 'STORY'    as IssueType },
-  { label: 'Task',     value: 'TASK'     as IssueType }, { label: 'Bug',   value: 'BUG'      as IssueType },
-  { label: 'Sub-task', value: 'SUB_TASK' as IssueType },
 ]
 const memberOptions = computed(() =>
   members.value.map(m => ({ label: m.userName || m.userEmail, value: m.userId }))
@@ -324,13 +320,14 @@ function toggleStatus(status: IssueStatus) {
 const project = ref<Project | null>(null)
 const sprints = ref<Sprint[]>([])
 const selectedSprintId = ref<string | null>(null)
-const board = ref<Record<IssueStatus, Issue[]>>({
-  BACKLOG: [], TODO: [], IN_PROGRESS: [], IMPLEMENTED: [], DONE: [],
-})
+function emptyBoard(): Record<IssueStatus, Issue[]> {
+  return { BACKLOG: [], TODO: [], IN_PROGRESS: [], IMPLEMENTED: [], DONE: [] }
+}
+const board = ref(emptyBoard())
 const loading = ref(false)
 
 const createDialog = ref({ open: false })
-const detailDialog = ref({ open: false, issue: null as Issue | null, commentId: null as string | null })
+const { detailIssue, commentId, openDetail, navigateDetail, closeDetail } = useProjectIssueDialog(loadBoard)
 
 const sprintOptions = computed(() => [
   { label: '전체', value: null },
@@ -357,48 +354,43 @@ const filteredBoard = computed(() => {
   return result
 })
 
-onMounted(async () => {
+watch(projectId, async id => {
+  if (!id) return
   loading.value = true
+  project.value = null
+  sprints.value = []
+  members.value = []
+  selectedSprintId.value = null
+  board.value = emptyBoard()
   try {
-    const [proj, sp, mem] = await Promise.all([getProject(projectId), listSprints(projectId), listProjectMembers(projectId)])
+    const [proj, sp, mem] = await Promise.all([getProject(id), listSprints(id), listProjectMembers(id)])
+    if (id !== projectId.value) return
     project.value = proj
     sprints.value = sp
     members.value = mem
     const active = sp.find(s => s.status === 'ACTIVE')
     if (active) selectedSprintId.value = active.id
     await loadBoard()
-
-    const issueId = route.query.issueId as string | undefined
-    if (issueId) {
-      const commentId = (route.query.commentId as string | undefined) ?? null
-      const found = Object.values(board.value).flat().find(i => i.id === issueId)
-      if (found) {
-        openIssueDetail(found, commentId)
-      } else {
-        // 현재 필터(스프린트 등)에 해당 이슈가 없을 수 있으므로 직접 조회해서 연다.
-        try {
-          const issue = await getIssue(projectId, issueId)
-          openIssueDetail(issue, commentId)
-        } catch { /* 이슈를 찾을 수 없으면 조용히 무시 */ }
-      }
-    }
   } catch (e) {
+    if (id !== projectId.value) return
     Notify.create({ type: 'negative', message: getErrorMessage(e, '로드 실패') })
   } finally {
-    loading.value = false
+    if (id === projectId.value) loading.value = false
   }
-})
+}, { immediate: true })
 
 async function loadBoard() {
+  const id = projectId.value
   try {
-    const data = await getBoard(projectId, selectedSprintId.value ?? undefined)
-    const empty: Record<IssueStatus, Issue[]> = { BACKLOG: [], TODO: [], IN_PROGRESS: [], IMPLEMENTED: [], DONE: [] }
+    const data = await getBoard(id, selectedSprintId.value ?? undefined)
+    if (id !== projectId.value) return
     board.value = {
-      ...empty, ...data,
+      ...emptyBoard(), ...data,
       DONE: [...(data.DONE ?? []), ...(data.IMPLEMENTED ?? [])],
       IMPLEMENTED: [],
     }
   } catch (e) {
+    if (id !== projectId.value) return
     Notify.create({ type: 'negative', message: getErrorMessage(e, '보드 로드 실패') })
   }
 }
@@ -423,7 +415,7 @@ function onDragChange(
     cancel: { label: '취소', flat: true },
     noBackdropDismiss: true, noRouteDismiss: true,
   }).onOk(() => {
-    updateIssue(projectId, issue.id, { status: targetStatus })
+    updateIssue(projectId.value, issue.id, { status: targetStatus })
       .then(() => loadBoard())
       .catch(async (e) => {
         Notify.create({ type: 'negative', message: getErrorMessage(e, '상태 변경 실패') })
@@ -436,19 +428,6 @@ function onDragChange(
 
 function openCreateIssue() {
   createDialog.value.open = true
-}
-
-function openIssueDetail(issue: Issue, commentId: string | null = null) {
-  detailDialog.value = { open: true, issue, commentId }
-}
-
-async function openSubtaskDetail(subtaskId: string) {
-  try {
-    const full = await getIssue(projectId, subtaskId)
-    detailDialog.value = { open: true, issue: full, commentId: null }
-  } catch (e) {
-    Notify.create({ type: 'negative', message: getErrorMessage(e, '하위작업 로드 실패') })
-  }
 }
 
 function onIssueCreated(issue: Issue) {

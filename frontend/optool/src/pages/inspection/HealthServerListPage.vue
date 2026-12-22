@@ -3,7 +3,7 @@
     <header class="resource-header bo-page-heading">
       <div>
         <h1 class="bo-page-title">자원 점검</h1>
-        <p class="bo-page-description">CPU·메모리·디스크 사용량과 점검 결과를 확인합니다.</p>
+        <p class="bo-page-description">서버별 자원 사용량과 점검 결과, 조치 진행 상태를 확인합니다.</p>
       </div>
       <div class="resource-actions bo-page-actions">
         <q-btn
@@ -48,6 +48,7 @@
       aria-label="자원 점검 보기"
     >
       <q-tab name="data" label="점검 결과" />
+      <q-tab name="actions" label="조치 현황" />
       <q-tab name="compare" label="월별 비교" />
     </q-tabs>
     <div class="period-toolbar">
@@ -138,8 +139,8 @@
         :resource="data"
         :active="view === 'compare'"
       />
-      <div v-show="view === 'data'">
-        <div class="target-coverage">
+      <div v-show="view === 'data' || (actionsView && data.source)">
+        <div v-if="!actionsView" class="target-coverage">
           <q-icon name="event_repeat" size="17px" />
           <template v-if="data.items.length"
             ><span
@@ -155,7 +156,7 @@
           }}</span>
         </div>
         <template v-if="rows.length || data.source">
-          <div class="resource-stats" aria-label="확인할 항목 선택">
+          <div v-if="!actionsView" class="resource-stats" aria-label="확인할 항목 선택">
             <button
               v-for="stat in stats"
               :key="stat.key"
@@ -174,12 +175,17 @@
               <p>{{ stat.hint }}</p>
             </button>
           </div>
-          <section class="results-panel">
+          <section class="results-panel" :class="{ 'action-results': actionsView }">
             <div class="results-heading">
               <div>
                 <h2>
-                  서버별 점검 결과 <span>{{ filtered.length }}건</span>
+                  {{ actionsView ? '서버별 조치 현황' : '서버별 점검 결과' }}
+                  <span aria-live="polite">{{ filtered.length }}건</span>
                 </h2>
+                <p v-if="actionsView">
+                  확인할 항목이나 조치 내역이 있는 서버입니다.
+                  {{ canWrite ? '조치 상태를 눌러 변경하거나 내역을 확인하세요.' : '조치 상태를 누르면 내역이 열립니다.' }}
+                </p>
               </div>
               <q-input
                 v-model="search"
@@ -187,11 +193,23 @@
                 dense
                 clearable
                 placeholder="호스트명 / IP / 조치 내용 검색"
+                aria-label="호스트명, IP, 조치 내용 검색"
                 class="resource-search"
                 ><template #prepend><q-icon name="search" size="19px" /></template
               ></q-input>
             </div>
-            <div v-if="filter !== 'all' || search" class="active-filters">
+            <div v-if="actionsView" class="action-filters" role="group" aria-label="조치 상태 필터">
+              <button
+                v-for="option in actionFilters"
+                :key="option.key"
+                type="button"
+                :aria-pressed="actionFilter === option.key"
+                @click="actionFilter = option.key"
+              >
+                {{ option.label }} <strong>{{ option.count }}</strong>
+              </button>
+            </div>
+            <div v-else-if="filter !== 'all' || search" class="active-filters">
               <span v-if="filter !== 'all'">{{ activeFilterLabel }}</span
               ><span v-if="search">검색: {{ search }}</span
               ><q-btn
@@ -203,18 +221,27 @@
                 @click="resetFilters"
               />
             </div>
+            <div v-if="actionsView && !actionRows.length" class="no-actions" role="status">
+              <q-icon name="check_circle_outline" size="26px" />
+              선택한 점검 데이터에 조치 대상 서버가 없습니다.
+            </div>
             <ResourceResultsTable
-              :key="`${data.month}:${data.source?.id}`"
+              v-else
+              :key="`${data.month}:${data.source?.id}:${actionsView}`"
+              :actions-view="actionsView"
               :rows="filtered"
               :can-view-asset="canViewAsset"
               :can-write="canWrite"
               :busy="busy"
+              :saving-action-key="savingActionKey"
               @detail="openDetail"
+              @actions="openDetail($event, 'actions')"
+              @status="changeStatus"
               @mapping="openMapping"
               @reset="resetFilters"
             />
           </section>
-          <p v-if="data.source" class="threshold-note">
+          <p v-if="data.source && !actionsView" class="threshold-note">
             사용량 80% 이상은 주의, 90% 이상은 위험으로 표시합니다. 전월과 같은 항목을 측정한
             경우에만 증감을 표시합니다.
           </p>
@@ -232,7 +259,77 @@
       v-model="detailOpen"
       :record="detailRecord"
       :source-id="detailSourceId"
+      :report-date="detailReportDate"
+      :initial-tab="detailTab"
+      @changed="load(true)"
     />
+    <q-dialog
+      :model-value="!!completion"
+      aria-labelledby="completion-title"
+      no-backdrop-dismiss
+      :persistent="!!savingActionKey || completion?.reading"
+      @update:model-value="completion = null"
+    >
+      <q-card v-if="completion" class="completion-dialog">
+        <q-card-section class="mapping-heading">
+          <div>
+            <h2 id="completion-title">조치 완료</h2>
+            <p>{{ completion.row.name }} · {{ completion.row.ip || 'IP 없음' }}</p>
+          </div>
+          <q-btn
+            flat
+            round
+            dense
+            icon="close"
+            aria-label="조치 완료 창 닫기"
+            :disable="!!savingActionKey || completion.reading"
+            @click="completion = null"
+          />
+        </q-card-section>
+        <q-card-section class="completion-body q-pt-none">
+          <p v-if="completion.row.notes.length" class="completion-reason">
+            <b>확인 사항</b>{{ completion.row.notes.join(' · ') }}
+          </p>
+          <ActionEvidenceInput
+            v-model="completion.images"
+            v-model:reading="completion.reading"
+            :disabled="!!savingActionKey || completion.conflict"
+          >
+            <q-input
+              v-model="completion.memo"
+              type="textarea"
+              outlined
+              autofocus
+              counter
+              rows="4"
+              maxlength="10000"
+              label="조치 내용 (필수)"
+              aria-required="true"
+              stack-label
+              placeholder="어떻게 조치했고 결과가 어땠는지 적어 주세요."
+              :disable="!!savingActionKey"
+            />
+          </ActionEvidenceInput>
+          <p v-if="completion.row.record?.action" class="text-caption q-mt-xs q-mb-none">
+            기존 증빙은 유지되고 새로 첨부한 이미지가 추가됩니다.
+          </p>
+          <q-banner v-if="completion.error" rounded class="bg-red-1 text-negative q-mt-sm" role="alert">
+            {{ completion.error }}
+          </q-banner>
+        </q-card-section>
+        <q-card-actions align="right" class="q-px-md q-pt-none q-pb-md">
+          <q-btn flat label="취소" :disable="!!savingActionKey || completion.reading" @click="completion = null" />
+          <q-btn
+            unelevated
+            color="primary"
+            label="조치 완료 저장"
+            :loading="!!savingActionKey"
+            :disable="busy || completion.reading || completion.conflict || !completion.memo.trim()"
+            @click="saveStatus(completion.row, 'resolved')"
+          />
+        </q-card-actions>
+      </q-card>
+    </q-dialog>
     <q-dialog v-model="mappingOpen" :persistent="mappingBusy">
       <q-card class="resource-mapping-dialog">
         <q-card-section class="mapping-heading"
@@ -285,6 +382,7 @@ import { api } from 'boot/axios';
 import { useAuthStore } from 'src/stores/auth';
 import { thisMonth, inspectionError, type InspectionAsset } from 'src/services/inspection';
 import {
+  changeResourceActionStatus,
   getResourceMonth,
   previewResourceMonth,
   changedMappings,
@@ -294,14 +392,19 @@ import {
 } from 'src/services/inspectionResources';
 import { reportTime, type ResourceServer } from 'src/services/inspectionReports';
 import InspectionMonthPicker from 'src/components/inspection/InspectionMonthPicker.vue';
+import ActionEvidenceInput from 'src/components/inspection/ActionEvidenceInput.vue';
 import ResourceTargetsDialog from 'src/components/inspection/ResourceTargetsDialog.vue';
 import ResourceHostnameDialog from 'src/components/inspection/ResourceHostnameDialog.vue';
 import ResourceExceptionMapping from 'src/components/inspection/ResourceExceptionMapping.vue';
 import ResourceResultsTable from 'src/components/inspection/ResourceResultsTable.vue';
 import ResourceMonthlyComparison from 'src/components/inspection/ResourceMonthlyComparison.vue';
 import {
+  actionStates,
+  resourceActionSummary,
   buildResourceResults,
   matchesResourceResult,
+  type ResourceActionStatus,
+  type ResourceResultRow,
   type ResourceFilter,
 } from 'src/utils/inspectionResources';
 import HealthResourceDetailDialog from './HealthResourceDetailDialog.vue';
@@ -323,13 +426,17 @@ const month = computed({
   },
 });
 const view = computed({
-  get: () => (route.query.tab === 'compare' ? 'compare' : 'data'),
+  get: () => {
+    const tab = route.query.tab;
+    return tab === 'compare' || tab === 'actions' ? tab : 'data';
+  },
   set: (value: string) => {
     void router.replace({
-      query: { ...route.query, tab: value === 'compare' ? 'compare' : undefined },
+      query: { ...route.query, tab: value === 'data' ? undefined : value },
     });
   },
 });
+const actionsView = computed(() => view.value === 'actions');
 const sourceId = computed(() =>
   typeof route.query.source === 'string' ? route.query.source : undefined,
 );
@@ -345,28 +452,55 @@ const fileInput = ref<HTMLInputElement | null>(null);
 let disposed = false;
 const data = ref<ResourceMonth | null>(null),
   loading = ref(false),
-  error = ref(''),
-  search = ref('');
+  error = ref('');
+const searches = ref({ data: '', actions: '' });
+const search = computed({
+  get: () => searches.value[actionsView.value ? 'actions' : 'data'],
+  set: (value: string | null) => {
+    searches.value[actionsView.value ? 'actions' : 'data'] = value ?? '';
+  },
+});
 const mappingBusy = ref(false);
 const refreshing = ref(false);
+const savingActionKey = ref('');
+const completion = ref<{
+  row: ResourceResultRow;
+  memo: string;
+  images: string[];
+  reading: boolean;
+  error: string;
+  conflict: boolean;
+} | null>(null);
 const busy = computed(
-  () => refreshing.value || uploading.value || deleting.value || mappingBusy.value,
+  () => refreshing.value || uploading.value || deleting.value || mappingBusy.value || !!savingActionKey.value,
 );
 const filter = ref<ResourceFilter>('all');
+type ActionFilter = 'all' | ResourceActionStatus;
+const actionFilter = ref<ActionFilter>('all');
 const targetsOpen = ref(false),
   hostnameOpen = ref(false),
   detailOpen = ref(false),
   mappingOpen = ref(false);
 const detailRecord = ref<ResourceServer | null>(null),
-  detailSourceId = ref('');
+  detailSourceId = ref(''),
+  detailReportDate = ref('');
+const detailTab = ref<'resources' | 'actions'>('resources');
 const mappingKey = ref('');
 const mappingRecord = computed(() =>
   data.value?.records.find((record) => record.key === mappingKey.value),
 );
 const rows = computed(() => (data.value ? buildResourceResults(data.value) : []));
-const filtered = computed(() =>
-  rows.value.filter((row) => matchesResourceResult(row, filter.value, search.value || '')),
-);
+const actionRows = computed(() => rows.value.filter((row) => row.actionStatus));
+const actionFilters = computed(() => resourceActionSummary(actionRows.value));
+const filtered = computed(() => {
+  if (!actionsView.value)
+    return rows.value.filter((row) => matchesResourceResult(row, filter.value, search.value));
+  return actionRows.value.filter(
+    (row) =>
+      (actionFilter.value === 'all' || row.actionStatus === actionFilter.value) &&
+      matchesResourceResult(row, 'all', search.value),
+  );
+});
 const coveredTargets = computed(
   () => data.value?.items.filter((item) => item.records.length).length || 0,
 );
@@ -412,7 +546,8 @@ const activeFilterLabel = computed(
   () => stats.value.find((stat) => stat.key === filter.value)?.label,
 );
 function resetFilters() {
-  filter.value = 'all';
+  if (actionsView.value) actionFilter.value = 'all';
+  else filter.value = 'all';
   search.value = '';
 }
 function selectFilter(value: ResourceFilter) {
@@ -431,7 +566,9 @@ async function load(background = false) {
   mappingBusy.value = false;
   refreshing.value = true;
   if (!background) {
-    resetFilters();
+    filter.value = 'all';
+    actionFilter.value = 'all';
+    searches.value = { data: '', actions: '' };
     loading.value = true;
     data.value = null;
   }
@@ -551,15 +688,63 @@ function targetsSaved() {
   $q.notify({ type: 'positive', message: '정기 점검 서버를 저장했습니다.' });
   void load(true);
 }
-function openDetail(record: ResourceServer) {
+function changeStatus(row: ResourceResultRow, status: ResourceActionStatus) {
+  if (!row.record || !row.actionStatus || row.actionStatus === status || busy.value || !canWrite.value)
+    return;
+  if (status === 'resolved') {
+    completion.value = {
+      row, memo: row.record.action?.memo ?? '', images: [], reading: false, error: '', conflict: false,
+    };
+    return;
+  }
+  void saveStatus(row, status);
+}
+async function saveStatus(row: ResourceResultRow, status: ResourceActionStatus) {
+  const source = data.value?.source;
+  if (!source || !row.record || !row.actionStatus || busy.value || !canWrite.value)
+    return;
+  const dialog = completion.value;
+  const memo = dialog?.memo.trim() ?? '';
+  if (status === 'resolved' && (!dialog || dialog.reading || dialog.conflict || !memo)) return;
+  if (dialog) dialog.error = '';
+  savingActionKey.value = row.key;
+  try {
+    await changeResourceActionStatus(
+      month.value,
+      source.id,
+      row.record.key,
+      row.actionStatus,
+      status === 'resolved'
+        ? { status, memo, previous_memo: row.record.action?.memo ?? '', additional_images: dialog?.images ?? [] }
+        : { status },
+    );
+    completion.value = null;
+    $q.notify({ type: 'positive', message: `${row.name} 조치 상태를 변경했습니다. (${actionStates[status].label})` });
+    if (data.value?.source?.id === source.id) await load(true);
+  } catch (e) {
+    const conflict = (e as { response?: { status?: number } }).response?.status === 409;
+    if (dialog) {
+      dialog.error = inspectionError(e);
+      dialog.conflict = conflict;
+    } else {
+      $q.notify({ type: 'negative', message: inspectionError(e) });
+    }
+    if (conflict && data.value?.source?.id === source.id) await load(true);
+  } finally {
+    savingActionKey.value = '';
+  }
+}
+function openDetail(record: ResourceServer, tab: 'resources' | 'actions' = 'resources') {
+  detailTab.value = tab;
   detailRecord.value = record;
   detailSourceId.value = data.value?.source?.id || '';
+  detailReportDate.value = data.value?.source?.reportDate || '';
   detailOpen.value = true;
 }
 watch(
   [month, sourceId],
   () => {
-    resetFilters();
+    completion.value = null;
     mappingOpen.value = false;
     detailOpen.value = false;
     void load();
@@ -570,10 +755,8 @@ function refreshAfterAssetEdit() {
   if (
     document.visibilityState === 'visible' &&
     !loading.value &&
-    !refreshing.value &&
-    !mappingBusy.value &&
-    !uploading.value &&
-    !deleting.value &&
+    !busy.value &&
+    !completion.value &&
     !targetsOpen.value &&
     !detailOpen.value
   )
@@ -799,6 +982,62 @@ p {
 .resource-search {
   width: 300px;
 }
+.action-results {
+  margin-top: 18px;
+}
+.action-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 20px 16px;
+}
+.action-filters button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid #dce3ed;
+  border-radius: 7px;
+  background: transparent;
+  color: #516178;
+  font: inherit;
+  font-size: 13px;
+  padding: 7px 13px;
+  cursor: pointer;
+}
+.action-filters button:hover,
+.action-filters button[aria-pressed='true'] {
+  background: #eef4ff;
+  border-color: #9bbbf5;
+  color: #1d4da8;
+}
+.action-filters button[aria-pressed='true'] {
+  font-weight: 650;
+}
+.action-filters strong {
+  font-variant-numeric: tabular-nums;
+}
+.no-actions {
+  border-top: 1px solid #e5ebf2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 44px 18px;
+  gap: 10px;
+  text-align: center;
+  color: #5f6b7c;
+}
+:global(body.body--dark .resource-page .action-filters button),
+:global(body.body--dark .resource-page .no-actions) {
+  color: #cbd5e1;
+  border-color: #475569;
+}
+:global(body.body--dark .resource-page .action-filters button[aria-pressed='true']),
+:global(body.body--dark .resource-page .action-filters button:hover) {
+  background: #203859;
+  border-color: #6794d9;
+  color: #c2dcff;
+}
 .active-filters {
   display: flex;
   align-items: center;
@@ -819,10 +1058,35 @@ p {
   font-size: 11px;
   color: #8c97a7;
 }
+.completion-dialog,
 .resource-mapping-dialog {
   width: 540px;
   max-width: calc(100vw - 32px);
   border-radius: 12px;
+}
+.completion-dialog {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 48px);
+}
+.completion-body {
+  min-height: 0;
+  overflow-y: auto;
+}
+.completion-reason {
+  margin-bottom: 16px;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--bo-canvas);
+  color: var(--bo-secondary);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.completion-reason b {
+  display: block;
+  color: var(--bo-muted);
+  font-size: 11px;
+  margin-bottom: 4px;
 }
 .mapping-heading {
   display: flex;
@@ -859,6 +1123,7 @@ p {
   .resource-actions {
     width: 100%;
     justify-content: space-between;
+    flex-wrap: wrap;
   }
   .period-toolbar {
     gap: 10px;
@@ -896,6 +1161,11 @@ p {
   }
   .resource-search {
     width: 100%;
+  }
+  .action-filters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 0 18px 16px;
   }
   .active-filters {
     padding: 0 18px 12px;

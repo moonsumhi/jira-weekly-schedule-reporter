@@ -16,6 +16,7 @@ export type SrFilterState = {
   relatedSystem:       string[]
   assigneeId:          string[]
   priority:            string[]
+  deployment:          string
   isUrgent:            boolean
   isDelayed:           boolean
   myAssigned:          boolean
@@ -72,7 +73,7 @@ export const SR_SORT_OPTIONS = [
 export function defaultSrFilter(): SrFilterState {
   return {
     requestType: [], requesterDepartment: [], requesterName: [],
-    relatedSystem: [], assigneeId: [], priority: [],
+    relatedSystem: [], assigneeId: [], priority: [], deployment: '',
     isUrgent: false, isDelayed: false, myAssigned: false,
     createdFrom: '', createdTo: '',
     dueDateFrom: '', dueDateTo: '',
@@ -123,6 +124,7 @@ export function buildSrApiParams(
   add('related_system', filter.relatedSystem)
   add('assignee_id', filter.assigneeId)
   add('priority', filter.priority)
+  if (filter.deployment)              p.deployment           = filter.deployment
   if (filter.isUrgent)                p.is_urgent            = true
   if (filter.isDelayed)               p.is_delayed           = true
   if (filter.myAssigned)              p.my_assigned          = true
@@ -158,6 +160,7 @@ export function useSrSearch() {
     if (f.relatedSystem.length)       chips.push({ key: 'relatedSystem', label: '관련 시스템', value: f.relatedSystem.join(', ') })
     if (f.assigneeId.length)          chips.push({ key: 'assigneeId', label: '담당자', value: f.assigneeId.join(', ') })
     if (f.priority.length)            chips.push({ key: 'priority', label: '중요도', value: f.priority.map(prLabel).join(', ') })
+    if (f.deployment)                 chips.push({ key: 'deployment', label: '배포', value: f.deployment })
     if (f.isUrgent)                                 chips.push({ key: 'isUrgent',             label: '긴급',        value: 'ON' })
     if (f.isDelayed)                                chips.push({ key: 'isDelayed',            label: '지연',        value: 'ON' })
     if (f.myAssigned)                               chips.push({ key: 'myAssigned',           label: '내 담당',     value: 'ON' })
@@ -178,6 +181,7 @@ export function useSrSearch() {
       case 'relatedSystem':       f.relatedSystem       = [];              break
       case 'assigneeId':          f.assigneeId          = [];            break
       case 'priority':            f.priority            = [];            break
+      case 'deployment':          f.deployment          = '';            break
       case 'isUrgent':            f.isUrgent            = false;           break
       case 'isDelayed':           f.isDelayed           = false;           break
       case 'myAssigned':          f.myAssigned          = false;           break
@@ -226,6 +230,7 @@ export function useSrSearch() {
     f.relatedSystem = readMany('sys')
     f.assigneeId = readMany('assignee')
     f.priority = readMany('priority')
+    f.deployment = s('deployment') ?? ''
     if (s('urgent'))   f.isUrgent            = s('urgent') === '1'
     if (s('delayed'))  f.isDelayed           = s('delayed') === '1'
     if (s('mine'))     f.myAssigned          = s('mine') === '1'
@@ -257,6 +262,7 @@ export function useSrSearch() {
     addMany('sys', f.relatedSystem)
     addMany('assignee', f.assigneeId)
     addMany('priority', f.priority)
+    if (f.deployment)                q.deployment = f.deployment
     if (f.isUrgent)                  q.urgent   = '1'
     if (f.isDelayed)                 q.delayed  = '1'
     if (f.myAssigned)                q.mine     = '1'

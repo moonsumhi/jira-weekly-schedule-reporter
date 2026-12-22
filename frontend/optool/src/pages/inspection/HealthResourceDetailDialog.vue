@@ -7,7 +7,7 @@
     <q-card v-if="record" class="resource-detail">
       <header class="resource-detail-header">
         <div class="detail-heading">
-          <span class="detail-eyebrow">자원 점검 상세</span>
+          <span class="detail-eyebrow">자원 점검 상세{{ reportDate ? ` · ${reportDate}` : '' }}</span>
           <h2>{{ record.hostName }}</h2>
           <div class="detail-server-meta">
             <span v-if="record.serverName">{{ record.serverName }}</span>
@@ -199,24 +199,25 @@
             </p>
           </section>
           <section v-show="tab === 'actions'" class="detail-tab-panel" aria-label="조치 내역">
-            <section v-if="importedNotes.length" class="detail-section">
-              <div class="detail-section-heading"><h3>점검표 기록</h3></div>
-              <div class="inspection-notes">
-                <article v-for="note in importedNotes" :key="note.label">
-                  <h4>{{ note.label }}</h4>
-                  <p>{{ note.content }}</p>
-                </article>
-              </div>
-            </section>
             <section class="detail-section">
               <HealthActionPanel
                 v-if="sourceId"
                 :key="`${sourceId}:${record.hostName}`"
                 :report-id="sourceId"
-                :host-name="record.hostName"
+                :host-name="record.action?.hostName || record.hostName"
+                :initial-action="actionLoaded ? record.action : null"
+                @changed="emit('changed')"
               />
               <p v-else class="detail-empty">점검 데이터가 없어 조치 내역을 불러올 수 없습니다.</p>
             </section>
+            <ServerActionHistory
+              v-if="modelValue && sourceId && tab === 'actions'"
+              :key="`${sourceId}:${record.key}`"
+              class="detail-section"
+              :source-id="sourceId"
+              :row-key="record.key"
+              :host-name="record.hostName"
+            />
           </section>
         </div>
         <aside class="detail-inspection-info" aria-label="점검 정보">
@@ -230,6 +231,7 @@
         </aside>
       </div>
     </q-card>
+    <q-card v-else class="q-pa-lg"><slot name="placeholder" /></q-card>
   </q-dialog>
   <q-dialog v-model="trendDialog" :maximized="trendMaximized || $q.screen.lt.sm">
     <q-card
@@ -283,14 +285,21 @@ import type { ResourceServer } from 'src/services/inspectionReports';
 import { percent } from 'src/services/inspectionReports';
 import { importedMeasurement, networkMeasurement } from 'src/utils/inspectionMeasurements';
 import HealthActionPanel from './HealthActionPanel.vue';
+import ServerActionHistory from './ServerActionHistory.vue';
 import HealthTrendChart, { type TrendPoint } from './HealthTrendChart.vue';
 const props = defineProps<{
   modelValue: boolean;
   record: ResourceServer | null;
   sourceId: string;
+  reportDate?: string;
+  actionLoaded?: boolean;
+  initialTab: 'resources' | 'actions';
 }>();
-const emit = defineEmits<{ (e: 'update:modelValue', value: boolean): void }>();
-const tab = ref('resources'),
+const emit = defineEmits<{
+  'update:modelValue': [value: boolean];
+  changed: [];
+}>();
+const tab = ref<string>(props.initialTab),
   body = ref<HTMLElement | null>(null);
 const metricKinds = ['cpu', 'ram', 'disk'] as const;
 const metricLabels = { cpu: 'CPU', ram: '메모리 (RAM)', disk: '디스크 최대 사용률' };
@@ -325,13 +334,6 @@ const hasChecks = computed(
       props.record?.detail.services?.length ||
       props.record?.detail.allowedIps
     ),
-);
-const importedNotes = computed(() =>
-  [
-    { label: '로그 확인', content: props.record?.logErrors },
-    { label: '조치 사항', content: props.record?.actionItems },
-    { label: '종합 의견', content: props.record?.detail.overallComment },
-  ].filter((note) => note.content?.trim()),
 );
 function cleanTime(value = '') {
   const text = value.trim();
@@ -387,7 +389,7 @@ watch(tab, async () => {
 watch(
   () => [props.modelValue, props.record?.key, props.sourceId],
   async () => {
-    tab.value = 'resources';
+    tab.value = props.initialTab;
     trendDialog.value = false;
     ++trendRequest;
     await nextTick();
@@ -738,32 +740,6 @@ onBeforeUnmount(() => {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.inspection-notes {
-  padding: 0 20px;
-}
-.inspection-notes article {
-  padding: 18px 0;
-  display: grid;
-  grid-template-columns: 88px minmax(0, 1fr);
-  gap: 16px;
-}
-.inspection-notes article + article {
-  border-top: 1px solid #edf0f4;
-}
-.inspection-notes h4 {
-  margin: 2px 0 0;
-  font-size: 12px;
-  line-height: 1.7;
-  color: #697b91;
-  font-weight: 500;
-}
-.inspection-notes p {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  margin: 0;
-  font-size: 14px;
-  line-height: 1.85;
-}
 .detail-inspection-info {
   align-self: start;
   padding: 4px 0 4px 22px;
@@ -830,10 +806,6 @@ onBeforeUnmount(() => {
   }
 }
 @media (max-width: 599px) {
-  .inspection-notes article {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 8px;
-  }
   .resource-detail {
     width: 100%;
     max-width: 100%;
@@ -968,8 +940,7 @@ body.body--dark .resource-detail .detail-metric {
 body.body--dark .resource-detail .detail-section-heading,
 body.body--dark .resource-detail .detail-table th,
 body.body--dark .resource-detail .detail-table td,
-body.body--dark .resource-detail .service-list li,
-body.body--dark .resource-detail .inspection-notes article + article {
+body.body--dark .resource-detail .service-list li {
   border-color: #34445a;
 }
 body.body--dark .resource-detail .detail-table thead th,
@@ -985,7 +956,6 @@ body.body--dark .resource-detail .metric-delta,
 body.body--dark .resource-detail .metric-measurement,
 body.body--dark .resource-detail .detail-threshold,
 body.body--dark .resource-detail .detail-extra-values dt,
-body.body--dark .resource-detail .inspection-notes h4,
 body.body--dark .resource-detail .detail-inspection-info dt,
 body.body--dark .resource-detail .detail-empty {
   color: #aebed0;

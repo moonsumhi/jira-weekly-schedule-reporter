@@ -3,6 +3,23 @@ import type { ResourceMonth } from '../services/inspectionResources';
 import type { ResourceServer } from '../services/inspectionReports';
 
 export type ResourceFilter = 'all' | 'measured' | 'attention' | 'missing' | 'unlinked';
+export const actionStates = {
+  unregistered: { label: '미조치', icon: 'radio_button_unchecked', rank: 0 },
+  pending: { label: '조치 진행 중', icon: 'timelapse', rank: 1 },
+  resolved: { label: '조치 완료', icon: 'check_circle_outline', rank: 2 },
+};
+export type ResourceActionStatus = keyof typeof actionStates;
+export const actionOptions = [
+  { label: actionStates.unregistered.label, value: null },
+  { label: actionStates.pending.label, value: false },
+  { label: actionStates.resolved.label, value: true },
+];
+
+export function savedActionStatus(resolved: boolean | null): ResourceActionStatus {
+  if (resolved === null) return 'unregistered';
+  return resolved === false ? 'pending' : 'resolved';
+}
+
 export interface ResourceResultRow {
   key: string;
   name: string;
@@ -11,26 +28,55 @@ export interface ResourceResultRow {
   record: ResourceServer | null;
   regular: boolean;
   attention: boolean;
+  actionStatus: ResourceActionStatus | null;
   notes: string[];
   status: { label: string; tone: string; rank: number };
 }
 const kinds = ['cpu', 'ram', 'disk'] as const;
-const noFinding = (value: string | undefined) =>
-  [
-    '',
-    '-',
-    '없음',
-    '정상',
-    '양호',
-    'ok',
-    'n/a',
-    'na',
-    'none',
-    '0',
-    '이상없음',
-    '이상 없음',
-    'false',
-  ].includes((value || '').trim().toLowerCase());
+export function inspectionActionNote(value?: string) {
+  const text = (value || '').trim();
+  const normalized = text.replace(/\s+/g, '').toLowerCase();
+  return /^[-–—]+$/.test(normalized) ||
+    [
+      '',
+      '없음',
+      '정상',
+      '양호',
+      'ok',
+      'n/a',
+      'na',
+      'none',
+      'null',
+      'false',
+      '0',
+      '이상없음',
+      '해당없음',
+      '특이사항없음',
+    ].includes(normalized)
+    ? ''
+    : text;
+}
+
+export function actionStatus(record: ResourceServer, attention: boolean): ResourceActionStatus | null {
+  // Excel notes describe findings. Only a saved action determines progress.
+  if (record.action) return savedActionStatus(record.action.isResolved);
+  return attention ? 'unregistered' : null;
+}
+
+export function resourceActionSummary(rows: ReadonlyArray<{ actionStatus: ResourceActionStatus | null }>) {
+  const counts = { unregistered: 0, pending: 0, resolved: 0 };
+  for (const row of rows) {
+    if (row.actionStatus) counts[row.actionStatus]++;
+  }
+  return [
+    { key: 'all' as const, label: '전체', count: counts.unregistered + counts.pending + counts.resolved },
+    ...(Object.keys(actionStates) as ResourceActionStatus[]).map((key) => ({
+      key,
+      label: actionStates[key].label,
+      count: counts[key],
+    })),
+  ];
+}
 
 export function buildResourceResults(data: ResourceMonth): ResourceResultRow[] {
   const targets = new Set(data.items.map((item) => item.asset.id));
@@ -41,16 +87,16 @@ export function buildResourceResults(data: ResourceMonth): ResourceResultRow[] {
   const rows: ResourceResultRow[] = data.records.map((record) => {
     const missing = kinds.filter((kind) => record[kind].value === null);
     const duplicate = !!record.asset && (counts.get(record.asset.id) || 0) > 1;
-    const action = !noFinding(record.actionItems);
+    const action = inspectionActionNote(record.actionItems);
     const metricFinding = (label: string) => /^(CPU|RAM|디스크)\s/.test(label);
-    const notes = action ? [record.actionItems] : [];
+    const notes = action ? [action] : [];
     notes.push(
       ...record.findings
         .filter((finding) => !metricFinding(finding.label))
         .map((finding) => finding.label),
     );
     if (
-      !noFinding(record.logErrors) &&
+      inspectionActionNote(record.logErrors) &&
       !record.findings.some((finding) => finding.label.startsWith('로그 ·'))
     )
       notes.push(`로그 · ${record.logErrors}`);
@@ -81,6 +127,7 @@ export function buildResourceResults(data: ResourceMonth): ResourceResultRow[] {
       asset: record.asset,
       regular: !!record.asset && targets.has(record.asset.id),
       attention,
+      actionStatus: actionStatus(record, attention),
       notes: [...new Set(notes)],
       status,
     };
@@ -95,6 +142,7 @@ export function buildResourceResults(data: ResourceMonth): ResourceResultRow[] {
       record: null,
       regular: true,
       attention: false,
+      actionStatus: null,
       notes: [
         asset.isDeleted
           ? '삭제된 자산입니다. 정기 점검 대상에서 제외해 주세요.'
@@ -126,6 +174,8 @@ export function matchesResourceResult(row: ResourceResultRow, filter: ResourceFi
     row.asset?.assetName,
     row.asset?.ip,
     row.record?.serverName,
+    row.record?.action?.memo,
+    row.record?.action?.actor,
     ...row.notes,
   ]
     .join(' ')

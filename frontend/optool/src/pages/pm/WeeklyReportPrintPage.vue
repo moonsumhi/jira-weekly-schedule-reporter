@@ -234,7 +234,7 @@
           <td class="c">{{ item.category ?? '-' }}</td>
           <td class="c">{{ item.itemType ?? '-' }}</td>
           <td class="c">{{ item.actionPlan ?? '-' }}</td>
-          <td>{{ item.content ?? '-' }}</td>
+          <td>{{ attendanceNote(item.content) ?? '-' }}</td>
         </tr>
       </tbody>
     </table>
@@ -442,6 +442,7 @@ import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { marked } from 'marked'
 import { getWeeklyReport, type WeeklyReport, type WorkItem } from 'src/services/pm/reports'
+import { attendanceNote } from 'src/utils/reportAttendance'
 import { getErrorMessage } from 'src/utils/http/error'
 
 function renderMd(content: string | null | undefined): string {

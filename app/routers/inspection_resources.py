@@ -1,8 +1,11 @@
 """Regular resource inspections reference canonical server assets; measurements remain historical."""
+from base64 import b64decode
 from datetime import date, timedelta
-from typing import Annotated
+from io import BytesIO
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
+from PIL import Image
 from pydantic import BaseModel, Field, field_validator
 from pymongo.errors import DuplicateKeyError
 
@@ -14,14 +17,16 @@ from app.services import monthly_inspection_reports as reports
 from app.services import inspection_service as tasks
 from app.services import inspection_hostnames
 from app.services import asset_catalog
+from app.services.resource_asset_links import (
+    RESOURCE_MAPPINGS, RESOURCE_HOST_ALIASES, saved_links, other_server_actions,
+    action_history_pipeline, action_images_out, resource_action_out,
+)
 from app.db.mongo import MongoClientManager as M
 from app.utils.mongo import oid
 
 router = APIRouter()
 User = Annotated[UserPublic, Depends(require_inspection)]
 SETTING = 'inspection_resource_targets'
-RESOURCE_MAPPINGS = 'inspection_resource_mappings'
-RESOURCE_HOST_ALIASES = 'inspection_resource_hostname_aliases'
 
 
 class Targets(BaseModel):
@@ -45,6 +50,113 @@ class ResourcePreview(BaseModel):
 
 class ResourceMappingChange(Mapping):
     month: Month
+
+
+ActionStatus = Literal['unregistered', 'pending', 'resolved']
+
+
+class ActionStatusChange(BaseModel):
+    month: Month
+    row_key: str = Field(min_length=1, max_length=80)
+    previous: ActionStatus
+    status: ActionStatus
+    memo: str = Field(default='', max_length=10000)
+    previous_memo: str = ''
+    additional_images: list[str] = Field(default_factory=list)
+
+
+def validate_evidence(images: list[str]):
+    formats = {'data:image/png;base64': 'PNG', 'data:image/jpeg;base64': 'JPEG',
+               'data:image/webp;base64': 'WEBP', 'data:image/gif;base64': 'GIF'}
+    for src in images:
+        header, _, payload = src.partition(',')
+        if len(payload) > 4 * 1024 * 1024:  # 3 MiB before base64 encoding
+            raise HTTPException(422, '증빙 이미지는 한 장당 3MB 이하로 첨부해 주세요.')
+        try:
+            if header not in formats:
+                raise ValueError
+            with Image.open(BytesIO(b64decode(payload, validate=True)), formats=[formats[header]]) as image:
+                image.verify()
+        except (ValueError, OSError, SyntaxError, Image.DecompressionBombError):
+            raise HTTPException(422, '증빙 이미지를 확인해 주세요. PNG, JPG, GIF, WebP 파일만 첨부할 수 있습니다.')
+
+
+@router.get('/{source_id}/action-history')
+async def server_action_history(source_id: str, row_key: str, user: User):
+    contexts = await other_server_actions(source_id, row_key)
+    if not contexts:
+        return []
+    col = M.get_db()[M.HEALTH_ACTIONS]
+    items = [resource_action_out(a, contexts[a['_id']])
+             async for a in col.aggregate(action_history_pipeline(contexts))]
+    return sorted(items, key=lambda a: (a['report_date'], a['updated_at'] or a['created_at'] or '', a['id']),
+                  reverse=True)
+
+
+@router.get('/{source_id}/action-history/{action_id}/images')
+async def server_action_images(source_id: str, action_id: str, row_key: str, user: User):
+    key = oid(action_id)
+    contexts = await other_server_actions(source_id, row_key)
+    if key not in contexts:
+        raise HTTPException(404, '해당 서버의 조치 이력을 찾을 수 없습니다.')
+    doc = await M.get_db()[M.HEALTH_ACTIONS].find_one(
+        {'_id': key, 'report_id': contexts[key]['source_id']}, {'images': 1})
+    if not doc:
+        raise HTTPException(404, '조치 내역이 삭제되었습니다.')
+    return {'images': action_images_out(doc)}
+
+
+@router.patch('/{source_id}/action-status', status_code=204)
+async def change_action_status(source_id: str, body: ActionStatusChange, user: User):
+    if not user.is_internal:
+        raise HTTPException(403, '내부 사용자만 조치 상태를 변경할 수 있습니다.')
+    if body.additional_images and body.status != 'resolved':
+        raise HTTPException(422, '조치 완료 시에만 증빙 이미지를 추가할 수 있습니다.')
+    source = await reports.source_doc(source_id, body.month)
+    projection = {'host_name': 1, 'is_resolved': 1, 'updated_at': 1}
+    if body.status == 'resolved':
+        projection['memo'] = 1
+    hostname, action = await reports.resource_action(source, body.row_key, projection=projection)
+    # An explicit null means 미조치 while keeping the original memo and evidence.
+    states = {'unregistered': None, 'pending': False, 'resolved': True}
+    current = action.get('is_resolved', True) if action else None
+    conflict = '조치 상태가 변경되었습니다. 최신 상태를 확인하고 다시 선택해 주세요.'
+    if current != states[body.previous]:
+        raise HTTPException(409, conflict)
+    if body.status == body.previous:
+        return
+    values = {'is_resolved': states[body.status], 'updated_at': reports.now(),
+              'actor': user.full_name or user.email, 'actor_email': user.email}
+    if body.status == 'resolved':
+        reports.validate_action_memo(True, body.memo)
+        if (action or {}).get('memo', '') != body.previous_memo:
+            raise HTTPException(409, '조치 내용이 변경되었습니다. 최신 내용을 확인하고 다시 작성해 주세요.')
+        values['memo'] = body.memo.strip()
+        validate_evidence(body.additional_images)
+    col = M.get_db()[M.HEALTH_ACTIONS]
+    if action:
+        expected = {k: action.get(k) for k in ('_id', 'updated_at', 'is_resolved')}
+        if body.status == 'resolved':
+            expected['memo'] = action.get('memo')
+        update = {'$set': values}
+        if body.additional_images:
+            # Only read the selected action's evidence, never all images in the source.
+            existing = await col.find_one(expected)
+            if not existing:
+                raise HTTPException(409, conflict)
+            reports.size_guard({**existing, **values, 'images': existing.get('images', []) + body.additional_images})
+            update['$push'] = {'images': {'$each': body.additional_images}}
+        result = await col.update_one(expected, update)
+        if not result.matched_count:
+            raise HTTPException(409, conflict)
+    else:
+        new_action = {**reports.new_resource_action(str(source['_id']), hostname),
+                      'memo': '', 'images': body.additional_images, **values}
+        reports.size_guard(new_action)
+        try:
+            await col.insert_one(new_action)
+        except DuplicateKeyError:
+            raise HTTPException(409, conflict)
 
 
 async def internal_mapping_writer(user: User):
@@ -156,45 +268,9 @@ async def resource_view(month, source_id=None, mappings=(), persisted=False):
     # Evidence is loaded by the detail panel; do not duplicate base64 images in list rows.
     override_automatic_keys = set()
     if source and persisted:
-        rows = reports.resource_rows(source)
-        current_keys = {row['key'] for row in rows}
-        saved = await M.get_db()[RESOURCE_MAPPINGS].find(
-            {'source_id': str(source['_id']), 'row_key': {'$in': list(current_keys)}}
-        ).to_list(None)
-        saved_by_key = {item['row_key']: item['asset_id'] for item in saved if item.get('asset_id')}
-        override_automatic_keys = set(saved_by_key)
-
-        # Reuse explicitly approved hostname links. Short names are reused only
-        # when the current report and approved mappings each identify one asset.
-        short_counts = {}
-        for row in rows:
-            if not row['hostname_missing']:
-                short = reports.short_host(row['host_name'])
-                short_counts[short] = short_counts.get(short, 0) + 1
-        unique_hosts = [name for name, count in short_counts.items() if count == 1]
-        aliases = await M.get_db()[RESOURCE_HOST_ALIASES].find(
-            {'short_hostname': {'$in': unique_hosts}}
-        ).to_list(None) if unique_hosts else []
-        aliases_by_short = {}
-        for alias in aliases:
-            aliases_by_short.setdefault(alias['short_hostname'], set()).add(alias['asset_id'])
-        candidate_ids = {asset_id for ids in aliases_by_short.values() for asset_id in ids}
-        candidate_ids.update(saved_by_key.values())
-        active_alias_assets = await asset_catalog.asset_map(candidate_ids, include_deleted=False)
-        saved_by_key = {key: value for key, value in saved_by_key.items() if value in active_alias_assets}
-        override_automatic_keys = set(saved_by_key)
-
-        mappings_by_key = dict(saved_by_key)
-        for row in rows:
-            short = reports.short_host(row['host_name'])
-            if row['key'] in mappings_by_key or short_counts.get(short) != 1:
-                continue
-            candidates = aliases_by_short.get(short, set()) & active_alias_assets.keys()
-            if len(candidates) == 1:
-                mappings_by_key[row['key']] = next(iter(candidates))
-        mappings = [Mapping(row_key=key, asset_id=value) for key, value in mappings_by_key.items()]
-        # An explicit human-approved alias wins over a later fuzzy hostname match.
-        override_automatic_keys = set(mappings_by_key)
+        links = await saved_links({str(source['_id']): reports.resource_rows(source)})
+        mappings = [Mapping(row_key=key, asset_id=aid) for (_, key), aid in links.items()]
+        override_automatic_keys = {m.row_key for m in mappings}
 
     rows, _ = await reports.resource_snapshot(
         source, comparison, include_images=False, mappings_input=mappings,

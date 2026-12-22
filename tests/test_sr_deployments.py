@@ -2,7 +2,10 @@
 import asyncio
 import os
 import unittest
+from datetime import datetime
 from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 from zipfile import ZipFile
@@ -179,6 +182,26 @@ class DeploymentTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(plan['stale'])
         self.assertEqual(plan['notes']['writer'], '담당자')
         self.assertIn('23:30 – 12. 18. 00:30', str(plan['pages']))
+
+    async def test_sr_schedule_omits_results_but_keeps_report_links(self):
+        sid = self.ids[0]
+        await self.setup_round()
+        await self.send('reports', kind='PLAN', action='confirm')
+        await self.seed_legacy_results([
+            dict(sr_id=sid, outcome='SUCCESS', at='2026-12-18T09:09', note='반영 확인')
+        ])
+        await self.send('reports', kind='RESULT', action='draft')
+        link, = (await self.http.get('/sr/' + sid)).json()
+        self.assertNotIn('result', link)
+        self.assertEqual(link['id'], KEY)
+        self.assertTrue(link['scheduled'].startswith('2026-12-17T19:00'))
+        self.assertEqual([r['kind'] for r in link['reports']], ['PLAN', 'RESULT'])
+
+        detail = (await self.http.get('/' + KEY)).json()
+        result = next(row['result'] for row in detail['items'] if row['sr_id'] == sid)
+        self.assertEqual(result['outcome'], 'SUCCESS')
+        self.assertEqual(result['at'], d.moment('2026-12-18T09:09'))
+        self.assertEqual(result['note'], '반영 확인')
 
     async def test_individual_schedule_uses_round_date_and_allows_overnight_end(self):
         sid = self.ids[0]
@@ -678,11 +701,30 @@ class DeploymentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(list((await self.http.get('/sr/'+sid)).json()[0]), ['scheduled'])
 
 
+    async def test_operator_can_add_srs_regardless_of_assignee(self):
+        own, other, unassigned, remaining = self.ids
+        self.user = UserPublic(id=str(ObjectId()), email='second@example.com', permissions=['sr', 'sr_operator'])
+        await d.requests().update_one({'_id': ObjectId(own)}, {'$set': {'assignee_id': ObjectId(self.user.id)}})
+        await d.requests().update_one({'_id': ObjectId(unassigned)}, {'$set': {
+            'assignee_id': None, 'deployment_required': False}})
+        before = await d.sources(self.ids)
+        candidates = (await self.http.get('/candidates')).json()['items']
+        self.assertCountEqual([r['sr_id'] for r in candidates], self.ids)
+        selected = [own, other, unassigned]
+        await self.send('items', ids=selected)
+        self.assertEqual([r['sr_id'] for r in (await d.get(KEY))['items']], selected)
+        self.assertEqual(await d.sources(self.ids), before)
+        candidates = (await self.http.get('/candidates')).json()['items']
+        self.assertEqual([r['sr_id'] for r in candidates], [remaining])
+        await self.send('items', 409, key=DEST, ids=[other])
+        await self.send(f'items/{other}', 403, action='remove')
+
     async def test_operator_scope_and_assignment_change(self):
         original = self.user
+        self.user = UserPublic(id=str(ObjectId()), email='requester@example.com', permissions=['sr'])
+        await self.send('items', 403, ids=self.ids[:1])
         self.user = UserPublic(id=str(ObjectId()), email='second@example.com', permissions=['sr', 'sr_operator'])
         self.assertEqual((await self.http.post('/months/2027-02')).status_code, 403)
-        await self.send('items', 403, ids=self.ids[:1])
         await self.send('schedule', 403, lead_id='', start='', end='')
         self.user = original
         await self.review()
@@ -696,6 +738,22 @@ class DeploymentTests(unittest.IsolatedAsyncioTestCase):
         await self.send('reports', kind='RESULT', action='confirm')
         self.assertEqual((await d.sources([sid]))[sid]['status'], 'COMPLETED')
         self.pm.assert_not_awaited()
+
+    async def test_candidates_use_requested_due_date_in_korea(self):
+        first, second = self.ids[:2]
+        other_dates = {'desired_deploy_date': datetime(2026, 12, 24),
+                       'planned_due_date': datetime(2026, 12, 14)}
+        await d.requests().update_one({'_id': ObjectId(first)}, {'$set': {
+            **other_dates, 'desired_due_date': datetime.fromisoformat('2026-12-16T00:00+09:00')}})
+        await d.requests().update_one({'_id': ObjectId(second)}, {'$set': other_dates})
+        rows = (await self.http.get('/candidates?search=SR-')).json()['items']
+        dates = {row['sr_id']: row['desired'] for row in rows}
+        self.assertEqual(dates[first], '2026-12-16')
+        self.assertEqual(dates[second], '')
+        await self.send('items', ids=[first, second])
+        for sid, expected in [(first, '2026-12-16'), (second, '')]:
+            sr = await d.requests().find_one({'_id': ObjectId(sid)})
+            self.assertEqual(d.kst(sr.get('desired_due_date'))[:10], expected)
 
     async def test_filters_and_review_candidates(self):
         from app.routers.sr.admin_requests import router
@@ -752,6 +810,22 @@ class DeploymentTests(unittest.IsolatedAsyncioTestCase):
             for search in ('', 'SR-', '작업'):
                 result = await self.http.get('/candidates', params={'review': review, 'search': search})
                 self.assertCountEqual([r['sr_id'] for r in result.json()['items']], expected)
+
+    async def test_candidates_search_requester_and_assignee_names(self):
+        a, b, c, assigned = self.ids
+        for sid, requester, assignee in [
+            (a, '김서진', None), (b, '이도윤', '김서진'),
+            (c, '박하늘', 'Lee.J'), (assigned, '김서진', 'Lee.J'),
+        ]:
+            await d.requests().update_one({'_id': ObjectId(sid)}, {'$set': {
+                'requester_name': requester, 'assignee_name': assignee}})
+        await self.send('items', key=DEST, ids=[assigned])
+        for keyword, expected in [
+            ('  서진  ', [b, a]), ('도윤', [b]), ('lee.j', [c]), ('lee.*', []),
+        ]:
+            with self.subTest(keyword=keyword):
+                result = await self.http.get('/candidates', params={'search': keyword})
+                self.assertEqual([r['sr_id'] for r in result.json()['items']], expected)
 
     async def test_search_pages_all_submitted_srs(self):
         await d.requests().insert_many([
@@ -1257,6 +1331,7 @@ class DeploymentTests(unittest.IsolatedAsyncioTestCase):
             return (await self.http.get('/' + KEY)).json()['reports'][0]
 
         key = 'workers' + (await read())['systems'][0]['scope']
+        await self.send('reports', kind='PLAN', action='save', worker_ids={key: list(map(str, ids))})
         selected = [str(ids[1]), str(ids[0]), str(ids[2])]
         await self.send('reports', kind='PLAN', action='save', worker_ids={key: [*selected, selected[0]]})
         await self.send('reports', kind='PLAN', action='refresh')
@@ -1277,6 +1352,8 @@ class DeploymentTests(unittest.IsolatedAsyncioTestCase):
                 xml = archive.read('Contents/section0.xml').decode()
                 for label in expected.splitlines():
                     self.assertEqual(xml.count(label), 2)
+                positions = [xml.index(label) for label in expected.splitlines()]
+                self.assertEqual(positions, sorted(positions))
                 self.assertNotIn('user1@example.org', xml)
                 self.assertNotIn('변경된 팀', xml)
         await self.send('reports', kind='PLAN', action='draft', reason='개정')
@@ -1331,16 +1408,70 @@ class DeploymentTests(unittest.IsolatedAsyncioTestCase):
         await self.setup_round()
         await M.get_users_collection().update_one({'_id': ObjectId(self.user.id)},
                                                    {'$set': {'team': '운영팀', 'full_name': '김예시'}})
+        second = ObjectId()
+        await M.get_users_collection().insert_one({'_id': second, 'email': 'worker@example.org',
+                                                   'team': '구축팀', 'full_name': '이예시'})
+        selected = [self.user.id, str(second)]
         plan = (await self.http.get('/' + KEY)).json()['reports'][0]
         key = 'workers' + plan['systems'][0]['scope']
-        await self.send('reports', kind='PLAN', action='confirm', worker_ids={key: [self.user.id]})
+        await self.send('reports', kind='PLAN', action='confirm', worker_ids={key: selected})
         await self.send('reports', kind='RESULT', action='draft')
+        await self.send('reports', kind='RESULT', action='save', worker_ids={'workers' + b: selected[::-1]})
+        plan, result = (await self.http.get('/' + KEY)).json()['reports']
+        self.assertEqual(plan['worker_ids'][key], selected)
+        self.assertEqual(result['worker_ids']['workers' + a], selected)
+        self.assertEqual(result['worker_ids']['workers' + b], selected[::-1])
+        expected = '(운영팀) 김예시\n(구축팀) 이예시'
+        rows = next(block['rows'] for block in result['pages'][0] if block.get('style') == 'services')
+        self.assertEqual([row[-1] for row in rows[1:3]], [expected, ''])
         await self.send('reports', kind='RESULT', action='save', worker_ids={'workers' + b: []})
         plan, result = (await self.http.get('/' + KEY)).json()['reports']
-        self.assertEqual(plan['notes'][key], '(운영팀) 김예시')
-        self.assertEqual(result['worker_ids']['workers' + a], [self.user.id])
+        self.assertEqual(plan['notes'][key], expected)
+        self.assertEqual(result['worker_ids']['workers' + a], selected)
         rows = next(block['rows'] for block in result['pages'][0] if block.get('style') == 'services')
-        self.assertEqual([row[-1] for row in rows[1:3]], ['(운영팀) 김예시', '—'])
+        self.assertEqual([row[-1] for row in rows[1:3]], [expected, ''])
+
+    async def test_result_target_merges_workers_without_merging_sr_descriptions(self):
+        from xml.etree import ElementTree as ET
+        a, b, c, other = self.ids
+        for sid, system in [(a, '포털'), (b, '포털'), (c, '포털'), (other, '통계')]:
+            await d.requests().update_one({'_id': ObjectId(sid)}, {'$set': {'related_system': system}})
+        await self.setup_round()
+        await self.send('reports', kind='PLAN', action='confirm')
+        await self.send('reports', kind='RESULT', action='draft')
+        names = ['(운영팀) 김수현', '(구축팀) 김수현', '박지원']
+        # Existing editions may have overlapping worker lists saved separately for each SR.
+        await d.rounds().update_one({'_id': KEY}, {'$set': {
+            'reports.1.notes.workers' + a: '\n'.join(names[:2]),
+            'reports.1.notes.workers' + b: '\n'.join(names[1:]),
+            'reports.1.notes.workers' + c: '—',
+            'reports.1.notes.workers' + other: '정수진'}})
+        for final in (False, True):
+            if final:
+                await self.send('reports', kind='RESULT', action='confirm')
+            before = await d.get(KEY)
+            result = (await self.http.get('/' + KEY)).json()['reports'][-1]
+            listing = next(p for p in result['pages'][0] if p.get('style') == 'services')
+            self.assertIn([1, 4, 3, 1], listing['merges'])
+            self.assertNotIn([1, 3, 3, 1], listing['merges'])
+            self.assertEqual([r[3] for r in listing['rows'][1:]], [f'- 작업 {i}' for i in range(4)])
+            self.assertEqual([r[4] for r in listing['rows'][1:]], ['\n'.join(names), '', '', '정수진'])
+            if not final:
+                self.assertEqual(listing['edits']['1']['4'][0]['key'], 'workers' + result['systems'][0]['scope'])
+                self.assertNotIn('4', listing['edits']['2'])
+                self.assertEqual(listing['edits']['4']['4'][0]['key'], 'workers' + other)
+            md = (await self.http.get(f'/{KEY}/reports/RESULT/1/md')).text
+            response = await self.http.get(f'/{KEY}/reports/RESULT/1/hwpx')
+            with ZipFile(BytesIO(response.content)) as archive:
+                xml = archive.read('Contents/section0.xml')
+            table = next(t for t in ET.fromstring(xml).findall('.//{*}tbl')
+                         if any(v.text == '작업자' for v in t.findall('.//{*}t')))
+            cell = table.findall('{*}tr')[1].findall('{*}tc')[-1]
+            self.assertEqual(cell.find('{*}cellSpan').get('rowSpan'), '3')
+            for name in names:
+                self.assertEqual(md.count(name), 1)
+                self.assertEqual(xml.decode().count(name), 1)
+            self.assertEqual((await d.get(KEY))['reports'], before['reports'])
 
     async def test_plan_groups_all_three_tables_by_system_and_keeps_each_sr(self):
         a, b, c, e = self.ids
@@ -1903,6 +2034,117 @@ class DeploymentTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn('해당 없음', output)
                 self.assertIn('보관 기간 설정 변경', output)
                 self.assertNotIn('SR-0', output)
+
+    async def test_linked_work_result_editor_images_in_preview_and_exports(self):
+        from PIL import Image
+
+        await self.setup_round()
+        await self.send('reports', kind='PLAN', action='confirm')
+        _, result = await self.make_work_documents()
+        await self.send('links', kind='RESULT', entry_id=result, sr_ids=[self.ids[0]])
+        await self.send('reports', kind='RESULT', action='draft')
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch('app.services.work_documents.UPLOAD_ROOT', root))
+        before, after = [f'/api/uploads/pm/{uuid4().hex}.png' for _ in range(2)]
+        legacy = '/api/uploads/work_documents/images/example.jpg'
+        for src, color in [(before, 'red'), (after, 'green'), (legacy, 'blue')]:
+            file = root / src.removeprefix('/api/uploads/')
+            file.parent.mkdir(parents=True, exist_ok=True)
+            Image.new('RGB', (24, 10), color).save(file)
+
+        await M.get_form_entries_collection().update_one({'_id': ObjectId(result)}, {'$set': {
+            'data.작업 결과': [
+                {'작업 전': f'변경 전 화면\n\n![사진](<{before}>)', '작업 전__format': 'markdown',
+                 '작업 후': f'![image.png]({after})', '작업 후__format': 'markdown',
+                 '작업 전 사진': [], '작업 후 사진': []},
+                {'작업 전': f'![작업 전 사진](<{legacy}>)', '작업 전 사진': [before],
+                 '작업 후': f'![외부](https://example.org{before})',
+                 '작업 후 사진': ['/api/uploads/pm/../test.png', after.replace('.png', '.pdf')]},
+            ]}})
+        report = (await self.http.get('/' + KEY)).json()['reports'][-1]
+        self.assertTrue(report['stale'])
+        await self.send('reports', kind='RESULT', action='refresh')
+        report = (await self.http.get('/' + KEY)).json()['reports'][-1]
+        tables = [block for page in report['pages'] for block in page if block.get('style') == 'comparison']
+        self.assertEqual([t['images'] for t in tables if t.get('images')],
+                         [{'1': {'0': [before, legacy], '1': [after]}}])
+        url = f'/{KEY}/reports/RESULT/1/'
+        md = (await self.http.get(url + 'md')).text
+        self.assertIn('변경 전 화면<br>![작업 전]', md)
+        self.assertEqual(md.count('![작업 전]'), 2)
+        self.assertEqual(md.count('![작업 후]'), 1)
+        self.assertEqual(md.count('data:image/png;base64,'), 3)
+        self.assertNotIn('/api/uploads/', md)
+        hwpx = await self.http.get(url + 'hwpx')
+        with ZipFile(BytesIO(hwpx.content)) as archive:
+            self.assertEqual(archive.read('Contents/section0.xml').count(b'<hp:pic '), 3)
+        key = 'before' + self.ids[0]
+        await self.send('reports', kind='RESULT', action='save', excluded_images={key: [before, before]})
+        detail = (await self.http.get('/' + KEY)).json()
+        draft = detail['reports'][-1]
+        self.assertFalse(draft['stale'])
+        self.assertEqual(draft['excluded_images'], {key: [before]})
+        self.assertEqual(detail['history'][-1]['changes'], ['SR-0 · 작업 전 이미지'])
+        self.assertNotIn(before, str(detail['history']))
+        self.assertEqual(draft['snapshot']['links'][0]['report_data']['before_images'], [before, legacy])
+        self.assertNotIn(before, str(draft['pages']))
+        self.assertIn(legacy, str(draft['pages']))
+        md = (await self.http.get(url + 'md')).text
+        self.assertEqual(md.count('![작업 전]'), 1)
+        self.assertEqual(md.count('data:image/png;base64,'), 2)
+        hwpx = await self.http.get(url + 'hwpx')
+        with ZipFile(BytesIO(hwpx.content)) as archive:
+            self.assertEqual(archive.read('Contents/section0.xml').count(b'<hp:pic '), 2)
+        self.user.permissions.remove('job')
+        await self.send('reports', code=403, kind='RESULT', action='save', excluded_images={key: []})
+        await self.send('reports', kind='RESULT', action='save', notes={key: '본문 수정'})
+        redacted = (await self.http.get('/' + KEY)).text
+        for src in (before, after, legacy):
+            self.assertNotIn(src, redacted)
+        self.assertNotIn('excluded_images', redacted)
+        self.user.permissions.append('job')
+        self.assertEqual((await d.get(KEY))['reports'][-1]['excluded_images'], {key: [before]})
+
+    async def test_result_image_exclusions_are_scoped_and_survive_refresh_and_revision(self):
+        await self.setup_round()
+        sid, other = self.ids[:2]
+        key = 'before' + sid
+        shared, removed, added, manual = [f'/api/uploads/pm/{uuid4().hex}.png' for _ in range(4)]
+        await self.send('reports', code=422, kind='PLAN', action='save', excluded_images={key: [shared]})
+        await self.send('reports', kind='PLAN', action='confirm')
+        _, entry = await self.make_work_documents()
+        collection = M.get_form_entries_collection()
+        await collection.update_one({'_id': ObjectId(entry)}, {'$set': {
+            'data.작업 결과': [{'작업 전 사진': [shared, removed], '작업 후 사진': [shared]}]}})
+        await self.send('links', kind='RESULT', entry_id=entry, sr_ids=[sid, other])
+        await self.send('reports', kind='RESULT', action='draft')
+        for invalid in ({'before' + self.ids[2]: [shared]}, {'after' + sid: [removed]}, {key: [manual]}):
+            await self.send('reports', code=422, kind='RESULT', action='save', excluded_images=invalid)
+        await self.send('reports', kind='RESULT', action='save', notes={key: f'추가 ![]({manual})'},
+                        excluded_images={key: [shared, removed]})
+        draft = (await self.http.get('/' + KEY)).json()['reports'][-1]
+        self.assertIn(manual, str(draft['pages']))
+        tables = [block for page in draft['pages'] for block in page if block.get('style') == 'comparison']
+        self.assertEqual(tables[0]['images'], {'1': {'1': [shared]}})
+        self.assertEqual(tables[1]['images'], {'1': {'0': [shared, removed], '1': [shared]}})
+        await collection.update_one({'_id': ObjectId(entry)}, {'$set': {
+            'data.작업 결과.0.작업 전 사진': [added, shared]}})
+        await self.send('reports', kind='RESULT', action='refresh')
+        await self.send('reports', kind='RESULT', action='confirm')
+        await self.send('reports', kind='RESULT', action='draft', reason='사진 복원')
+        reports = (await self.http.get('/' + KEY)).json()['reports']
+        for report in reports[-2:]:
+            self.assertEqual(report['excluded_images'], {key: [shared]})
+            first = next(b for p in report['pages'] for b in p if b.get('style') == 'comparison')
+            self.assertEqual(first['images']['1']['0'], [added])
+        await self.send('reports', kind='RESULT', action='save', excluded_images={key: []})
+        final, revision = (await self.http.get('/' + KEY)).json()['reports'][-2:]
+        self.assertEqual(final, reports[-2])
+        self.assertFalse(revision.get('excluded_images'))
+        first = next(b for p in revision['pages'] for b in p if b.get('style') == 'comparison')
+        self.assertEqual(first['images']['1']['0'], [added, shared])
+        self.assertIn(manual, str(first))
 
     async def test_service_report_export_and_redaction(self):
         await self.setup_round()

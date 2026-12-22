@@ -171,6 +171,15 @@ class ReportTests(unittest.IsolatedAsyncioTestCase):
             'action_token': context['action_token'], 'memo': '로그 정리 후 정상 동작 확인',
             'images': [], 'is_resolved': False, **values})
 
+    async def test_completed_action_requires_memo_in_report_editor(self):
+        doc = await self.create()
+        ctx = await self.action_context(doc, row_key=doc['snapshot']['servers'][0]['key'])
+        response = await self.write_action(doc, ctx, is_resolved=True, memo=' \n ')
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(await M.get_db()[M.HEALTH_ACTIONS].count_documents({}), 0)
+        unchanged = (await self.client.get('/reports/' + doc['id'])).json()
+        self.assertEqual(unchanged['version'], doc['version'])
+
     async def test_action_edit_updates_source_and_report_without_refreshing_metrics(self):
         doc = await self.create()
         before = deepcopy(doc['snapshot']['servers'][0])

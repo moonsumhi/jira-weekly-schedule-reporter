@@ -1,9 +1,9 @@
 <template>
   <q-dialog :model-value="modelValue" :maximized="isMaximized" :full-height="!isMaximized"
-    class="issue-detail-dialog" :persistent="!!assetEditor?.saving"
+    class="issue-detail-dialog" :persistent="!!assetEditor?.saving" :no-route-dismiss="routed"
     :position="isMaximized ? 'standard' : 'right'"
     :transition-show="isMaximized ? 'slide-up' : 'slide-left'" :transition-hide="isMaximized ? 'slide-down' : 'slide-right'"
-    @update:model-value="$emit('update:modelValue', $event)" @hide="dialogHistory.restoreScroll">
+    @update:model-value="$emit('update:modelValue', $event)" @hide="dialogHistory?.restoreScroll()">
     <q-card class="column issue-detail-card" :class="{ 'issue-detail-card--compact': !isMaximized }">
       <!-- Header -->
       <q-toolbar class="issue-detail-header">
@@ -19,6 +19,9 @@
           </div>
           <div class="issue-detail-heading-title ellipsis">{{ localIssue?.title }}</div>
         </div>
+        <q-btn flat round dense icon="link" aria-label="이슈 링크 복사" @click="copyIssueLink">
+          <q-tooltip>이슈 링크 복사</q-tooltip>
+        </q-btn>
         <q-btn flat round dense :icon="isMaximized ? 'fullscreen_exit' : 'fullscreen'"
           :aria-label="isMaximized ? '오른쪽 패널로 보기' : '전체 화면으로 보기'"
           @click="toggleDisplayMode">
@@ -556,14 +559,14 @@ const CommentAttachments = defineComponent({
     )
   },
 })
-import { Notify, Dialog, useQuasar } from 'quasar'
+import { Notify, Dialog, useQuasar, copyToClipboard } from 'quasar'
 import {
   updateIssue, deleteIssue, listIssues, createIssue, getIssue,
   listComments, createComment, deleteComment, toggleCommentReaction,
   uploadAttachment,
   getIssueHistory,
   ISSUE_STATUSES, STATUS_LABEL, STATUS_COLOR,
-  TYPE_ICON,
+  TYPE_ICON, ISSUE_TYPE_OPTIONS as typeOptions,
   type Issue, type IssueStatus, type IssueType, type IssuePriority, type InspectionCompletion,
   type IssueComment, type IssueHistory, type Attachment,
   type CommentReaction,
@@ -582,6 +585,7 @@ import IssueAssetLinks from './IssueAssetLinks.vue'
 
 const props = defineProps<{
   modelValue: boolean
+  routed?: boolean
   projectId: string
   projectKey?: string
   issue: Issue | null
@@ -591,27 +595,45 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'update:modelValue': [boolean]
+  'navigate': [Issue]
   'add-child': [string]
   'updated': [Issue]
   'deleted': [string]
 }>()
 
 const router = useRouter()
-const dialogHistory = createDialogHistory(window, () => emit('update:modelValue', false))
-watch(() => props.modelValue, (open) => { void dialogHistory.setOpen(open) }, { immediate: true })
+// Backlog and board already have a router entry for the issue. Other screens
+// keep their own URL and use the temporary dialog entry for Back.
+const dialogHistory = props.routed ? null : createDialogHistory(window, () => emit('update:modelValue', false))
 async function closeBeforeNavigation() {
+  if (!dialogHistory) return
   if (props.modelValue) emit('update:modelValue', false)
   await dialogHistory.close()
 }
-onBeforeRouteLeave(closeBeforeNavigation)
-onBeforeRouteUpdate(closeBeforeNavigation)
-onBeforeUnmount(() => dialogHistory.dispose())
+if (dialogHistory) {
+  watch(() => props.modelValue, open => { void dialogHistory.setOpen(open) }, { immediate: true })
+  onBeforeRouteLeave(closeBeforeNavigation)
+  onBeforeRouteUpdate(closeBeforeNavigation)
+  onBeforeUnmount(() => dialogHistory.dispose())
+}
 const tab = ref('detail')
 const assetEditor = ref<InstanceType<typeof IssueAssetLinks>>()
 const isMaximized = ref(true)
 const $q = useQuasar()
 const usePropertyTab = computed(() => !isMaximized.value || $q.screen.width < 768)
 const compactSection = ref<'content' | 'properties'>('content')
+
+async function copyIssueLink() {
+  if (!localIssue.value) return
+  const path = props.routed ? router.currentRoute.value.path : `/pm/projects/${encodeURIComponent(props.projectId)}/backlog`
+  const { href } = router.resolve({ path, query: { issueId: localIssue.value.id } })
+  try {
+    await copyToClipboard(new URL(href, window.location.href).href)
+    Notify.create({ type: 'positive', message: '이슈 링크를 복사했습니다.', timeout: 1500 })
+  } catch {
+    Notify.create({ type: 'negative', message: '이슈 링크를 복사할 수 없습니다.' })
+  }
+}
 
 async function openTag(tag: string) {
   if (assetEditor.value?.saving) return
@@ -623,10 +645,7 @@ async function openTag(tag: string) {
 async function openLinkedSr() {
   const srId = localIssue.value?.linkedSrId
   if (!srId) return
-  emit('update:modelValue', false)
-  // Finish the native Back used to remove the dialog entry before starting navigation.
-  // Otherwise it can race router.push and return the browser to the dashboard.
-  await dialogHistory.close()
+  await closeBeforeNavigation()
   try {
     await router.push(`/pm/sr/${encodeURIComponent(srId)}`)
   } catch (error) {
@@ -851,13 +870,6 @@ const FIELD_LABEL: Record<string, string> = {
 }
 
 const statusOptions = ISSUE_STATUSES.map(s => ({ label: STATUS_LABEL[s], value: s }))
-const typeOptions = [
-  { label: 'Epic', value: 'EPIC' },
-  { label: 'Story', value: 'STORY' },
-  { label: 'Task', value: 'TASK' },
-  { label: 'Bug', value: 'BUG' },
-  { label: 'Sub-task', value: 'SUB_TASK' },
-]
 const priorityOptions = [
   { label: '최고', value: 'HIGHEST' },
   { label: '높음', value: 'HIGH' },
@@ -896,8 +908,9 @@ function parseEffortToDays(effortMd: string | null | undefined): number | null {
   return rounded === 0 && days > 0 ? 0.001 : rounded
 }
 
-async function loadIssueContent(issue: Issue) {
+async function loadIssueContent(issue: Issue, navigating = false) {
   localIssue.value = { ...issue }
+  if (navigating && props.routed) emit('navigate', issue)
   pendingTaskType.value = false
   localStatus.value = issue.status
   localType.value = issue.type
@@ -914,6 +927,9 @@ async function loadIssueContent(issue: Issue) {
   addingSubTask.value = false
   replyingTo.value = null
 
+  comments.value = []
+  history.value = []
+  subIssues.value = []
   epicTasks.value = []
   const [cmtsR, histR, subsR, memsR, epsR, epicTasksR] = await Promise.allSettled([
     listComments(props.projectId, issue.id),
@@ -923,6 +939,7 @@ async function loadIssueContent(issue: Issue) {
     listIssues(props.projectId, { type: 'EPIC' }),
     issue.type === 'EPIC' ? listIssues(props.projectId, { epic_id: issue.id, type: 'TASK' }) : Promise.resolve([]),
   ])
+  if (!props.modelValue || localIssue.value?.id !== issue.id) return
   if (cmtsR.status === 'fulfilled') comments.value = cmtsR.value
   if (histR.status === 'fulfilled') history.value = histR.value
   if (subsR.status === 'fulfilled') {
@@ -945,7 +962,7 @@ function drillDown(sub: Issue) {
   if (!localIssue.value) return
   issueStack.value.push({ ...localIssue.value })
   tab.value = 'detail'
-  void loadIssueContent(sub)
+  void loadIssueContent(sub, true)
 }
 
 async function openParentIssue() {
@@ -959,10 +976,10 @@ async function openParentIssue() {
   parentLoading.value = true
   try {
     const parent = await getIssue(props.projectId, targetId)
-    if (localIssue.value?.id !== child.id) return
+    if (!props.modelValue || localIssue.value?.id !== child.id) return
     issueStack.value.push({ ...child })
     tab.value = 'detail'
-    await loadIssueContent(parent)
+    await loadIssueContent(parent, true)
   } catch (error) {
     Notify.create({ type: 'negative', message: getErrorMessage(error, '상위 작업을 불러오지 못했습니다.') })
   } finally {
@@ -974,7 +991,7 @@ function goBack() {
   const parent = issueStack.value.pop()
   if (parent) {
     tab.value = 'detail'
-    void loadIssueContent(parent)
+    void loadIssueContent(parent, true)
   }
 }
 
@@ -1005,15 +1022,19 @@ async function submitSubTask() {
   }
 }
 
-watch(() => props.modelValue, (open) => {
+watch([() => props.modelValue, () => props.issue?.id, () => props.initialCommentId], ([open, id, commentId], [wasOpen]) => {
   if (open && props.issue) {
+    if (wasOpen && id === localIssue.value?.id) {
+      if (commentId) scrollToComment(commentId)
+      return
+    }
     issueStack.value = []
     compactSection.value = 'content'
     tab.value = 'detail'
     void loadIssueContent(props.issue).then(async () => {
-      if (props.initialCommentId) {
+      if (commentId && props.modelValue && localIssue.value?.id === id && props.initialCommentId === commentId) {
         await nextTick()
-        scrollToComment(props.initialCommentId)
+        scrollToComment(commentId)
       }
     })
   } else if (!open) {

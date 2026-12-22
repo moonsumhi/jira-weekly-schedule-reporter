@@ -55,8 +55,9 @@ export interface ReportAction {
   hostName: string;
   memo: string;
   actor: string;
-  updatedAt?: string;
-  isResolved: boolean;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+  isResolved: boolean | null;
   images: string[];
 }
 export interface ReportActionTarget {
@@ -275,7 +276,7 @@ export async function saveReportAction(
   reportId: string,
   target: ReportActionTarget,
   context: ReportActionEditContext,
-  values: { memo: string; images: string[]; is_resolved: boolean },
+  values: { memo: string; images: string[]; is_resolved: boolean | null },
 ) {
   return (
     await api.put<{ report: InspectionReport; warning: string }>(`${base}/${reportId}/action`, {

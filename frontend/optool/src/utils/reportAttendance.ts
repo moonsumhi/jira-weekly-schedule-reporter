@@ -1,5 +1,9 @@
 type DaysValue = string | number | null | undefined
 
+export function attendanceNote(value: string | null | undefined): string | null {
+  return value?.trim() ? value : null
+}
+
 function decimalDays(value: DaysValue): { coefficient: bigint; scale: number } | null {
   const text = String(value ?? '').trim()
   if (!text || !Number.isFinite(Number(text)) || Number(text) < 0) return null

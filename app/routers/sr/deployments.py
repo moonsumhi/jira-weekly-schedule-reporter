@@ -77,6 +77,7 @@ class Document(Edit):
     action: Literal['draft', 'save', 'refresh', 'confirm']
     notes: dict[str, str] | None = None
     worker_ids: dict[str, list[str] | None] = Field(default_factory=dict)
+    excluded_images: dict[str, list[str]] = Field(default_factory=dict)
     reason: str = ''
 
 
@@ -85,7 +86,8 @@ async def index(user: Operator, month: str = ''):
     if month:
         d.validate_month(month)
     return [d.summary(doc) async for doc in d.rounds().find(
-        {'month': month} if month else {}, {'history': 0, 'reports.snapshot': 0, 'reports.notes': 0, 'links': 0}
+        {'month': month} if month else {},
+        {'history': 0, 'reports.snapshot': 0, 'reports.notes': 0, 'reports.excluded_images': 0, 'links': 0}
     ).sort('_id', -1)]
 
 

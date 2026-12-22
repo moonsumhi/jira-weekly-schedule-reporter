@@ -22,20 +22,48 @@
         </q-input>
         <div class="chosen-label">
           <strong aria-live="polite">선택한 작업자 {{ selected.length }}명</strong>
+          <span v-if="canReorder" class="order-hint">드래그로 순서 변경</span>
           <button v-if="selected.length" type="button" @click="selected = []">전체 해제</button>
         </div>
-        <div v-if="selected.length" class="chosen">
-          <button
-            v-for="user in selected"
-            :key="user.id"
-            type="button"
-            :aria-label="user.label + ' 선택 해제'"
-            @click="remove(user.id)"
-          >
-            {{ user.label }}
-            <q-icon name="close" size="14px" />
-          </button>
-        </div>
+        <draggable
+          v-if="selected.length"
+          v-model="selected"
+          tag="ol"
+          class="chosen"
+          aria-label="선택한 작업자 순서"
+          item-key="id"
+          handle=".worker-handle"
+          ghost-class="worker-ghost"
+          :disabled="!canReorder"
+          :animation="150"
+          :force-fallback="true"
+          :fallback-on-body="true"
+          :fallback-tolerance="4"
+        >
+          <template #item="{ element: user, index }">
+            <li
+              class="chosen-worker"
+              :tabindex="canReorder ? 0 : undefined"
+              :aria-label="`${index + 1}번째 ${user.label}`"
+              :aria-keyshortcuts="canReorder ? 'ArrowLeft ArrowRight ArrowUp ArrowDown' : undefined"
+              @keydown.left.self.prevent="moveWorker(index, -1, $event)"
+              @keydown.up.self.prevent="moveWorker(index, -1, $event)"
+              @keydown.right.self.prevent="moveWorker(index, 1, $event)"
+              @keydown.down.self.prevent="moveWorker(index, 1, $event)"
+            >
+              <span
+                class="worker-handle"
+                :title="canReorder ? '드래그하거나 방향키로 순서 변경' : undefined"
+              >
+                <q-icon v-if="canReorder" name="drag_indicator" size="16px" />
+                {{ user.label }}
+              </span>
+              <button type="button" :aria-label="user.label + ' 선택 해제'" @click="remove(user.id)">
+                <q-icon name="close" size="14px" />
+              </button>
+            </li>
+          </template>
+        </draggable>
         <p v-if="unmatched.length" class="notice">
           적용하면 기존 표기 중 계정을 확인할 수 없는 작업자는 제외됩니다.
           <span>{{ unmatched.join(' · ') }}</span>
@@ -78,7 +106,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import draggable from 'vuedraggable';
 import { listPmUsers } from 'src/services/pm/users';
 import { matchWorkers, workerChoices, type WorkerChoice } from './deploymentReportFields';
 
@@ -89,6 +118,7 @@ const loading = ref(true);
 const failed = ref(false);
 const choices = ref<WorkerChoice[]>([]);
 const selected = ref<WorkerChoice[]>([]);
+const canReorder = computed(() => selected.value.length > 1);
 const unmatched = ref<string[]>([]);
 const query = ref<string | null>('');
 const list = ref<HTMLElement>();
@@ -131,6 +161,17 @@ async function load() {
   }
 }
 onMounted(load);
+async function moveWorker(index: number, step: number, event: KeyboardEvent) {
+  const target = index + step;
+  const worker = selected.value[index];
+  if (!worker || target < 0 || target >= selected.value.length) return;
+  const item = event.currentTarget as HTMLElement;
+  selected.value.splice(index, 1);
+  selected.value.splice(target, 0, worker);
+  await nextTick();
+  item.focus();
+  item.scrollIntoView({ block: 'nearest' });
+}
 function remove(id: string) {
   selected.value = selected.value.filter((user) => user.id !== id);
 }
@@ -142,7 +183,7 @@ function apply() {
 
 <style scoped lang="scss">
 .worker-picker {
-  width: 480px;
+  width: 552px;
   max-width: calc(100vw - 24px);
   max-height: min(86dvh, 664px);
   display: flex;
@@ -160,11 +201,8 @@ footer,
   align-items: center;
   gap: 8px;
 }
-header,
-.chosen-label {
-  justify-content: space-between;
-}
 header {
+  justify-content: space-between;
   padding: 16px 16px 14px 20px;
   align-items: flex-start;
   h3 {
@@ -190,7 +228,12 @@ small,
   min-height: 26px;
   margin-top: 12px;
   font-size: 13px;
+  .order-hint {
+    color: var(--bo-secondary);
+    font-size: 12px;
+  }
   button {
+    margin-left: auto;
     background: none;
     border: 0;
     color: var(--bo-secondary);
@@ -199,22 +242,75 @@ small,
 }
 .chosen {
   flex-wrap: wrap;
-  max-height: min(100px, 16vh);
+  max-height: min(116px, 18dvh);
   overflow: auto;
+  overscroll-behavior: contain;
   gap: 6px;
-  padding-top: 5px;
-  button {
+  margin: 0;
+  padding: 6px 0 2px;
+  list-style: none;
+}
+.chosen-worker {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  font-size: 12px;
+  border-radius: var(--bo-control-radius);
+  color: var(--bo-accent-ink);
+  background: var(--bo-accent-soft);
+  &:focus-visible {
+    outline: 2px solid var(--q-primary);
+    outline-offset: -2px;
+  }
+  &.worker-ghost {
+    opacity: 0.4;
+    outline: 1px dashed currentColor;
+    outline-offset: -1px;
+  }
+  &.sortable-fallback {
+    opacity: 1 !important;
+    box-shadow: 0 4px 12px #10245229;
+  }
+  .worker-handle {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    padding: 4px 8px;
-    min-height: 28px;
-    font-size: 12px;
-    border-radius: var(--bo-control-radius);
+    gap: 3px;
+    padding: 5px 2px 5px 7px;
+    min-height: 32px;
+    overflow-wrap: anywhere;
+    user-select: none;
+  }
+  &[tabindex] .worker-handle {
+    cursor: grab;
+    touch-action: none;
+    &:active {
+      cursor: grabbing;
+    }
+  }
+  button {
+    flex: none;
+    width: 26px;
+    height: 26px;
+    margin: 0 2px 0 auto;
+    border-radius: 50%;
     border: 0;
-    color: var(--bo-accent-ink);
-    background: var(--bo-accent-soft);
+    color: inherit;
+    background: transparent;
     cursor: pointer;
+    &:hover,
+    &:focus-visible {
+      background: var(--bo-surface);
+    }
+  }
+}
+@media (max-width: 480px) {
+  .chosen {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .chosen-label {
+    flex-wrap: wrap;
+    gap: 4px;
   }
 }
 .notice {

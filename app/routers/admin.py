@@ -1,5 +1,5 @@
 # app/routers/admin.py
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -74,6 +74,14 @@ class UserUpdateRequest(BaseModel):
     extension: Optional[str] = None
     is_admin: Optional[bool] = None
     permissions: Optional[list[str]] = None
+
+
+class DepartedResponsibilityAssignRequest(BaseModel):
+    user_id: str
+
+
+class DepartedResponsibilityCloseRequest(BaseModel):
+    reason: str
 
 
 @router.get("/users", response_model=list[UserListItem])
@@ -283,9 +291,47 @@ async def unblock_user(user_id: str, admin: UserPublic = Depends(require_admin))
     )
 
 
+@router.get("/users/departed")
+async def list_departed_users(admin: UserPublic = Depends(require_admin)):
+    from app.services.departed_user_handover import list_departures
+
+    return await list_departures()
+
+
+@router.get("/users/departed/{departure_id}")
+async def get_departed_user(departure_id: str, admin: UserPublic = Depends(require_admin)):
+    from app.services.departed_user_handover import get_departure
+
+    return await get_departure(departure_id)
+
+
+@router.post("/users/departed/{departure_id}/items/{item_id}/assign")
+async def assign_departed_responsibility(
+    departure_id: str,
+    item_id: str,
+    body: DepartedResponsibilityAssignRequest,
+    admin: UserPublic = Depends(require_admin),
+):
+    from app.services.departed_user_handover import assign_item
+
+    return await assign_item(departure_id, item_id, body.user_id, admin)
+
+
+@router.post("/users/departed/{departure_id}/items/{item_id}/close")
+async def close_departed_responsibility(
+    departure_id: str,
+    item_id: str,
+    body: DepartedResponsibilityCloseRequest,
+    admin: UserPublic = Depends(require_admin),
+):
+    from app.services.departed_user_handover import close_item
+
+    return await close_item(departure_id, item_id, body.reason, admin)
+
+
 @router.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_user(user_id: str, admin: UserPublic = Depends(require_admin)):
-    """회원 삭제 (퇴사 등). 사용자 계정과 PM 조직·프로젝트 멤버십을 제거한다.
+    """회원 삭제 전에 이력과 담당 업무를 보존하고, 회원 계정/멤버십을 제거한다.
 
     담당 SR·이슈에는 삭제된 회원의 이름을 남기고 변경 이력을 기록한다.
     """
@@ -304,6 +350,19 @@ async def delete_user(user_id: str, admin: UserPublic = Depends(require_admin)):
 
     deleted_name = doc.get("full_name") or doc["email"]
     actor_name = admin.full_name or admin.email
+    deleted_at = datetime.now(timezone.utc)
+
+    # 계정을 제거하기 전에 역할·일감·소유 자료를 별도 보관한다. 보관에 실패하면
+    # 실제 삭제를 진행하지 않아 담당 업무가 추적 불가능해지는 상황을 막는다.
+    from app.services.departed_user_handover import capture_departure
+
+    archive = await capture_departure(doc, admin, deleted_at)
+    await MongoClientManager.get_departed_users_collection().update_one(
+        {"former_user_id": str(_id)},
+        {"$setOnInsert": archive},
+        upsert=True,
+    )
+
     issues = MongoClientManager.get_pm_issues_collection()
     async for issue in issues.find({"assignee_id": _id}, {"_id": 1}):
         old_name = deleted_name
@@ -332,11 +391,37 @@ async def delete_user(user_id: str, admin: UserPublic = Depends(require_admin)):
         {"$set": {"user_name": deleted_name}},
     )
 
+    # 개인 게시판은 즉시 삭제하지 않고 30일간 보존한다. 후임을 배정하면 보존
+    # 표시와 자동 정리 예정일을 해제해 게시판을 정상 소유 자료로 되돌린다.
+    personal_boards = MongoClientManager.get_boards_collection()
+    personal_board = await personal_boards.find_one({
+        "is_personal": True,
+        "owner_id": str(_id),
+        "owner_deleted_at": {"$exists": False},
+    })
+    if personal_board:
+        await personal_boards.update_one(
+            {
+                "_id": personal_board["_id"],
+                "is_personal": True,
+                "owner_id": str(_id),
+                "owner_deleted_at": {"$exists": False},
+            },
+            {"$set": {
+                "owner_deleted_at": deleted_at,
+                "purge_after": deleted_at + timedelta(days=30),
+            }},
+        )
+
     # PM 조직·프로젝트 멤버십 정리
     await MongoClientManager.get_pm_org_members_collection().delete_many({"user_id": _id})
     await MongoClientManager.get_pm_project_members_collection().delete_many({"user_id": _id})
     # 계정 삭제
     await users.delete_one({"_id": _id})
+    await MongoClientManager.get_departed_users_collection().update_one(
+        {"former_user_id": str(_id)},
+        {"$set": {"status": "COMPLETE"}},
+    )
 
 
 class AuditLogItem(BaseModel):
