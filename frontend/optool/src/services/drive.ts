@@ -117,7 +117,7 @@ export const driveService = {
     form.append('editor_ids', JSON.stringify(options.editorIds))
     form.append('tags', JSON.stringify(options.tags))
     if (options.folderId) form.append('folder_id', options.folderId)
-    return api.post<DriveDocument>('/drive/archives', form).then((response) => response.data)
+    return api.post<DriveDocument>('/drive/archives', form, { timeout: 60 * 60 * 1000 }).then((response) => response.data)
   },
   downloadArchive: (id: string) => api.get<Blob>(`/drive/documents/${id}/archive`, { responseType: 'blob' }).then((response) => response.data),
   update: (id: string, input: DriveDocumentInput) => api.put<DriveDocument>(`/drive/documents/${id}`, input).then((response) => response.data),

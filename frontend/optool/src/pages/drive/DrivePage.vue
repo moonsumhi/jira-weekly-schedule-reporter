@@ -397,7 +397,7 @@
       <q-card class="drive-import-card" :class="{ 'drive-editor--dark': $q.dark.isActive }">
         <q-card-section>
           <div class="text-h6">{{ importMode === 'folder' ? '폴더 업로드' : '파일 업로드' }}</div>
-          <div class="text-caption text-grey-7">TXT·HWP·HWPX·DOC·DOCX는 문서로 변환하고 XLSX·CSV는 엑셀 문서로 등록합니다. ZIP·7Z·RAR·TAR·GZ는 원본 그대로 보관합니다. 폴더 구조와 태그도 유지됩니다. 일반 문서 50MB, 엑셀·CSV 32MB, 압축파일 100MB, 한 번에 최대 {{ MAX_IMPORT_FILES }}개</div>
+          <div class="text-caption text-grey-7">TXT·HWP·HWPX·DOC·DOCX는 문서로 변환하고 XLSX·CSV는 엑셀 문서로 등록합니다. ZIP·7Z·RAR·TAR·GZ는 원본 그대로 보관합니다. 폴더 구조와 태그도 유지됩니다. 일반 문서 50MB, 엑셀·CSV 32MB, 압축파일 2GB, 한 번에 최대 {{ MAX_IMPORT_FILES }}개</div>
         </q-card-section>
         <q-card-section class="q-pt-none">
           <q-file v-if="importMode === 'files'" v-model="importFiles" outlined multiple append use-chips accept=".txt,.hwp,.hwpx,.doc,.docx,.xlsx,.csv,.zip,.7z,.rar,.tar,.gz,.tgz"
@@ -1206,7 +1206,7 @@ async function importDocuments() {
       if (extension === 'xlsx' || extension === 'csv') {
         if (file.size > 32 * 1024 * 1024) throw new Error('엑셀 및 CSV 파일은 32MB 이하만 업로드할 수 있습니다.')
       } else if (isArchive) {
-        if (file.size > 100 * 1024 * 1024) throw new Error('압축파일은 100MB 이하만 업로드할 수 있습니다.')
+        if (file.size > 2 * 1024 * 1024 * 1024) throw new Error('압축파일은 2GB 이하만 업로드할 수 있습니다.')
       } else if (file.size > 50 * 1024 * 1024) {
         throw new Error('일반 문서는 50MB 이하만 업로드할 수 있습니다.')
       }

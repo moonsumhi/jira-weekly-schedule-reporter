@@ -23,7 +23,7 @@ from app.utils.mongo import oid as parse_oid
 
 router = APIRouter()
 MAX_DRIVE_TAGS = 50
-MAX_ARCHIVE_BYTES = 100 * 1024 * 1024
+MAX_ARCHIVE_BYTES = 2 * 1024 * 1024 * 1024
 ARCHIVE_EXTENSIONS = {".zip", ".7z", ".rar", ".tar", ".gz", ".tgz"}
 ARCHIVE_STORAGE = Path(os.getenv("DRIVE_ARCHIVE_DIR", "/app/uploads/drive-archives"))
 
@@ -696,7 +696,7 @@ async def upload_archive(
             while chunk := await file.read(1024 * 1024):
                 size += len(chunk)
                 if size > MAX_ARCHIVE_BYTES:
-                    raise HTTPException(status_code=413, detail="압축파일은 100MB 이하만 업로드할 수 있습니다.")
+                    raise HTTPException(status_code=413, detail="압축파일은 2GB 이하만 업로드할 수 있습니다.")
                 target.write(chunk)
         if not size:
             raise HTTPException(status_code=400, detail="빈 파일은 업로드할 수 없습니다.")
