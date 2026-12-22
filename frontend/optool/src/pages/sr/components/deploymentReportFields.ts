@@ -65,12 +65,35 @@ function serviceCategory(service: string, rules: [string, string][]) {
   return '';
 }
 
-export function reportFields(report: Report, notes = report.notes) {
+export function reportFields(
+  report: Report,
+  notes = report.notes,
+  imageChanges: Record<string, string[]> = {},
+) {
   const plan = report.kind === 'PLAN';
+  // Use the edition's original links, including photos hidden from the printed table.
+  const photos = new Map<string, Set<string>>();
+  for (const link of report.snapshot.links || []) {
+    if (plan || link.unavailable || !link.reportData) continue;
+    for (const side of ['before', 'after'] as const) {
+      const sources = link.reportData[`${side}Images`];
+      if (!sources?.length) continue;
+      for (const id of link.srIds) {
+        const key = side + id;
+        const paths = photos.get(key) ?? new Set<string>();
+        sources.forEach((src) => paths.add(src));
+        photos.set(key, paths);
+      }
+    }
+  }
   function field(name: string, title: string, hint: string, scope = '', original = '', srNo = '') {
+    const key = name + scope;
     return {
       name,
-      key: name + scope,
+      key,
+      linkedImages: [...(photos.get(key) || [])],
+      savedExcluded: report.excludedImages?.[key] || [],
+      imagesChanged: key in imageChanges,
       title,
       editorLabel: srNo ? srNo + ' · ' + title : title,
       placeholder: title + ' 입력',

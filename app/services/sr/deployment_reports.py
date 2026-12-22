@@ -201,6 +201,24 @@ async def default_worker_labels(snap):
     return {'assigned': assigned, 'documents': documents}
 
 
+def update_excluded_images(report, updates):
+    # Keep exclusions separate from the original snapshot used for change detection.
+    if not updates and not report.get('excluded_images'):
+        return
+    available = forms.linked_images(report['snapshot'])
+    for key, sources in updates.items():
+        check(key in available and set(sources).issubset(available[key]),
+              '작업결과서에 연결된 이미지를 확인해 주세요.')
+    requested = {**report.get('excluded_images', {}), **updates}
+    # Refreshes and new editions retain only exclusions that still apply.
+    report['excluded_images'] = {}
+    for key, sources in requested.items():
+        selected = set(sources)
+        kept = [src for src in available.get(key, ()) if src in selected]
+        if kept:
+            report['excluded_images'][key] = kept
+
+
 async def update_fields(report, body):
     """Store editable account IDs alongside the display names used in this edition."""
     notes = body.notes or {}
@@ -208,6 +226,7 @@ async def update_fields(report, body):
         if key.startswith('workers'):
             check(value == report['notes'].get(key, ''), '작업자는 백오피스 사용자 목록에서 선택해 주세요.')
     update_notes(report, notes)
+    update_excluded_images(report, body.excluded_images)
     if not body.worker_ids:
         return
 
@@ -292,7 +311,7 @@ FIELD_NAMES = {
 }
 
 
-def field_changes(report, previous, workers):
+def field_changes(report, previous, workers, excluded):
     """Only record field names and SR numbers, never the edited text or images."""
     notes = report['notes']
     items = report['snapshot']['items']
@@ -306,6 +325,8 @@ def field_changes(report, previous, workers):
             if (previous.get(key, '') != notes.get(key, '') or
                     workers.get(key) != report['worker_ids'].get(key)):
                 labels.append(FIELD_NAMES[name])
+            if excluded.get(key) != report.get('excluded_images', {}).get(key):
+                labels.append(FIELD_NAMES[name] + ' 이미지')
         if labels:
             prefix = ', '.join(numbers[sid] for sid in ids)
             changes.append((prefix + ' · ' if ids else '') + ', '.join(labels))
@@ -344,6 +365,9 @@ def source_changes(before, after):
 async def report(doc, body, user):
     kind = body.kind
     is_plan = kind == 'PLAN'
+    if body.excluded_images:
+        allow(d.has_job(user))
+        check(not is_plan, '작업결과서 이미지는 배포결과서에서만 제외할 수 있습니다.')
     check(not doc.get('completion'), 'SR 자동 처리 중입니다. 잠시 후 다시 확인해 주세요.', 409)
     check(doc['phase'] in (d.BEFORE if is_plan else ('PLANNED', 'REVIEW', 'CLOSED')), '현재 단계에서 작성할 수 없습니다.')
     check(not d.pending_move(doc), '이동 중인 SR을 먼저 처리해 주세요.', 409)
@@ -368,6 +392,8 @@ async def report(doc, body, user):
                    'reason': body.reason, 'author': '', 'confirmed': ''}
         if not is_plan and not prev:
             copy_plan_workers(doc, current)
+        if prev and prev.get('excluded_images'):
+            current['excluded_images'] = deepcopy(prev['excluded_images'])
         current['notes'].update(date=d.kst(d.now())[:10], writer=forms.unique([user.team, user.full_name or user.email], ' '))
         await update_fields(current, body)
         doc['reports'].append(current)
@@ -379,13 +405,15 @@ async def report(doc, body, user):
         current['snapshot'] = current_format(doc, current)
         notes = current['notes'].copy()
         workers = current.get('worker_ids', {}).copy()
+        excluded = current.get('excluded_images', {})
         await update_fields(current, body)
-        changes = field_changes(current, notes, workers)
+        changes = field_changes(current, notes, workers, excluded)
         if body.action == 'refresh':
             changes.extend(source_changes(current['snapshot'], data))
             current['snapshot'] = data
             current['structured'] = True
             update_notes(current, {})
+            update_excluded_images(current, {})
         action = '자료 갱신' if body.action == 'refresh' else '저장'
         if body.action == 'confirm':
             check(data == current['snapshot'], '자료가 바뀌었습니다. 최신 내용을 불러와 검토해 주세요.', 409)
@@ -437,6 +465,7 @@ async def present(doc, report, user, *, inline=False):
     job = d.has_job(user)
     if not job:
         visible['snapshot']['links'] = []
+        visible.pop('excluded_images', None)
     if not visible['final']:
         visible['worker_labels'] = await default_worker_labels(visible['snapshot'])
     visible['pages'], visible['defaults'], visible['systems'] = forms.render_report(doc, visible, inline=inline)

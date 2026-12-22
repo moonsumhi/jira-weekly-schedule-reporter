@@ -2079,10 +2079,72 @@ class DeploymentTests(unittest.IsolatedAsyncioTestCase):
         hwpx = await self.http.get(url + 'hwpx')
         with ZipFile(BytesIO(hwpx.content)) as archive:
             self.assertEqual(archive.read('Contents/section0.xml').count(b'<hp:pic '), 3)
+        key = 'before' + self.ids[0]
+        await self.send('reports', kind='RESULT', action='save', excluded_images={key: [before, before]})
+        detail = (await self.http.get('/' + KEY)).json()
+        draft = detail['reports'][-1]
+        self.assertFalse(draft['stale'])
+        self.assertEqual(draft['excluded_images'], {key: [before]})
+        self.assertEqual(detail['history'][-1]['changes'], ['SR-0 · 작업 전 이미지'])
+        self.assertNotIn(before, str(detail['history']))
+        self.assertEqual(draft['snapshot']['links'][0]['report_data']['before_images'], [before, legacy])
+        self.assertNotIn(before, str(draft['pages']))
+        self.assertIn(legacy, str(draft['pages']))
+        md = (await self.http.get(url + 'md')).text
+        self.assertEqual(md.count('![작업 전]'), 1)
+        self.assertEqual(md.count('data:image/png;base64,'), 2)
+        hwpx = await self.http.get(url + 'hwpx')
+        with ZipFile(BytesIO(hwpx.content)) as archive:
+            self.assertEqual(archive.read('Contents/section0.xml').count(b'<hp:pic '), 2)
         self.user.permissions.remove('job')
+        await self.send('reports', code=403, kind='RESULT', action='save', excluded_images={key: []})
+        await self.send('reports', kind='RESULT', action='save', notes={key: '본문 수정'})
         redacted = (await self.http.get('/' + KEY)).text
         for src in (before, after, legacy):
             self.assertNotIn(src, redacted)
+        self.assertNotIn('excluded_images', redacted)
+        self.user.permissions.append('job')
+        self.assertEqual((await d.get(KEY))['reports'][-1]['excluded_images'], {key: [before]})
+
+    async def test_result_image_exclusions_are_scoped_and_survive_refresh_and_revision(self):
+        await self.setup_round()
+        sid, other = self.ids[:2]
+        key = 'before' + sid
+        shared, removed, added, manual = [f'/api/uploads/pm/{uuid4().hex}.png' for _ in range(4)]
+        await self.send('reports', code=422, kind='PLAN', action='save', excluded_images={key: [shared]})
+        await self.send('reports', kind='PLAN', action='confirm')
+        _, entry = await self.make_work_documents()
+        collection = M.get_form_entries_collection()
+        await collection.update_one({'_id': ObjectId(entry)}, {'$set': {
+            'data.작업 결과': [{'작업 전 사진': [shared, removed], '작업 후 사진': [shared]}]}})
+        await self.send('links', kind='RESULT', entry_id=entry, sr_ids=[sid, other])
+        await self.send('reports', kind='RESULT', action='draft')
+        for invalid in ({'before' + self.ids[2]: [shared]}, {'after' + sid: [removed]}, {key: [manual]}):
+            await self.send('reports', code=422, kind='RESULT', action='save', excluded_images=invalid)
+        await self.send('reports', kind='RESULT', action='save', notes={key: f'추가 ![]({manual})'},
+                        excluded_images={key: [shared, removed]})
+        draft = (await self.http.get('/' + KEY)).json()['reports'][-1]
+        self.assertIn(manual, str(draft['pages']))
+        tables = [block for page in draft['pages'] for block in page if block.get('style') == 'comparison']
+        self.assertEqual(tables[0]['images'], {'1': {'1': [shared]}})
+        self.assertEqual(tables[1]['images'], {'1': {'0': [shared, removed], '1': [shared]}})
+        await collection.update_one({'_id': ObjectId(entry)}, {'$set': {
+            'data.작업 결과.0.작업 전 사진': [added, shared]}})
+        await self.send('reports', kind='RESULT', action='refresh')
+        await self.send('reports', kind='RESULT', action='confirm')
+        await self.send('reports', kind='RESULT', action='draft', reason='사진 복원')
+        reports = (await self.http.get('/' + KEY)).json()['reports']
+        for report in reports[-2:]:
+            self.assertEqual(report['excluded_images'], {key: [shared]})
+            first = next(b for p in report['pages'] for b in p if b.get('style') == 'comparison')
+            self.assertEqual(first['images']['1']['0'], [added])
+        await self.send('reports', kind='RESULT', action='save', excluded_images={key: []})
+        final, revision = (await self.http.get('/' + KEY)).json()['reports'][-2:]
+        self.assertEqual(final, reports[-2])
+        self.assertFalse(revision.get('excluded_images'))
+        first = next(b for p in revision['pages'] for b in p if b.get('style') == 'comparison')
+        self.assertEqual(first['images']['1']['0'], [added, shared])
+        self.assertIn(manual, str(first))
 
     async def test_service_report_export_and_redaction(self):
         await self.setup_round()

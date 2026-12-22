@@ -191,6 +191,7 @@
           :placeholder="field.hint"
           @update:model-value="update(field, $event)"
         />
+        <DeploymentLinkedImages v-if="field.linkedImages.length" :field="field" :busy="busy" />
       </div>
     </div>
   </section>
@@ -201,6 +202,7 @@ import { computed, defineAsyncComponent, inject, ref } from 'vue';
 import { displayTime, outcomes } from 'src/services/srDeployments';
 import { allowsReportImages, type ReportField, type reportFields } from './deploymentReportFields';
 import { imageTypes, planImagesKey } from './deploymentPlanImages';
+import DeploymentLinkedImages from './DeploymentLinkedImages.vue';
 
 const MarkdownEditor = defineAsyncComponent(() => import('src/components/MarkdownEditor.vue'));
 type Request = ReturnType<typeof reportFields>['services'][number]['requests'][number];
@@ -266,7 +268,7 @@ function select(request: Request) {
   emptyKey.value = '';
 }
 const changed = (field: ReportField) =>
-  (props.notes[field.key] || '') !== (props.saved[field.key] || '');
+  field.imagesChanged || (props.notes[field.key] || '') !== (props.saved[field.key] || '');
 function update(field: ReportField, text: string) {
   emptyKey.value = !text && field.original ? field.key : '';
   emit('update', field.key, text === field.original ? '' : text);

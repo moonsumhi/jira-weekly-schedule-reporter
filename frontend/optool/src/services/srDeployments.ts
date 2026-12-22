@@ -69,6 +69,7 @@ export interface Work {
 }
 export interface WorkLink extends Work {
   srIds: string[];
+  reportData?: { beforeImages?: string[]; afterImages?: string[] };
   kind: Kind;
   planId: string;
   planPairs?: { srId: string; planId: string }[];
@@ -125,6 +126,7 @@ export type ReportBlock =
     };
 export interface Report extends Edition {
   notes: Record<string, string>;
+  excludedImages?: Record<string, string[]>;
   workerIds?: Record<string, string[]>;
   snapshot: Snapshot;
   confirmed: string;

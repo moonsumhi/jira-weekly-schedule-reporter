@@ -71,6 +71,17 @@
         @keydown.esc="cancel"
       />
     </span>
+    <DeploymentLinkedImages
+      v-if="
+        typeof part !== 'string' &&
+        (draft.fields[part.key]?.name === 'before' || draft.fields[part.key]?.name === 'after')
+      "
+      :key="part.key"
+      :field="draft.fields[part.key]!"
+      :busy="draft.busy"
+      inline
+      @add="addFiles(part.key, $event)"
+    />
   </template>
 </template>
 
@@ -78,6 +89,7 @@
 import { inject, ref } from 'vue';
 import { isPlanImage, planImagesKey, resizeInlineImage } from './deploymentPlanImages';
 import DeploymentReportMarkdown from './DeploymentReportMarkdown.vue';
+import DeploymentLinkedImages from './DeploymentLinkedImages.vue';
 import type { ReportPart } from 'src/services/srDeployments';
 import { allowsReportImages, showReportPrefix, type ReportDraft } from './deploymentReportFields';
 
@@ -116,14 +128,24 @@ function resize(key: string, event: MouseEvent) {
   );
   const index = siblings.indexOf(target);
   const text = value(key);
+  function edit(width: number | null | 'remove') {
+    if (text !== value(key)) return;
+    const result = resizeInlineImage(text, url, index, width);
+    const next = width === 'remove' ? result.trimEnd() : result;
+    props.draft.update(key, next === props.draft.fields[key]?.original ? '' : next);
+  }
   images.sizing.value = {
     url,
-    apply(width) {
-      if (text !== value(key)) return;
-      const next = resizeInlineImage(text, url, index, width);
-      props.draft.update(key, next === props.draft.fields[key]?.original ? '' : next);
-    },
+    apply: edit,
+    remove: () => edit('remove'),
   };
+}
+function addFiles(key: string, files: File[]) {
+  let text = value(key);
+  void images.add(files, (url) => {
+    text += (text ? '\n\n' : '') + '![](' + url + ')';
+    props.draft.update(key, text);
+  });
 }
 function paste(key: string, event: ClipboardEvent) {
   if (!allowsReportImages(props.draft.fields[key]?.name)) return;

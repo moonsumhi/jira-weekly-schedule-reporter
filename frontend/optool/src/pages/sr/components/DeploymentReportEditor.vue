@@ -213,7 +213,7 @@ const emit = defineEmits<{ update: [key: string, value: string]; workers: [key: 
 const search = ref<string | null>('');
 const cleared = ref('');
 const changed = (f: Fields['overview'][number]) =>
-  (props.notes[f.key] || '') !== (props.saved[f.key] || '');
+  f.imagesChanged || (props.notes[f.key] || '') !== (props.saved[f.key] || '');
 const overviewChanged = computed(() => props.fields.overview.some(changed));
 const sectionTitle = '시스템별 내용';
 const services = computed(() =>

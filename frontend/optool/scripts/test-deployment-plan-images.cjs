@@ -41,9 +41,28 @@ test('이미지 너비는 각 삽입 위치에 저장하고 허용된 첨부 경
   assert.equal(sizedPlanImage(half, null), full)
   const sample = '![가](' + full + ') **확인** ![나](' + full + ')'
   assert.equal(resizeInlineImage(sample, full, 1, 50), '![가](' + full + ') **확인** ![나](' + half + ')')
+  assert.equal(resizeInlineImage(sample, full, 1, 'remove'), '![가](' + full + ') **확인** ')
+  assert.equal(resizeInlineImage('전 ![사진](<' + full + '>) 후', full, 0, 'remove'), '전  후')
   for (const suffix of ['#width=0', '#width=105', '#width=-10', '#width=50px', '?width=50', '#width=50#x']) {
     assert.equal(isPlanImage(full + suffix), false)
   }
+})
+
+test('작업결과서 사진을 복원할 때 빈 배열을 보내고 원상복구하면 변경 표시를 지운다', () => {
+  const { imageChanges, toggleLinkedImage } = fixture()
+  const before = { key: 'before1', linkedImages: [url(1), url(2)], savedExcluded: [url(1)] }
+  const after = { ...before, key: 'after1', savedExcluded: [] }
+  toggleLinkedImage(before, url(1))
+  assert.deepEqual([...imageChanges.value.before1], [])
+  toggleLinkedImage(after, url(1))
+  toggleLinkedImage(before, url(2))
+  toggleLinkedImage(before, url(1))
+  assert.deepEqual([...imageChanges.value.before1], [url(1), url(2)])
+  assert.deepEqual([...imageChanges.value.after1], [url(1)])
+  toggleLinkedImage(before, url(2))
+  toggleLinkedImage(after, url(1))
+  assert.deepEqual(Object.keys(imageChanges.value), [])
+  assert.deepEqual(before.savedExcluded, [url(1)])
 })
 
 test('세부사항에 붙여넣은 이미지를 순서대로 올리고 파일 주소만 삽입한다', async () => {

@@ -110,6 +110,9 @@
       >
         저장된 {{ field.title }} · {{ current.notes[field.key] || field.original || '비어 있음' }}
       </div>
+      <div v-for="field in allFields.filter((f) => f.imagesChanged)" :key="field.key + '-photos'">
+        {{ field.editorLabel }} · 저장된 이미지 제외 {{ field.savedExcluded.length }}장
+      </div>
       <template #action>
         <q-btn flat label="저장된 값 사용" :disable="uploading" @click="reset" />
         <q-btn v-if="editable" flat label="내 입력 유지" @click="conflict = false" />
@@ -227,7 +230,7 @@ const props = defineProps<{
 const emit = defineEmits<{ items: []; schedule: [] }>();
 const images = usePlanImages();
 provide(planImagesKey, images);
-const { uploading, sizing } = images;
+const { uploading, sizing, imageChanges } = images;
 const busy = computed(() => props.busy || uploading.value);
 const route = useRoute(),
   router = useRouter(),
@@ -243,6 +246,9 @@ const reports = computed(() =>
       ),
       workerIds: Object.fromEntries(
         Object.entries(report.workerIds || {}).map(([key, value]) => [key.toLowerCase(), value]),
+      ),
+      excludedImages: Object.fromEntries(
+        Object.entries(report.excludedImages || {}).map(([key, value]) => [key.toLowerCase(), value]),
       ),
     })),
 );
@@ -279,7 +285,7 @@ const workerTarget = ref<{
 } | null>(null);
 const fields = computed(() =>
   current.value
-    ? reportFields(current.value, notes.value)
+    ? reportFields(current.value, notes.value, imageChanges.value)
     : { overview: [], services: [], plan: false },
 );
 const allFields = computed(() => [
@@ -312,6 +318,7 @@ const dirty = computed(
   () =>
     editable.value &&
     (Object.keys(workerChanges.value).length > 0 ||
+      Object.keys(imageChanges.value).length > 0 ||
       allFields.value.some(
         (f) => (notes.value[f.key] || '') !== (current.value?.notes[f.key] || ''),
       )),
@@ -477,6 +484,7 @@ function remember() {
 function reset() {
   notes.value = { ...current.value?.notes };
   workerChanges.value = {};
+  imageChanges.value = {};
   workerTarget.value = null;
   conflict.value = false;
 }
@@ -490,12 +498,14 @@ watch(
       !old.final &&
       v?.edition === old.edition &&
       (Object.keys(workerChanges.value).length ||
+        Object.keys(imageChanges.value).length ||
         JSON.stringify(notes.value) !== JSON.stringify(old.notes))
     ) {
       if (v.final) reset();
       else if (
         JSON.stringify(v.notes) !== JSON.stringify(old.notes) ||
-        JSON.stringify(v.workerIds) !== JSON.stringify(old.workerIds)
+        JSON.stringify(v.workerIds) !== JSON.stringify(old.workerIds) ||
+        JSON.stringify(v.excludedImages) !== JSON.stringify(old.excludedImages)
       )
         conflict.value = true;
     } else reset();
@@ -531,6 +541,7 @@ async function change(action: string) {
   }
   const input = { ...notes.value };
   const changes = { ...workerChanges.value };
+  const excluded = { ...imageChanges.value };
   const text = Object.fromEntries(
     Object.entries(input).filter(([key]) => !key.startsWith('workers')),
   );
@@ -541,15 +552,18 @@ async function change(action: string) {
     action,
     notes: text,
     worker_ids: changes,
+    excluded_images: excluded,
   });
   saving = false;
   if (!ok && !current.value?.final) {
     conflict.value =
       version !== props.round.version &&
       (Object.keys(changes).length > 0 ||
+        Object.keys(excluded).length > 0 ||
         JSON.stringify(input) !== JSON.stringify(current.value?.notes));
     notes.value = input;
     workerChanges.value = changes;
+    imageChanges.value = excluded;
   }
 }
 function confirmationMessage() {

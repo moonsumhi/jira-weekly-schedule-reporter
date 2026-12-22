@@ -44,12 +44,14 @@
                       </div>
                     </template>
                     <template v-else>{{ cell }}</template>
-                    <img
-                      v-for="(src, j) in part.images?.[r]?.[c]"
-                      :key="src"
-                      :src="src"
-                      :alt="(c ? '작업 후' : '작업 전') + ' 사진 ' + (j + 1)"
-                    />
+                    <template v-if="!draft || !part.edits?.[r]?.[c]">
+                      <img
+                        v-for="(src, j) in part.images?.[r]?.[c]"
+                        :key="src"
+                        :src="src"
+                        :alt="(c ? '작업 후' : '작업 전') + ' 사진 ' + (j + 1)"
+                      />
+                    </template>
                   </component>
                 </template>
               </tr>

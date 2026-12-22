@@ -202,6 +202,20 @@ def plan_groups(items, notes):
         yield scope, ids
 
 
+def linked_images(snap):
+    """Keep the original order within each SR and side, even for a shared work result."""
+    images = {}
+    for link in snap['links']:
+        if link['unavailable']:
+            continue
+        for side in ('before', 'after'):
+            sources = link.get('report_data', {}).get(side + '_images', [])
+            if sources:
+                for sid in link['sr_ids']:
+                    images.setdefault(side + sid, {}).update(dict.fromkeys(sources))
+    return {key: list(sources) for key, sources in images.items()}
+
+
 def service_rows(report, baseline):
     snap = report['snapshot']
     labels = report.get('worker_labels', {})
@@ -213,6 +227,8 @@ def service_rows(report, baseline):
         for scope, ids in plan_groups(baseline['snapshot']['items'], previous):
             scopes.update(dict.fromkeys(ids, scope))
     by_sr = {}
+    photos = linked_images(snap)
+    excluded = report.get('excluded_images', {})
     for link in snap['links']:
         if link['unavailable']:
             continue
@@ -251,8 +267,8 @@ def service_rows(report, baseline):
                 defaults[field] = (previous.get(field + scopes.get(sid, sid))
                                    or previous.get(field + sid) or defaults[field])
         values = {field: report['notes'].get(field + sid) or defaults[field] for field in ROW_FIELDS[report['kind']]}
-        images = [list(dict.fromkeys(src for doc in docs for src in doc.get(side + '_images', [])))
-                  for side in ('before', 'after')]
+        images = [[src for src in photos.get(key, ()) if src not in excluded.get(key, ())]
+                  for key in ('before' + sid, 'after' + sid)]
         yield {**values, 'item': item, 'images': images, 'defaults': defaults}
 
 
