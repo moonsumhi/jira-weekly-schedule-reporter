@@ -31,6 +31,29 @@ test('계획서 세부사항과 결과서 작업 전후에서 빈칸, 목록, �
   assert.equal(showReportPrefix('- ', '- (개선) 통계 조회'), false)
 })
 
+test('배포결과서의 작업 전후 사진은 SR별로 묶고 중복과 열람 불가 문서를 제외한다', () => {
+  const report = {
+    kind: 'RESULT', notes: {}, defaults: [{}, {}], excludedImages: { before1: ['a'] },
+    snapshot: {
+      items: [{ srId: '1' }, { srId: '2' }],
+      links: [
+        { srIds: ['1', '2'], reportData: { beforeImages: ['a'], afterImages: ['b'] } },
+        { srIds: ['1'], reportData: { beforeImages: ['a', 'c'] } },
+        { srIds: ['1'], unavailable: true, reportData: { afterImages: ['d'] } },
+      ],
+    },
+  }
+  const fields = reportFields(report, {}, { after1: ['b'] }).services.flatMap(s => s.fields)
+  const get = key => fields.find(f => f.key === key)
+  assert.deepEqual(get('before1').linkedImages, ['a', 'c'])
+  assert.deepEqual(get('before1').savedExcluded, ['a'])
+  assert.deepEqual(get('before2').linkedImages, ['a'])
+  assert.deepEqual(get('before2').savedExcluded, [])
+  assert.deepEqual(get('after1').linkedImages, ['b'])
+  assert.equal(get('after1').imagesChanged, true)
+  assert.equal(get('after2').imagesChanged, false)
+})
+
 test('계획서의 시스템 공통 정보와 SR별 편집란은 미리보기와 같은 키를 유지한다', () => {
   const report = {
     kind: 'PLAN', notes: {}, snapshot: { items: [

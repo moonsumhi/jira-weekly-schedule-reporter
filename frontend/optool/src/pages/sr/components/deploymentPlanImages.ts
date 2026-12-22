@@ -2,6 +2,7 @@ import { ref, shallowRef, type InjectionKey } from 'vue';
 import type { Node } from 'prosemirror-model';
 import type { EditorView } from 'prosemirror-view';
 import { useQuasar } from 'quasar';
+import type { ReportField } from './deploymentReportFields';
 import {
   dataUrlToBlob,
   htmlImageSources,
@@ -28,16 +29,19 @@ export function resizeInlineImage(
   text: string,
   url: string,
   occurrence: number,
-  width: number | null,
+  width: number | null | 'remove',
 ) {
-  return text.replace(/(!\[(?:\\.|[^\]\\])*\]\()([^)]+)\)/g, (match, start: string, src: string) =>
-    src === url && occurrence-- === 0 ? start + sizedPlanImage(src, width) + ')' : match,
-  );
+  const pattern = /(!\[(?:\\.|[^\]\\])*\]\(\s*<?)([^\s)>]+)(>?(?:\s+["'][^)\n]*["'])?\s*\))/g;
+  return text.replace(pattern, (match, start: string, src: string, end: string) => {
+    if (src !== url || occurrence-- !== 0) return match;
+    return width === 'remove' ? '' : start + sizedPlanImage(src, width) + end;
+  });
 }
 
 export interface ImageSizeTarget {
   url: string;
   apply: (width: number | null) => void;
+  remove: () => void;
 }
 
 export const planImagesKey: InjectionKey<ReturnType<typeof usePlanImages>> = Symbol('planImages');
@@ -47,6 +51,16 @@ export function usePlanImages() {
   const q = useQuasar();
   const uploading = ref(false);
   const sizing = shallowRef<ImageSizeTarget | null>(null);
+  const imageChanges = ref<Record<string, string[]>>({});
+  function toggleLinkedImage(field: ReportField, src: string) {
+    const { key, linkedImages, savedExcluded } = field;
+    const excluded = new Set(imageChanges.value[key] ?? savedExcluded);
+    if (excluded.has(src)) excluded.delete(src);
+    else excluded.add(src);
+    const next = linkedImages.filter((path) => excluded.has(path));
+    if (JSON.stringify(next) === JSON.stringify(savedExcluded)) delete imageChanges.value[key];
+    else imageChanges.value[key] = next;
+  }
   const upload = useEditorImageUploads((pending) => (uploading.value = pending));
   const warn = (message: string) => q.notify({ type: 'warning', message });
 
@@ -101,9 +115,9 @@ export function usePlanImages() {
       dom.style.width = width + '%';
       dom.style.maxHeight = (420 * width) / 100 + 'px';
     }
-    dom.title = '이미지 크기 조절';
+    dom.title = '이미지 크기 조절 및 삭제';
     dom.setAttribute('role', 'button');
-    dom.setAttribute('aria-label', '이미지 크기 조절');
+    dom.setAttribute('aria-label', dom.title);
     dom.tabIndex = 0;
     dom.onclick = () => {
       if (uploading.value) return;
@@ -114,6 +128,11 @@ export function usePlanImages() {
           if (pos == null || view.state.doc.nodeAt(pos) !== node) return;
           const imageUrl = sizedPlanImage(url, percent);
           view.dispatch(view.state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, imageUrl }));
+        },
+        remove() {
+          const pos = getPos();
+          if (pos == null || view.state.doc.nodeAt(pos) !== node) return;
+          view.dispatch(view.state.tr.delete(pos, pos + node.nodeSize));
         },
       };
     };
@@ -126,5 +145,5 @@ export function usePlanImages() {
     return { dom, stopEvent: (event: Event) => event.type === 'keydown' };
   }
   const editorPlugin = () => ({ wysiwygNodeViews: { image } });
-  return { uploading, add, paste, sizing, editorPlugin };
+  return { uploading, add, paste, sizing, editorPlugin, imageChanges, toggleLinkedImage };
 }
