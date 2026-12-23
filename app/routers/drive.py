@@ -16,7 +16,7 @@ from uuid import uuid4
 from typing import Literal
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 
-from bson import ObjectId
+from bson import BSON, ObjectId
 from bson import json_util
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
@@ -1155,6 +1155,23 @@ async def restore_folder(folder_id: str, current_user: UserPublic = Depends(get_
     return _folder_to_out(restored)
 
 
+def _populate_file_sizes(docs: list[dict], excel_dir: Path) -> None:
+    """Fill list metadata only, without changing saved documents or version signatures."""
+    for doc in docs:
+        kind = doc.get("kind")
+        if kind in {"post", "mindmap", "diagram"}:
+            doc["file_size"] = len((doc.get("content") or "").encode("utf-8"))
+        elif kind in {"excel", "archive"}:
+            document_id = str(doc["_id"])
+            path = excel_dir / f"{document_id}.xlsx" if kind == "excel" else _archive_path(document_id)
+            try:
+                doc["file_size"] = path.stat().st_size
+            except OSError:
+                # A newly created workbook has no physical file until its first open.
+                if kind == "excel":
+                    doc["file_size"] = None
+
+
 @router.get("/documents")
 async def list_documents(current_user: UserPublic = Depends(get_current_user)):
     query = _visible_query(str(current_user.id))
@@ -1164,8 +1181,11 @@ async def list_documents(current_user: UserPublic = Depends(get_current_user)):
         sheet_docs = await MongoClientManager.get_db()["drive_sheets"].find(
             {"document_id": {"$in": spreadsheet_ids}}, {"document_id": 1, "cells": 1},
         ).to_list(length=None)
+        sizes: dict[str, int] = {}
         search_by_document: dict[str, list[str]] = {}
         for sheet in sheet_docs:
+            key = sheet["document_id"]
+            sizes[key] = sizes.get(key, 0) + len(BSON.encode(sheet.get("cells") or {}))
             text = " ".join(
                 str(cell.get("value", "")) for cell in sheet.get("cells", {}).values()
                 if isinstance(cell, dict) and cell.get("value")
@@ -1174,6 +1194,7 @@ async def list_documents(current_user: UserPublic = Depends(get_current_user)):
                 search_by_document.setdefault(sheet["document_id"], []).append(text)
         for doc in docs:
             if doc.get("kind") == "spreadsheet":
+                doc["file_size"] = sizes.get(str(doc["_id"]), 0)
                 # Keep list responses bounded while allowing workbook content search.
                 doc["search_text"] = " ".join(search_by_document.get(str(doc["_id"]), []))[:100000]
     # Documents created before XLSX indexing was added still need a searchable snapshot.
@@ -1204,6 +1225,7 @@ async def list_documents(current_user: UserPublic = Depends(get_current_user)):
         )
 
     await asyncio.gather(*(index_existing_excel(doc) for doc in docs))
+    await asyncio.to_thread(_populate_file_sizes, docs, STORAGE)
     await _enrich_editor_names(docs)
     return [_to_out(doc) for doc in docs]
 

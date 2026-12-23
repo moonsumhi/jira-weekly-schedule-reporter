@@ -17,6 +17,23 @@ from app.routers import drive
 
 
 class DriveAccessTests(unittest.IsolatedAsyncioTestCase):
+    def test_list_file_sizes_use_current_files_and_utf8_content(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            excel = {"kind": "excel", "_id": "abc", "search_indexed": True}
+            archive = {"kind": "archive", "_id": "507f1f77bcf86cd799439011"}
+            docs = [{"kind": kind, "content": "가A"} for kind in ("post", "mindmap", "diagram")]
+            (root / "abc.xlsx").write_bytes(b"first")
+            (root / archive["_id"]).write_bytes(b"zip")
+            with patch.object(drive, "ARCHIVE_STORAGE", root):
+                drive._populate_file_sizes([excel, archive, *docs], root)
+            self.assertEqual([item["file_size"] for item in [excel, archive, *docs]], [5, 3, 4, 4, 4])
+            (root / "abc.xlsx").write_bytes(b"changed")
+            drive._populate_file_sizes([excel], root)
+            self.assertEqual(excel["file_size"], 7)
+            drive._populate_file_sizes([excel], root / "missing")
+            self.assertIsNone(excel["file_size"])
+
     def setUp(self):
         self.owner = SimpleNamespace(id="owner", full_name="작성자", email="owner@example.com")
         self.editor = SimpleNamespace(id="editor", full_name="편집자", email="editor@example.com")

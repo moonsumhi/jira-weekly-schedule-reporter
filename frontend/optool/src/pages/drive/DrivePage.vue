@@ -165,6 +165,7 @@
                     <q-icon v-if="entry.item.isShared" name="group" size="16px"><q-tooltip>공유</q-tooltip></q-icon>
                     <q-icon v-if="stars.includes(entry.item.id)" name="star" color="amber-8" />
                   </div>
+                  <div v-if="entry.type === 'document'" class="compact-size meta">{{ formatFileSize(entry.item.fileSize) }}</div>
                   <template v-if="entry.type === 'document' && viewMode === 'list'">
                     <div v-if="entry.item.tags?.length || entry.item.parentId || (entry.item.kind === 'post' && entry.item.docType !== 'none')" class="ellipsis meta">
                       {{ entry.item.kind === 'post' && entry.item.docType !== 'none' ? documentTypeLabel(entry.item.docType) : '' }}
@@ -178,7 +179,7 @@
                 :text="searchableDocuments.get(entry.item.id)?.body || ''" />
               <div class="ownerName ellipsis"><span class="avatar">{{ entry.item.ownerName?.slice(0,1) }}</span>{{ entry.item.ownerName }}</div>
               <div class="updatedAt ellipsis" :title="formatDate(entry.item.updatedAt)">{{ shortDate(entry.item.updatedAt) }}</div>
-              <div class="fileSize ellipsis">{{ entry.type === 'document' && entry.item.fileSize != null ? formatFileSize(entry.item.fileSize) : '—' }}</div>
+              <div class="fileSize ellipsis">{{ entry.type === 'document' ? formatFileSize(entry.item.fileSize) : '—' }}</div>
               <DriveMenus :label="entry.type === 'folder' ? '폴더 메뉴' : '파일 메뉴'" @select="activeId = entry.item.id">
                 <q-list dense class="q-pa-xs" style="min-width:210px">
                   <q-item clickable v-close-popup @click.stop="enterEntry(entry)"><q-item-section avatar><q-icon name="open_in_new" /></q-item-section><q-item-section>열기</q-item-section></q-item>
@@ -1840,7 +1841,8 @@ onUnmounted(() => { searchRefreshTimers.forEach(clearTimeout) })
 .tiles .entry:has(.folder-icon) {grid-column:auto}
 .tiles .entry:has(.folder-icon) + .entry:not(:has(.folder-icon)) {grid-column-start:1}
 .tiles .entry :deep(.q-btn) {grid-column:2;grid-row:1}
-.tiles .ownerName,.tiles .fileSize,.tiles .updatedAt {display:none}
+.compact-size,.tiles .ownerName,.tiles .fileSize,.tiles .updatedAt {display:none}
+.tiles .compact-size {display:block}
 .tiles .entry:hover {box-shadow:inset 0 0 0 2px var(--chosen);filter:brightness(.97)}
 .file-row.picked,.tiles .picked {background:var(--chosen)}
 .drive-grid-empty {grid-column:1/-1;min-height:240px;display:grid;place-content:center;justify-items:center;color:var(--muted);gap:12px}
@@ -1849,6 +1851,7 @@ onUnmounted(() => { searchRefreshTimers.forEach(clearTimeout) })
 @container (max-width:760px) {
   .entry {grid-template-columns:minmax(0,1fr) 25% 36px}
   .entry .ownerName,.entry .fileSize {display:none}
+  .compact-size {display:block}
 }
 @container (max-width:500px) {
   .entry {grid-template-columns:minmax(0,1fr) 36px}
