@@ -16,6 +16,7 @@ from app.services import monthly_report_scheduler as scheduler
 
 class Cursor:
     def __init__(self, values): self.values = values
+    def sort(self, *_args): return self
     async def to_list(self, _length): return self.values
 
 
@@ -24,6 +25,18 @@ def user(uid=None, team='데이터운영팀'):
 
 
 class FeedbackTests(unittest.IsolatedAsyncioTestCase):
+    async def test_self_assigned_feedback_sends_notification(self):
+        requester = user()
+        report_id, feedback_id = str(ObjectId()), ObjectId()
+        with patch.object(feedback, 'create_notification', AsyncMock()) as notify:
+            await feedback._notify(requester.id, requester, '월간보고 작성 요청', '안건', report_id, feedback_id)
+        notify.assert_awaited_once_with(
+            requester.id, 'REVIEW_REQUESTED', '월간보고 작성 요청', '안건',
+            sender_user_id=requester.id, sender_name=requester.email,
+            target_type='SYSTEM', target_id=str(feedback_id),
+            target_url=f'/pm/monthly-report/{report_id}?feedback={feedback_id}',
+        )
+
     def assignment(self, assignee):
         return {'_id': ObjectId(), 'assignee_id': assignee.id, 'requester_id': str(ObjectId()),
                 'status': 'REQUESTED', 'updated_at': datetime.now(timezone.utc),
@@ -191,6 +204,7 @@ class FeedbackTests(unittest.IsolatedAsyncioTestCase):
         notes = SimpleNamespace(find=lambda *_args: Cursor([{'_id': fid, 'comment': '비공개 메모'}]))
         with patch.object(monthly_reports.MongoClientManager, 'get_db', return_value={'pm_monthly_feedback': notes}), \
              patch.object(monthly_reports.MongoClientManager, 'get_pm_monthly_reports_collection', return_value=reports), \
+             patch.object(monthly_reports, '_collect_snapshot', AsyncMock(return_value={})), \
              patch.object(monthly_reports, '_user_name', AsyncMock(return_value='작성자')):
             response = await monthly_reports.export_monthly_detail(str(report_id), requester)
             content = b''.join([chunk async for chunk in response.body_iterator])
@@ -219,6 +233,48 @@ class FeedbackTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(scheduler.M, 'get_pm_monthly_reports_collection', return_value=col):
             self.assertIs(await scheduler.ensure_monthly_report(2026, 11), report)
         col.insert_one.assert_not_awaited()
+
+    async def test_january_job_refreshes_prepared_report_in_place(self):
+        report = {'_id': ObjectId(), 'department': scheduler.TEAM, 'report_year': 2027, 'report_month': 1,
+                  'status': 'REVIEWING', 'stats': {'total': 0}, 'insights': [{'content': '12월 피드백 답변'}]}
+        snapshot = {'stats': {'total': 2}, 'operational_summary': {'inspection_month': '2026-12'}}
+        col = SimpleNamespace(find=lambda _query: Cursor([report]), insert_one=AsyncMock(),
+                              find_one_and_update=AsyncMock(return_value={**report, **snapshot}))
+        state = SimpleNamespace(find_one=AsyncMock(return_value={'last_month': 202612}), update_one=AsyncMock())
+        with patch.object(scheduler.M, 'get_db', return_value={'pm_scheduler_state': state}), \
+             patch.object(scheduler.M, 'get_pm_monthly_reports_collection', return_value=col), \
+             patch.object(monthly_reports, '_collect_snapshot', AsyncMock(return_value=snapshot)) as collect:
+            await scheduler.MonthlyReportScheduler()._run_once(datetime(2027, 1, 1, tzinfo=timezone.utc))
+        collect.assert_awaited_once_with(report)
+        query, update = col.find_one_and_update.await_args.args
+        self.assertEqual(query['_id'], report['_id'])
+        self.assertEqual(set(update['$set']), {*snapshot, 'aggregated_by', 'aggregated_at'})
+        self.assertEqual(update['$set']['stats'], {'total': 2})
+        col.insert_one.assert_not_awaited()
+        state.update_one.assert_awaited_once()
+
+    async def test_list_refreshes_plans_before_kst_midnight_and_full_context_at_month_start(self):
+        midnight = datetime(2026, 12, 31, 15, tzinfo=timezone.utc)
+        draft = {'_id': ObjectId(), 'report_year': 2027, 'report_month': 1,
+                 'created_at': datetime(2026, 12, 23), 'status': 'DRAFT'}
+        confirmed = {**draft, '_id': ObjectId(), 'status': 'CONFIRMED'}
+        current = {**draft, 'aggregated_at': midnight.replace(tzinfo=None)}
+        col = SimpleNamespace(find=lambda _query: Cursor([draft, confirmed]))
+        with patch.object(scheduler.M, 'get_pm_monthly_reports_collection', return_value=col), \
+             patch.object(monthly_reports, 'datetime') as clock, \
+             patch.object(monthly_reports, '_sync_snapshot', AsyncMock(return_value=draft)) as refresh:
+            clock.now.return_value = datetime(2026, 12, 31, 14, 59, 59, tzinfo=timezone.utc)
+            self.assertEqual(await monthly_reports._list_report_docs(2027, 1), [draft, confirmed])
+            refresh.assert_awaited_once_with(draft, work_only=True)
+            refresh.reset_mock()
+            refresh.return_value = current
+            clock.now.return_value = midnight
+            self.assertEqual(await monthly_reports._list_report_docs(2027, 1), [current, confirmed])
+            refresh.assert_awaited_once_with(draft, work_only=False)
+            refresh.reset_mock()
+            col.find = lambda _query: Cursor([current, confirmed])
+            self.assertEqual(await monthly_reports._list_report_docs(2027, 1), [current, confirmed])
+            refresh.assert_awaited_once_with(current, work_only=True)
 
     async def test_manual_creation_rejects_existing_team_report(self):
         col = SimpleNamespace(find_one=AsyncMock(return_value={'_id': ObjectId()}), insert_one=AsyncMock())

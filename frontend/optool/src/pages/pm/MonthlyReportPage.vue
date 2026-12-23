@@ -36,14 +36,11 @@
           <div class="col-auto monthly-filter-label"><q-icon name="tune" size="18px" /> 조회 기간</div>
           <div class="col-auto">
             <q-select v-model="filter.year" :options="yearOptions" label="연도" dense outlined
-              emit-value map-options clearable style="min-width:100px" @update:model-value="load" />
+              emit-value map-options clearable style="min-width:100px" @popup-show="loadReportYears" @update:model-value="load()" />
           </div>
           <div class="col-auto">
             <q-select v-model="filter.month" :options="monthOptions" label="월" dense outlined
-              emit-value map-options clearable style="min-width:90px" @update:model-value="load" />
-          </div>
-          <div class="col-auto">
-            <q-btn flat round dense icon="refresh" aria-label="목록 새로고침" @click="load" />
+              emit-value map-options clearable style="min-width:90px" @update:model-value="load()" />
           </div>
         </div>
       </q-card-section>
@@ -88,8 +85,6 @@
           <q-td :props="props" class="q-gutter-xs">
             <q-btn flat dense icon="open_in_new" size="sm" color="primary" title="상세 보기" aria-label="상세 보기" @click="openDetail(props.row)" />
             <q-btn v-if="props.row.status !== 'CONFIRMED'" flat dense icon="edit" size="sm" color="grey-7" aria-label="보고서 수정" @click="openEdit(props.row)" />
-            <q-btn v-if="props.row.status !== 'CONFIRMED'" flat dense icon="refresh" size="sm" color="teal" title="보고서 새로고침" aria-label="보고서 새로고침"
-              :loading="refreshingId === props.row.id" @click="doRefresh(props.row)" />
             <q-btn-dropdown flat dense icon="download" size="sm" color="blue-grey-7" aria-label="보고서 내보내기">
               <q-list dense>
                 <q-item clickable v-close-popup @click="downloadDetail(props.row.id)"><q-item-section avatar><q-icon name="table_view" /></q-item-section><q-item-section>Excel</q-item-section></q-item>
@@ -179,11 +174,6 @@
         <section id="monthly-operations" class="monthly-surface monthly-insight-card">
           <div class="monthly-section-heading">
             <div><h2>서버 점검 <span class="monthly-section-note">자동 집계</span></h2></div>
-            <q-btn v-if="detailDialog.report.status === 'DRAFT' || detailDialog.report.status === 'REVIEWING'"
-              flat dense icon="refresh" label="새로고침" size="sm" color="teal" no-caps
-              :loading="refreshingId === detailDialog.report.id" @click="doRefresh(detailDialog.report)">
-              <q-tooltip>최신 업무 현황과 서버 점검을 불러옵니다.</q-tooltip>
-            </q-btn>
           </div>
           <div class="text-caption text-grey-6 q-mb-xs">{{ previousInspectionLabel }}의 확정된 서버 점검 결과서를 자동 집계합니다. 부서별로 필터링하지 않습니다.</div>
           <template v-if="detailDialog.report.operationalSummary">
@@ -194,7 +184,7 @@
                 <template v-else-if="!inspectionDetailsAvailable">이 보고서에는 서버 점검 이슈 상세가 아직 집계되지 않았습니다.</template>
                 <template v-else>이 보고서에는 미완료 점검 이슈가 새 기준으로 집계되지 않았습니다.</template>
                 <template v-if="detailDialog.report.status === 'CONFIRMED'">최신 기준으로 다시 집계하려면 확정을 해제해 주세요.</template>
-                <template v-else>새로고침하면 {{ previousInspectionLabel }} 이슈를 가져옵니다.</template>
+                <template v-else>다음 자동 집계 때 {{ previousInspectionLabel }} 이슈를 가져옵니다.</template>
               </q-banner>
               <div v-if="!detailDialog.report.operationalSummary.inspectionReports.length" class="inspection-empty">{{ inspectionMonthMatches ? `확정된 ${previousInspectionLabel} 서버 점검 결과서가 없습니다.` : '기존 집계에 서버 점검 결과서가 없습니다.' }}</div>
               <template v-else-if="inspectionDetailsAvailable">
@@ -223,7 +213,7 @@
               </template>
             </template>
           </template>
-          <div v-else class="text-caption text-grey-6">집계된 서버 점검 현황이 없습니다. 새로고침 후 확인할 수 있습니다.</div>
+          <div v-else class="text-caption text-grey-6">집계된 서버 점검 현황이 없습니다.</div>
         </section>
 
         <div id="monthly-work" class="monthly-work">
@@ -234,8 +224,6 @@
           <q-space />
           <q-btn v-if="detailDialog.report.status === 'DRAFT' || detailDialog.report.status === 'REVIEWING'"
             flat dense icon="add" label="이슈 추가" size="sm" color="primary" no-caps @click="createIssueOpen = true" />
-          <q-btn flat dense icon="refresh" label="새로고침" size="sm" color="teal" no-caps
-            :loading="refreshingId === detailDialog.report.id" @click="doRefresh(detailDialog.report)" />
           <q-btn flat dense :icon="expanded ? 'fullscreen_exit' : 'fullscreen'"
             :label="expanded ? '전체화면 종료' : '전체화면'" :aria-label="expanded ? '업무 현황 전체화면 종료' : '업무 현황 전체화면 보기'"
             :aria-pressed="expanded" size="sm" no-caps @click="toggle" />
@@ -422,7 +410,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { Notify, Dialog, useQuasar } from 'quasar'
 import { api } from 'boot/axios'
 import {
-  listMonthlyReports, getMonthlyReport, createMonthlyReport, updateMonthlyReport,
+  listMonthlyReports, listMonthlyReportYears, getMonthlyReport, createMonthlyReport, updateMonthlyReport,
   deleteMonthlyReport, changeMonthlyReportStatus,
   type MonthlyReport, type MonthlyReportCreate,
   type ReportStatus, type WorkItem, type ProjectBreakdown, type PersonBreakdown, type ReportStats,
@@ -469,10 +457,11 @@ const isDetail = computed(() => typeof route.params.id === 'string' && !!route.p
 const reports = ref<MonthlyReport[]>([])
 const loading = ref(false)
 const detailLoading = ref(false)
-const refreshingId = ref<string | null>(null)
+let refreshingDetail = false
 const syncError = ref('')
 const createIssueOpen = ref(false)
 let refreshRequest = 0
+let listRequest = 0
 const changingStatus = ref(false)
 const detailTab = ref('project')
 const issueDialog = ref<{ open: boolean; issue: Issue | null }>({ open: false, issue: null })
@@ -496,8 +485,9 @@ function routeFilter() {
 }
 const filter = ref<{ year: number | null; month: number | null }>(routeFilter())
 
+const reportYears = ref<number[]>([])
 const yearOptions = computed(() => [...new Set([
-  ...Array.from({ length: 5 }, (_, i) => now.getFullYear() - i),
+  ...reportYears.value, now.getFullYear(),
   ...(filter.value.year ? [filter.value.year] : []),
 ])].sort((a, b) => b - a).map(y => ({ label: `${y}년`, value: y })))
 const monthOptions = Array.from({ length: 12 }, (_, i) => ({ label: `${i + 1}월`, value: i + 1 }))
@@ -622,25 +612,28 @@ async function submitEdit() {
 async function doRefresh(r: MonthlyReport, silent = false) {
   const request = ++refreshRequest
   const previous = detailDialog.value.report
-  refreshingId.value = r.id
+  refreshingDetail = true
   try {
     const updated = await getMonthlyReport(r.id, silent)
     if (request !== refreshRequest) return
     if (route.params.id === r.id && detailDialog.value.report === previous) detailDialog.value.report = updated
-    reports.value = reports.value.map(report => report.id === updated.id ? updated : report)
     syncError.value = ''
   } catch (e) {
     if (request !== refreshRequest) return
-    syncError.value = '최신 업무를 불러오지 못했습니다. 새로고침으로 다시 시도해 주세요.'
-    if (!silent) Notify.create({ type: 'negative', message: getErrorMessage(e, '새로고침 실패') })
+    syncError.value = '최신 업무를 불러오지 못했습니다. 잠시 후 자동으로 다시 시도합니다.'
+    if (!silent) Notify.create({ type: 'negative', message: getErrorMessage(e, '업무 현황 갱신 실패') })
   } finally {
-    if (request === refreshRequest) refreshingId.value = null
+    if (request === refreshRequest) refreshingDetail = false
   }
 }
 useReportAutoRefresh(
-  () => !!detailDialog.value.report && ['DRAFT', 'REVIEWING'].includes(detailDialog.value.report.status)
-    && !detailLoading.value && !changingStatus.value && !refreshingId.value,
-  async () => { if (detailDialog.value.report) await doRefresh(detailDialog.value.report, true) },
+  () => !refreshingDetail && (isDetail.value
+    ? !!detailDialog.value.report && !detailLoading.value && !changingStatus.value
+    : !loading.value),
+  async () => {
+    if (!isDetail.value) await load(true)
+    else if (detailDialog.value.report) await doRefresh(detailDialog.value.report, true)
+  },
 )
 
 // ── 상세 ──────────────────────────────────────────────────────────────
@@ -943,17 +936,27 @@ async function downloadDetail(id: string) {
 }
 
 // ── 로드 ──────────────────────────────────────────────────────────────
-async function load() {
-  loading.value = true
+async function loadReportYears() {
   try {
-    reports.value = await listMonthlyReports({
+    reportYears.value = await listMonthlyReportYears()
+  } catch (e) {
+    Notify.create({ type: 'negative', message: getErrorMessage(e, '보고서 연도를 불러오지 못했습니다.') })
+  }
+}
+
+async function load(background = false) {
+  const request = ++listRequest
+  if (!background) loading.value = true
+  try {
+    const rows = await listMonthlyReports({
       ...(filter.value.year  ? { year:  filter.value.year  } : {}),
       ...(filter.value.month ? { month: filter.value.month } : {}),
-    })
+    }, background)
+    if (request === listRequest) reports.value = rows
   } catch (e) {
-    Notify.create({ type: 'negative', message: getErrorMessage(e, '로드 실패') })
+    if (!background && request === listRequest) Notify.create({ type: 'negative', message: getErrorMessage(e, '로드 실패') })
   } finally {
-    loading.value = false
+    if (request === listRequest) loading.value = false
   }
 }
 
@@ -972,14 +975,14 @@ watch(() => route.params.id, async (id, _previousId, onCleanup) => {
   let active = true
   onCleanup(() => { active = false })
   ++refreshRequest
-  refreshingId.value = null
+  refreshingDetail = false
   syncError.value = ''
   createIssueOpen.value = false
   detailDialog.value.report = null
   detailTab.value = 'project'
   if (typeof id !== 'string' || !id) {
     detailLoading.value = false
-    await load()
+    await Promise.all([load(), loadReportYears()])
     return
   }
   detailLoading.value = true
