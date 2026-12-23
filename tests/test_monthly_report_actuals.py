@@ -28,6 +28,43 @@ class Cursor:
 
 
 class MonthlyActualsTests(unittest.IsolatedAsyncioTestCase):
+    async def test_future_month_uses_scheduled_open_work_and_responds_to_date_changes(self):
+        project = ObjectId()
+        december = datetime(2023, 12, 23, tzinfo=timezone.utc)
+        cases = [
+            ("IN_PROGRESS", december, dt(1, 6)),
+            ("TODO", dt(1, 4), None),
+            ("BACKLOG", None, dt(1, 29)),
+            ("TODO", december, dt(2, 1)),
+            ("DONE", december, dt(1, 5)),
+            ("IN_PROGRESS", None, None),
+            ("IN_PROGRESS", december, december),
+            ("TODO", dt(2, 1), dt(2, 2)),
+        ]
+        docs = [
+            {"_id": ObjectId(), "number": i, "title": str(i), "type": "TASK", "project_id": project,
+             "created_at": december, "status": status, "start_date": start, "due_date": due}
+            for i, (status, start, due) in enumerate(cases)
+        ]
+        empty = SimpleNamespace(find=lambda *_: Cursor([]))
+        db = {
+            Mongo.PM_ISSUES: SimpleNamespace(find=lambda *_: Cursor(docs)),
+            Mongo.PM_PROJECTS: SimpleNamespace(find_one=AsyncMock(return_value={"_id": project, "name": "테스트"})),
+            Mongo.PM_ISSUE_HISTORY: empty, Mongo.PM_PROJECT_MEMBERS: empty,
+            Mongo.PM_ORGANIZATIONS: empty, Mongo.PM_SPRINTS: empty, Mongo.USERS: empty,
+        }
+        period = (*monthly_reports._month_range(2024, 1), *monthly_reports._next_month_range(2024, 1))
+        with patch.object(Mongo, "get_db", return_value=db), patch.object(report_agg, "datetime") as clock:
+            clock.now.return_value = december
+            items, upcoming, projects, people, stats = await report_agg.aggregate_period(*period, monthly_actuals=True)
+            self.assertEqual([i.issue_number for i in items], [0, 1, 2, 3])
+            self.assertEqual([i.issue_number for i in upcoming], [7])
+            self.assertEqual((stats.total, stats.completed, projects[0].stats.total, people[0].stats.total), (4, 0, 4, 4))
+            docs[1]["start_date"] = dt(2, 10)
+            items, upcoming, *_ = await report_agg.aggregate_period(*period, monthly_actuals=True)
+            self.assertEqual([i.issue_number for i in items], [0, 2, 3])
+            self.assertEqual([i.issue_number for i in upcoming], [1, 7])
+
     async def test_month_end_status_and_completion_use_kst_and_history(self):
         project = ObjectId()
         ids = [ObjectId() for _ in range(6)]
@@ -35,7 +72,7 @@ class MonthlyActualsTests(unittest.IsolatedAsyncioTestCase):
             {"_id": ident, "project_id": project, "number": i, "title": str(i), "type": "TASK",
              "status": status, "created_at": created, "start_date": dt(1, 10), "due_date": dt(1, 20)}
             for i, (ident, status, created) in enumerate(zip(
-                ids, ["DONE", "DONE", "DONE", "IN_PROGRESS", "TODO", "DONE"],
+                ids, ["DONE", "DONE", "DONE", "IN_PROGRESS", "TODO", "IMPLEMENTED"],
                 [dt(1, 1), dt(1, 1), dt(1, 1), dt(2, 2), dt(1, 1), dt(1, 15)]
             ))
         ]

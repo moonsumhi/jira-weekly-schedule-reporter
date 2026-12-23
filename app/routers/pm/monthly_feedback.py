@@ -49,8 +49,6 @@ def _out(doc):
 
 
 async def _notify(recipient, user, title, message, report_id, feedback_id, *, notification_type='REVIEW_REQUESTED'):
-    if recipient == user.id:
-        return
     try:
         await create_notification(recipient, notification_type, title, message,
             sender_user_id=user.id, sender_name=user.full_name or user.email,

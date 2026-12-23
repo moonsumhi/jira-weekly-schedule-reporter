@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from calendar import monthrange
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 from typing import List, Optional
 
 from bson import ObjectId
@@ -19,6 +19,7 @@ from app.routers.pm.report_agg import aggregate_period
 from app.services.report_snapshot import is_live_report, snapshot_filter, sync_report_snapshot
 from app.services.monthly_report_context import capture_context, AGGREGATION_VERSION
 from app.services.monthly_report_scheduler import SYSTEM_USER, TEAM
+from app.utils.time import kst_calendar_date
 from app.routers.pm.weekly_reports import (
     _require_pm, _history_entry, _user_name, _excel_response, _write_items_table,
     STATUS_KO, PRIORITY_KO, STATUS_ISSUE_KO,
@@ -141,6 +142,29 @@ def _next_month_range(year: int, month: int):
 # CRUD
 # ════════════════════════════════════════════════════════════════════
 
+async def _list_report_docs(year, month):
+    col = MongoClientManager.get_pm_monthly_reports_collection()
+    q: dict = {"deleted_at": None}
+    if year:  q["report_year"]  = year
+    if month: q["report_month"] = month
+    docs = await col.find(q).sort([("report_year", -1), ("report_month", -1)]).to_list(None)
+    today = kst_calendar_date(datetime.now(timezone.utc))
+    result = []
+    for doc in docs:
+        first_day = date(doc["report_year"], doc["report_month"], 1)
+        if is_live_report(doc):
+            last_snapshot = doc.get("aggregated_at") or doc["created_at"]
+            first_in_month_read = kst_calendar_date(last_snapshot) < first_day <= today
+            try:
+                doc = await _sync_snapshot(doc, work_only=not first_in_month_read)
+            except HTTPException as exc:
+                if exc.status_code == 404:
+                    continue  # Deleted after the list query.
+                raise
+        result.append(doc)
+    return result
+
+
 @router.get("", response_model=List[MonthlyReportOut])
 async def list_monthly_reports(
     year:  Optional[int] = Query(None),
@@ -148,15 +172,16 @@ async def list_monthly_reports(
     current_user: UserPublic = Depends(get_current_user),
 ):
     _require_pm(current_user)
-    col = MongoClientManager.get_pm_monthly_reports_collection()
-    q: dict = {"deleted_at": None}
-    if year:  q["report_year"]  = year
-    if month: q["report_month"] = month
-    docs = await col.find(q).sort([("report_year", -1), ("report_month", -1)]).to_list(None)
-    result = []
-    for doc in docs:
-        result.append(await _enrich(_doc_to_out(doc), doc, current_user))
-    return result
+    docs = await _list_report_docs(year, month)
+    return [await _enrich(_doc_to_out(doc), doc, current_user) for doc in docs]
+
+
+@router.get("/years", response_model=list[int])
+async def list_monthly_report_years(current_user: UserPublic = Depends(get_current_user)):
+    _require_pm(current_user)
+    reports = MongoClientManager.get_pm_monthly_reports_collection()
+    years = await reports.distinct("report_year", {"deleted_at": None})
+    return sorted(years, reverse=True)
 
 
 # NOTE: /export/list must be defined BEFORE /{report_id} to avoid FastAPI route conflict
@@ -170,11 +195,7 @@ async def export_monthly_list(
     import openpyxl
     from openpyxl.styles import Font, PatternFill, Alignment
 
-    col = MongoClientManager.get_pm_monthly_reports_collection()
-    q: dict = {"deleted_at": None}
-    if year:  q["report_year"]  = year
-    if month: q["report_month"] = month
-    docs = await col.find(q).sort([("report_year", -1), ("report_month", -1)]).to_list(None)
+    docs = await _list_report_docs(year, month)
 
     wb = openpyxl.Workbook()
     ws = wb.active; ws.title = "월간보고 목록"
@@ -208,28 +229,35 @@ async def export_monthly_list(
     return _excel_response(wb, f"월간보고목록_{year or '전체'}년.xlsx")
 
 
-async def _collect_snapshot(doc: dict) -> dict:
+async def _collect_work_snapshot(doc: dict) -> dict:
     start_dt, end_dt = _month_range(doc["report_year"], doc["report_month"])
     ns, ne = _next_month_range(doc["report_year"], doc["report_month"])
     all_items, upcoming_items, by_project, by_person, stats = await aggregate_period(
         start_dt, end_dt, ns, ne, monthly_actuals=True
-    )
-    comparison, operational_summary = await capture_context(
-        doc["report_year"], doc["report_month"], doc.get("department"), start_dt, end_dt,
     )
     return {
         "by_project": [p.model_dump() for p in by_project],
         "by_person": [p.model_dump() for p in by_person],
         "all_items": [i.model_dump() for i in all_items],
         "upcoming_items": [i.model_dump() for i in upcoming_items],
-        "stats": stats.model_dump(), "aggregation_version": AGGREGATION_VERSION,
-        "comparison": comparison, "operational_summary": operational_summary,
+        "stats": stats.model_dump(),
     }
 
 
-async def _sync_snapshot(doc: dict) -> dict:
+async def _collect_snapshot(doc: dict) -> dict:
+    work = await _collect_work_snapshot(doc)
+    start, end = _month_range(doc["report_year"], doc["report_month"])
+    comparison, operational_summary = await capture_context(
+        doc["report_year"], doc["report_month"], doc.get("department"), start, end,
+    )
+    return {**work, "aggregation_version": AGGREGATION_VERSION,
+            "comparison": comparison, "operational_summary": operational_summary}
+
+
+async def _sync_snapshot(doc: dict, *, work_only: bool = False) -> dict:
     return await sync_report_snapshot(
-        MongoClientManager.get_pm_monthly_reports_collection(), doc, _collect_snapshot,
+        MongoClientManager.get_pm_monthly_reports_collection(), doc,
+        _collect_work_snapshot if work_only else _collect_snapshot,
         aggregated_by=SYSTEM_USER,
     )
 
@@ -266,27 +294,13 @@ async def create_monthly_report(
         if existing:
             raise HTTPException(status_code=409, detail='해당 월의 데이터운영팀 보고서가 이미 있습니다.')
 
-    start_dt, end_dt = _month_range(body.report_year, body.report_month)
-    ns, ne = _next_month_range(body.report_year, body.report_month)
-    all_items, upcoming_items, by_project, by_person, stats = await aggregate_period(
-        start_dt, end_dt, ns, ne, monthly_actuals=True
-    )
-    comparison, operational_summary = await capture_context(body.report_year, body.report_month, body.department, start_dt, end_dt)
+    period = {"report_year": body.report_year, "report_month": body.report_month, "department": body.department}
+    snapshot = await _collect_snapshot(period)
 
     result = await col.insert_one({
-        "report_year":    body.report_year,
-        "report_month":   body.report_month,
+        **period, **snapshot,
         "title":          body.title,
-        "department":     body.department,
         "status":         "DRAFT",
-        "by_project":     [p.model_dump() for p in by_project],
-        "by_person":      [p.model_dump() for p in by_person],
-        "all_items":      [i.model_dump() for i in all_items],
-        "upcoming_items": [i.model_dump() for i in upcoming_items],
-        "stats":          stats.model_dump(),
-        "aggregation_version": AGGREGATION_VERSION,
-        "comparison": comparison,
-        "operational_summary": operational_summary,
         "admin_comment":  body.admin_comment,
         "created_by":     ObjectId(current_user.id),
         "updated_by":     None,
