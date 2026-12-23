@@ -15,7 +15,7 @@ from app.models.pm.reports import (
 
 _STATUS_FROM_HISTORY = {
     "백로그": "BACKLOG", "할 일": "TODO", "진행 중": "IN_PROGRESS",
-    "구현완료": "IMPLEMENTED", "완료": "DONE",
+    "구현완료": "DONE", "IMPLEMENTED": "DONE", "완료": "DONE",
 }
 
 
@@ -190,15 +190,13 @@ async def aggregate_period(
 
         selected = []
         for doc in docs:
-            if cutoff < start_dt:
-                break
             entries = by_issue.get(doc["_id"], [])
             before = [h for h in entries if aware(h["created_at"]) <= cutoff]
             after = [h for h in entries if aware(h["created_at"]) > cutoff]
             status = _history_status(after[0].get("old_value")) if after else (
                 _history_status(before[-1].get("new_value")) if before else doc.get("status", "BACKLOG")
             )
-            status = status or doc.get("status", "BACKLOG")
+            status = _history_status(status or doc.get("status", "BACKLOG"))
             monthly_candidates.append({**doc, "status": status})
             completed_in_month = any(
                 start_dt <= aware(h["created_at"]) <= cutoff and _history_status(h.get("new_value")) == "DONE"
@@ -212,7 +210,11 @@ async def aggregate_period(
             due = aware(doc.get("due_date"))
             overlaps = bool((start and start_dt <= start <= end_dt) or (due and start_dt <= due <= end_dt) or
                             (start and due and start < start_dt and due > end_dt))
-            if (status == "DONE" and completed_in_month) or (status != "DONE" and (overlaps or status == "IN_PROGRESS")):
+            # Before the month opens, only a matching schedule puts unfinished work in that report.
+            # Once it opens, also include ongoing work without dates and that month's completions.
+            scheduled = overlaps and status != "DONE"
+            ongoing = status == "IN_PROGRESS" and start_dt <= cutoff
+            if scheduled or ongoing or (status == "DONE" and completed_in_month):
                 selected.append({**doc, "status": status})
         docs = selected
     else:

@@ -115,6 +115,20 @@ class ReportAutoSyncTests(unittest.IsolatedAsyncioTestCase):
             await weekly_reports._sync_snapshot(deepcopy(self.doc))
             self.assertEqual(self.writes, [])
 
+    async def test_monthly_list_updates_reviewed_work_without_replacing_context_or_edits(self):
+        with self.setup_report(monthly_reports, 'REVIEWING'):
+            summary = {'inspection_month': '2026-10'}
+            self.doc['operational_summary'] = summary
+            updated = await monthly_reports._sync_snapshot(deepcopy(self.doc), work_only=True)
+            self.assertEqual(updated['stats']['completed'], 1)
+            self.assertEqual(updated['all_items'], [self.source])
+            self.assertEqual(updated['operational_summary'], summary)
+            self.assertNotIn('updated_at', self.writes[0]['$set'])
+            self.assertNotIn('insights', self.writes[0]['$set'])
+            await monthly_reports._sync_snapshot(deepcopy(self.doc), work_only=True)
+            self.assertEqual(len(self.writes), 1)
+            monthly_reports.capture_context.assert_not_awaited()
+
     async def test_legacy_report_without_status_is_live(self):
         with self.setup_report(weekly_reports):
             self.doc.pop('status')

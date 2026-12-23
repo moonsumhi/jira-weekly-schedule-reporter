@@ -343,8 +343,15 @@ export interface MonthlyReportPatch {
   }>
 }
 
-export async function listMonthlyReports(params: { year?: number; month?: number; status?: string } = {}) {
-  const { data } = await api.get<MonthlyReport[]>('/pm/monthly-reports', { params })
+export async function listMonthlyReports(params: { year?: number; month?: number; status?: string } = {}, background = false) {
+  const { data } = await api.get<MonthlyReport[]>('/pm/monthly-reports', {
+    params, headers: background ? { 'X-Background-Poll': '1' } : {},
+  })
+  return data
+}
+
+export async function listMonthlyReportYears() {
+  const { data } = await api.get<number[]>('/pm/monthly-reports/years')
   return data
 }
 

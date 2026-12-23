@@ -225,6 +225,27 @@ class MonthlyContextTests(unittest.IsolatedAsyncioTestCase):
 
 
 @unittest.skipUnless(os.environ.get('WORK_DOCUMENT_TEST_MONGO') == '1', 'Explicit isolated MongoDB tests only')
+class MonthlyReportYearTests(unittest.IsolatedAsyncioTestCase):
+    async def test_year_options_follow_active_reports(self):
+        M._client = None
+        col = M.get_db()['test_monthly_report_years_' + uuid4().hex]
+        user = UserPublic(id=str(ObjectId()), email="pm@example.com", permissions=["pm"])
+        try:
+            with patch.object(M, 'get_pm_monthly_reports_collection', return_value=col):
+                await col.insert_many([{'report_year': 2026}, {'report_year': 2017},
+                                       {'report_year': 2026}, {'report_year': 2030, 'deleted_at': utc(1, 1)}])
+                self.assertEqual(await monthly_reports.list_monthly_report_years(user), [2026, 2017])
+                await col.insert_one({'report_year': 2027, 'report_month': 1, 'status': 'DRAFT'})
+                self.assertEqual(await monthly_reports.list_monthly_report_years(user), [2027, 2026, 2017])
+                await col.update_one({'report_year': 2027}, {'$set': {'deleted_at': utc(1, 1)}})
+                self.assertEqual(await monthly_reports.list_monthly_report_years(user), [2026, 2017])
+        finally:
+            await col.drop()
+            M.get_client().close()
+            M._client = None
+
+
+@unittest.skipUnless(os.environ.get('WORK_DOCUMENT_TEST_MONGO') == '1', 'Explicit isolated MongoDB tests only')
 class MonthlyInspectionMongoTests(unittest.IsolatedAsyncioTestCase):
     async def test_previous_year_final_result_only_and_latest_revision(self):
         M._client = None
