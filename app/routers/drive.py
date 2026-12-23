@@ -1,16 +1,23 @@
 """Personal and explicitly shared documents in the shared drive."""
 
 import asyncio
+import hashlib
 import json
+import logging
 import os
+import re
 from copy import deepcopy
 from datetime import datetime, timezone
+from html import unescape
+from io import BytesIO
 from pathlib import Path
-from shutil import copyfile
+from shutil import copyfile, rmtree
 from uuid import uuid4
 from typing import Literal
+from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 
 from bson import ObjectId
+from bson import json_util
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
@@ -26,6 +33,8 @@ MAX_DRIVE_TAGS = 50
 MAX_ARCHIVE_BYTES = 2 * 1024 * 1024 * 1024
 ARCHIVE_EXTENSIONS = {".zip", ".7z", ".rar", ".tar", ".gz", ".tgz"}
 ARCHIVE_STORAGE = Path(os.getenv("DRIVE_ARCHIVE_DIR", "/app/uploads/drive-archives"))
+VERSION_STORAGE = Path(os.getenv("DRIVE_VERSION_DIR", "/app/uploads/drive-versions"))
+VERSIONED_KINDS = {"post", "mindmap", "diagram", "spreadsheet", "excel", "archive"}
 
 
 def _archive_path(document_id: str) -> Path:
@@ -86,6 +95,109 @@ def _history_collection():
     return MongoClientManager.get_db()["drive_document_history"]
 
 
+def _version_collection():
+    return MongoClientManager.get_db()["drive_document_versions"]
+
+
+def _version_path(document_id: str, version_number: int) -> Path:
+    parse_oid(document_id, "Invalid document ID.")
+    if version_number < 1:
+        raise ValueError("Version numbers start at one.")
+    return VERSION_STORAGE / document_id / f"v{version_number}.zip"
+
+
+async def remove_drive_document_versions(document_id: str) -> None:
+    await _version_collection().delete_many({"document_id": document_id})
+    await asyncio.to_thread(rmtree, VERSION_STORAGE / document_id, True)
+
+
+def _write_version_archive(
+    path: Path,
+    document: dict,
+    sheets: list[dict],
+    images: list[dict],
+    excel_bytes: bytes | None,
+) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    try:
+        with ZipFile(temporary, "w", compression=ZIP_DEFLATED) as archive:
+            archive.writestr("document.json", json_util.dumps(document))
+            for index, sheet in enumerate(sheets):
+                archive.writestr(f"sheets/{index}.json", json_util.dumps(sheet))
+            for index, image in enumerate(images):
+                archive.writestr(f"images/{index}.json", json_util.dumps(image))
+            if excel_bytes is not None:
+                archive.writestr("workbook.xlsx", excel_bytes)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+async def capture_drive_document_version(
+    document_id: str,
+    *,
+    actor_id: str | None,
+    actor_name: str,
+) -> dict | None:
+    """Persist an adoptable snapshot for the current editable document state."""
+    document_oid = parse_oid(document_id, "Invalid document ID.")
+    documents = _collection()
+    existing = await documents.find_one({"_id": document_oid, "is_deleted": {"$ne": True}})
+    if not existing or existing.get("kind") not in VERSIONED_KINDS:
+        return None
+    if existing.get("kind") == "excel":
+        from app.routers.drive_excel import _path
+        if not _path(document_id).is_file():
+            return None
+    document = await documents.find_one_and_update(
+        {"_id": document_oid, "is_deleted": {"$ne": True}},
+        {"$inc": {"history_version": 1}},
+        return_document=True,
+    )
+    if not document or document.get("kind") not in VERSIONED_KINDS:
+        return None
+
+    version_number = int(document.get("history_version", 1))
+    db = MongoClientManager.get_db()
+    document_id = str(document["_id"])
+    sheets = []
+    images = []
+    excel_bytes = None
+    if document.get("kind") == "spreadsheet":
+        sheets = await db["drive_sheets"].find({"document_id": document_id}).to_list(length=None)
+        images = await db["drive_sheet_images"].find({"document_id": document_id}).to_list(length=None)
+    elif document.get("kind") == "excel":
+        from app.routers.drive_excel import _path
+        workbook_path = _path(document_id)
+        if workbook_path.is_file():
+            excel_bytes = await asyncio.to_thread(workbook_path.read_bytes)
+
+    path = _version_path(document_id, version_number)
+    try:
+        await asyncio.to_thread(_write_version_archive, path, document, sheets, images, excel_bytes)
+        version = {
+            "document_id": document_id,
+            "version_number": version_number,
+            "document_title": document.get("title", ""),
+            "kind": document.get("kind"),
+            "content_signature_hash": _drive_version_content_hash(
+                document, sheets, images, excel_bytes,
+            ),
+            "actor_id": actor_id,
+            "actor_name": actor_name,
+            "snapshot_path": str(path),
+            "occurred_at": datetime.now(timezone.utc),
+        }
+        result = await _version_collection().insert_one(version)
+        version["_id"] = result.inserted_id
+        return version
+    except Exception:
+        logging.exception("Unable to save drive document version for %s", document_id)
+        path.unlink(missing_ok=True)
+        return None
+
+
 async def record_drive_document_history(
     document_id: str,
     document_title: str,
@@ -96,7 +208,16 @@ async def record_drive_document_history(
     owner_id: str,
     details: dict | None = None,
     version: int | None = None,
+    capture_version: bool = False,
+    version_snapshot: dict | None = None,
 ) -> None:
+    if capture_version and version_snapshot is None:
+        try:
+            version_snapshot = await capture_drive_document_version(
+                document_id, actor_id=actor_id, actor_name=actor_name,
+            )
+        except Exception:
+            logging.exception("Unable to capture drive document version for %s", document_id)
     await _history_collection().insert_one({
         "document_id": document_id,
         "document_title": document_title,
@@ -106,8 +227,309 @@ async def record_drive_document_history(
         "owner_id": owner_id,
         "details": details or {},
         "version": version,
+        "version_id": str(version_snapshot["_id"]) if version_snapshot else None,
+        "snapshot_version": version_snapshot.get("version_number") if version_snapshot else None,
         "occurred_at": datetime.now(timezone.utc),
     })
+
+
+async def ensure_drive_document_version_baseline(
+    document_id: str,
+    document: dict,
+    *,
+    actor_id: str,
+    actor_name: str,
+) -> None:
+    """Keep the pre-change state as the first adoptable version for older files."""
+    if document.get("kind") not in VERSIONED_KINDS:
+        return
+    if await _version_collection().find_one({"document_id": document_id}):
+        return
+    snapshot = await capture_drive_document_version(
+        document_id, actor_id=actor_id, actor_name=actor_name,
+    )
+    if not snapshot:
+        return
+    await _history_collection().insert_one({
+        "document_id": document_id,
+        "document_title": document.get("title", ""),
+        "action": "기준 버전 보존",
+        "actor_id": actor_id,
+        "actor_name": actor_name,
+        "owner_id": document.get("owner_id", actor_id),
+        "details": {},
+        "version": document.get("version", 1),
+        "version_id": str(snapshot["_id"]),
+        "snapshot_version": snapshot.get("version_number"),
+        "occurred_at": datetime.now(timezone.utc),
+    })
+
+
+def _drive_version_content_signature(
+    document: dict,
+    sheets: list[dict],
+    images: list[dict],
+    workbook_bytes: bytes | None,
+) -> str:
+    """Compare user-visible document data while ignoring revisions and timestamps."""
+    fields = ("kind", "title", "content", "doc_type", "tags", "file_name", "file_size")
+    signature: dict = {key: document.get(key) for key in fields}
+    if document.get("kind") == "spreadsheet":
+        image_hashes = {
+            str(image.get("_id")): hashlib.sha256(image.get("content", b"")).hexdigest()
+            for image in images
+        }
+        normalized_sheets = []
+        for sheet in sorted(sheets, key=lambda item: str(item.get("tab", ""))):
+            normalized_cells = {}
+            for key, cell in sorted((sheet.get("cells") or {}).items()):
+                if not isinstance(cell, dict):
+                    continue
+                image_hash = image_hashes.get(str(cell.get("image"))) if cell.get("image") else None
+                value = cell.get("value", "")
+                if value not in (None, "") or image_hash:
+                    normalized_cells[key] = {"value": value, "image": image_hash}
+            normalized_sheets.append({
+                "tab": sheet.get("tab", ""),
+                "rows": sheet.get("rows", 20),
+                "columns": sheet.get("columns", 8),
+                "tabs": sheet.get("tabs") or [],
+                "cells": normalized_cells,
+            })
+        signature["sheets"] = normalized_sheets
+    elif document.get("kind") == "excel":
+        signature["workbook"] = _excel_version_content_signature(workbook_bytes)
+    return json.dumps(signature, ensure_ascii=False, sort_keys=True, default=str)
+
+
+def _drive_version_content_hash(
+    document: dict,
+    sheets: list[dict],
+    images: list[dict],
+    workbook_bytes: bytes | None,
+) -> str:
+    signature = _drive_version_content_signature(document, sheets, images, workbook_bytes)
+    return hashlib.sha256(signature.encode("utf-8")).hexdigest()
+
+
+def _excel_version_content_signature(workbook_bytes: bytes | None) -> dict | None:
+    if workbook_bytes is None:
+        return None
+    fallback = {"sha256": hashlib.sha256(workbook_bytes).hexdigest()}
+    workbook = None
+    try:
+        from openpyxl import load_workbook
+        workbook = load_workbook(BytesIO(workbook_bytes), data_only=False, read_only=True)
+        normalized_sheets = []
+        total_cells = 0
+        for worksheet in workbook.worksheets:
+            max_row = max(worksheet.max_row or 1, 1)
+            max_column = max(worksheet.max_column or 1, 1)
+            total_cells += max_row * max_column
+            if total_cells > 250000:
+                return fallback
+            cells = {}
+            for row in worksheet.iter_rows(max_row=max_row, max_col=max_column):
+                for cell in row:
+                    if cell.value is not None and cell.value != "":
+                        cells[cell.coordinate] = {"value": cell.value, "type": cell.data_type}
+            normalized_sheets.append({"name": worksheet.title, "cells": cells})
+        return {"sheets": normalized_sheets}
+    except Exception:
+        return fallback
+    finally:
+        if workbook is not None:
+            workbook.close()
+
+
+def _read_drive_version_archive(path: Path) -> tuple[dict, list[dict], list[dict], bytes | None]:
+    with ZipFile(path, "r") as archive:
+        saved_document = json_util.loads(archive.read("document.json"))
+        saved_sheets = [
+            json_util.loads(archive.read(name)) for name in archive.namelist()
+            if name.startswith("sheets/") and name.endswith(".json")
+        ]
+        saved_images = [
+            json_util.loads(archive.read(name)) for name in archive.namelist()
+            if name.startswith("images/") and name.endswith(".json")
+        ]
+        workbook_bytes = archive.read("workbook.xlsx") if "workbook.xlsx" in archive.namelist() else None
+    return saved_document, saved_sheets, saved_images, workbook_bytes
+
+
+async def _drive_version_matches_current(
+    document_id: str,
+    document: dict,
+    saved_document: dict,
+    saved_sheets: list[dict],
+    saved_images: list[dict],
+    saved_workbook_bytes: bytes | None,
+) -> bool:
+    current_sheets: list[dict] = []
+    current_images: list[dict] = []
+    current_workbook_bytes = None
+    if document.get("kind") == "spreadsheet":
+        db = MongoClientManager.get_db()
+        current_sheets = await db["drive_sheets"].find({"document_id": document_id}).to_list(length=None)
+        current_images = await db["drive_sheet_images"].find({"document_id": document_id}).to_list(length=None)
+    elif document.get("kind") == "excel":
+        from app.routers.drive_excel import _path
+        workbook_path = _path(document_id)
+        if workbook_path.is_file():
+            current_workbook_bytes = await asyncio.to_thread(workbook_path.read_bytes)
+    return _drive_version_content_hash(
+        document, current_sheets, current_images, current_workbook_bytes,
+    ) == _drive_version_content_hash(
+        saved_document, saved_sheets, saved_images, saved_workbook_bytes,
+    )
+
+
+async def _drive_current_content_hash(document_id: str, document: dict) -> str:
+    current_sheets: list[dict] = []
+    current_images: list[dict] = []
+    current_workbook_bytes = None
+    if document.get("kind") == "spreadsheet":
+        db = MongoClientManager.get_db()
+        current_sheets = await db["drive_sheets"].find({"document_id": document_id}).to_list(length=None)
+        current_images = await db["drive_sheet_images"].find({"document_id": document_id}).to_list(length=None)
+    elif document.get("kind") == "excel":
+        from app.routers.drive_excel import _path
+        workbook_path = _path(document_id)
+        if workbook_path.is_file():
+            current_workbook_bytes = await asyncio.to_thread(workbook_path.read_bytes)
+    return _drive_version_content_hash(
+        document, current_sheets, current_images, current_workbook_bytes,
+    )
+
+
+async def capture_drive_document_version_if_changed(
+    document_id: str,
+    *,
+    actor_id: str | None,
+    actor_name: str,
+) -> dict | None:
+    """Capture only the first new content state after the last saved version."""
+    document = await _collection().find_one({
+        "_id": parse_oid(document_id, "Invalid document ID."),
+        "is_deleted": {"$ne": True},
+    })
+    if not document or document.get("kind") not in VERSIONED_KINDS:
+        return None
+    current_hash = await _drive_current_content_hash(document_id, document)
+    versions = _version_collection()
+    latest = await versions.find_one(
+        {"document_id": document_id}, sort=[("version_number", -1)],
+    )
+    if latest:
+        latest_hash = latest.get("content_signature_hash")
+        if not latest_hash:
+            snapshot_path = Path(latest.get("snapshot_path") or _version_path(
+                document_id, int(latest["version_number"]),
+            ))
+            if snapshot_path.is_file():
+                try:
+                    snapshot = await asyncio.to_thread(_read_drive_version_archive, snapshot_path)
+                    latest_hash = _drive_version_content_hash(*snapshot)
+                    await versions.update_one(
+                        {"_id": latest["_id"]},
+                        {"$set": {"content_signature_hash": latest_hash}},
+                    )
+                except (OSError, ValueError, KeyError, BadZipFile):
+                    logging.exception("Unable to compare latest saved drive version for %s", document_id)
+        if latest_hash == current_hash:
+            return None
+    return await capture_drive_document_version(
+        document_id, actor_id=actor_id, actor_name=actor_name,
+    )
+
+
+def _excel_column_name(index: int) -> str:
+    result = ""
+    number = index + 1
+    while number:
+        number, remainder = divmod(number - 1, 26)
+        result = chr(65 + remainder) + result
+    return result
+
+
+def _drive_version_preview_text(
+    document: dict,
+    sheets: list[dict],
+    workbook_bytes: bytes | None,
+) -> tuple[str, bool]:
+    kind = document.get("kind")
+    if kind == "post":
+        text = unescape(re.sub(r"<[^>]*>", " ", str(document.get("content", ""))))
+        text = re.sub(r"[ \t]+", " ", text).strip()
+    elif kind in {"mindmap", "diagram"}:
+        text = str(document.get("content", ""))
+        try:
+            text = json.dumps(json.loads(text), ensure_ascii=False, indent=2)
+        except (TypeError, ValueError):
+            pass
+    elif kind == "spreadsheet":
+        lines: list[str] = []
+        tabs = next((sheet.get("tabs") for sheet in sheets if sheet.get("tab") == "main"), []) or []
+        names = {str(tab.get("id")): str(tab.get("name", tab.get("id", "시트"))) for tab in tabs}
+        ordered = sorted(sheets, key=lambda item: (0 if item.get("tab") == "main" else 1, str(item.get("tab", ""))))
+        value_count = 0
+        for sheet in ordered:
+            cells = sheet.get("cells") or {}
+            visible_cells = []
+            for key, cell in cells.items():
+                if not isinstance(cell, dict):
+                    continue
+                value = cell.get("value", "")
+                if value not in (None, "") or cell.get("image"):
+                    try:
+                        row, column = (int(part) for part in key.split(":", 1))
+                        address = f"{_excel_column_name(column)}{row + 1}"
+                    except (TypeError, ValueError):
+                        address = key
+                    shown = str(value).replace("\r", " ").replace("\n", " ")[:500]
+                    if cell.get("image"):
+                        shown = f"{shown} [이미지]".strip()
+                    visible_cells.append((key, f"{address}: {shown}"))
+            if visible_cells:
+                lines.append(f"[{names.get(str(sheet.get('tab')), str(sheet.get('tab', '시트')))}]")
+                for _, line in sorted(visible_cells):
+                    if value_count >= 200:
+                        return "\n".join(lines), True
+                    lines.append(line)
+                    value_count += 1
+        text = "\n".join(lines)
+    elif kind == "excel":
+        if not workbook_bytes:
+            return "엑셀 데이터가 없는 버전입니다.", False
+        from openpyxl import load_workbook
+        workbook = load_workbook(BytesIO(workbook_bytes), data_only=False, read_only=True)
+        lines = []
+        value_count = 0
+        try:
+            for worksheet in workbook.worksheets:
+                lines.append(f"[{worksheet.title}]")
+                max_row = min(worksheet.max_row or 1, 1000)
+                max_column = min(worksheet.max_column or 1, 100)
+                for row in worksheet.iter_rows(max_row=max_row, max_col=max_column):
+                    for cell in row:
+                        if cell.value is None or cell.value == "":
+                            continue
+                        value = str(cell.value).replace("\r", " ").replace("\n", " ")[:500]
+                        lines.append(f"{cell.coordinate}: {value}")
+                        value_count += 1
+                        if value_count >= 200:
+                            return "\n".join(lines), True
+        finally:
+            workbook.close()
+        text = "\n".join(lines)
+    elif kind == "archive":
+        name = document.get("file_name") or "파일명 없음"
+        size = document.get("file_size")
+        text = f"압축 파일: {name}" + (f"\n크기: {size:,}바이트" if isinstance(size, int) else "")
+    else:
+        text = str(document.get("content", ""))
+    max_chars = 20000
+    return text[:max_chars], len(text) > max_chars
 
 
 def _preset_collection():
@@ -193,6 +615,9 @@ def _to_out(doc: dict) -> dict:
         "version": doc.get("version", 1),
         "created_at": doc["created_at"],
         "updated_at": doc["updated_at"],
+        "last_saved_by": doc.get("last_saved_by"),
+        "last_saved_user_id": doc.get("last_saved_user_id"),
+        "last_saved_at": doc.get("last_saved_at"),
         "deleted_at": doc.get("deleted_at"),
         "deleted_by": doc.get("deleted_by"),
         "file_name": doc.get("file_name"),
@@ -588,6 +1013,7 @@ async def permanently_delete_document(document_id: str, current_user: UserPublic
         await asyncio.to_thread(remove_excel_file, document_id)
     elif document.get("kind") == "archive":
         await asyncio.to_thread(_archive_path(document_id).unlink, missing_ok=True)
+    await remove_drive_document_versions(document_id)
     await documents.delete_one({"_id": document_oid, "is_deleted": True})
 
 
@@ -848,7 +1274,7 @@ async def create_document(payload: DriveDocumentInput, current_user: UserPublic 
     await record_drive_document_history(
         str(result.inserted_id), doc["title"], "생성",
         actor_id=owner_id, actor_name=current_user.full_name or current_user.email,
-        owner_id=owner_id, version=doc["version"],
+        owner_id=owner_id, version=doc["version"], capture_version=payload.kind in VERSIONED_KINDS,
     )
     return _to_out(doc)
 
@@ -908,7 +1334,8 @@ async def upload_archive(
     await record_drive_document_history(
         document_id, doc["title"], "파일 업로드",
         actor_id=user_id, actor_name=current_user.full_name or current_user.email,
-        owner_id=user_id, details={"file_name": file_name, "file_size": size}, version=doc["version"],
+        owner_id=user_id, details={"file_name": file_name, "file_size": size},
+        version=doc["version"], capture_version=True,
     )
     return _to_out(doc)
 
@@ -959,7 +1386,52 @@ async def list_document_history(document_id: str, current_user: UserPublic = Dep
     query = {"document_id": document_id}
     if not current_user.is_admin and not document:
         query["$or"] = [{"owner_id": user_id}, {"actor_id": user_id}]
+    if document and not document.get("is_deleted") and document.get("kind") in VERSIONED_KINDS:
+        can_edit = document.get("owner_id") == user_id or user_id in {
+            str(editor_id) for editor_id in document.get("editor_ids", [])
+        }
+        if can_edit:
+            await ensure_drive_document_version_baseline(
+                document_id, document, actor_id=user_id,
+                actor_name=current_user.full_name or current_user.email,
+            )
     entries = await history.find(query).sort("occurred_at", -1).to_list(length=500)
+    matches_by_version_id: dict[str, bool] = {}
+    if document and not document.get("is_deleted") and document.get("kind") in VERSIONED_KINDS:
+        version_object_ids = []
+        for entry in entries:
+            version_id = entry.get("version_id")
+            if version_id:
+                try:
+                    version_object_ids.append(ObjectId(version_id))
+                except Exception:
+                    continue
+        if version_object_ids:
+            current_hash = await _drive_current_content_hash(document_id, document)
+            version_records = await _version_collection().find({
+                "_id": {"$in": version_object_ids},
+                "document_id": document_id,
+            }).to_list(length=500)
+            for version_record in version_records:
+                version_id = str(version_record["_id"])
+                version_hash = version_record.get("content_signature_hash")
+                if not version_hash:
+                    snapshot_path = Path(version_record.get("snapshot_path") or _version_path(
+                        document_id, int(version_record["version_number"]),
+                    ))
+                    if snapshot_path.is_file():
+                        try:
+                            snapshot = await asyncio.to_thread(_read_drive_version_archive, snapshot_path)
+                            version_hash = _drive_version_content_hash(*snapshot)
+                            await _version_collection().update_one(
+                                {"_id": version_record["_id"]},
+                                {"$set": {"content_signature_hash": version_hash}},
+                            )
+                        except (OSError, ValueError, KeyError, BadZipFile):
+                            logging.exception("Unable to compare saved drive version %s", version_id)
+                            continue
+                if version_hash:
+                    matches_by_version_id[version_id] = version_hash == current_hash
     return [{
         "id": str(entry["_id"]),
         "document_id": entry.get("document_id", document_id),
@@ -969,7 +1441,156 @@ async def list_document_history(document_id: str, current_user: UserPublic = Dep
         "occurred_at": entry.get("occurred_at"),
         "details": entry.get("details") or {},
         "version": entry.get("version"),
+        "version_id": entry.get("version_id"),
+        "snapshot_version": entry.get("snapshot_version"),
+        "matches_current": matches_by_version_id.get(entry.get("version_id")),
     } for entry in entries]
+
+
+@router.post("/documents/{document_id}/history/{version_id}/adopt")
+async def adopt_document_version(
+    document_id: str,
+    version_id: str,
+    current_user: UserPublic = Depends(get_current_user),
+):
+    document = await get_accessible_drive_document(document_id, current_user, require_edit=True)
+    version_oid = parse_oid(version_id, "Invalid document version ID.")
+    version = await _version_collection().find_one({"_id": version_oid, "document_id": document_id})
+    if not version:
+        raise HTTPException(status_code=404, detail="Adoptable version not found.")
+    path = _version_path(document_id, int(version["version_number"]))
+    if not path.is_file():
+        raise HTTPException(status_code=410, detail="The saved version snapshot is no longer available.")
+    try:
+        saved_document, saved_sheets, saved_images, workbook_bytes = _read_drive_version_archive(path)
+        if saved_document.get("kind") != document.get("kind"):
+            raise HTTPException(status_code=409, detail="The version belongs to a different document type.")
+    except (OSError, ValueError, KeyError, BadZipFile) as exc:
+        raise HTTPException(status_code=500, detail="The saved version could not be read.") from exc
+
+    if await _drive_version_matches_current(
+        document_id, document, saved_document, saved_sheets, saved_images, workbook_bytes,
+    ):
+        raise HTTPException(status_code=409, detail="선택한 버전과 현재 문서 내용이 같아 채택할 필요가 없습니다.")
+
+    doc_oid = parse_oid(document_id, "Invalid document ID.")
+    current_version = document.get("version", 1)
+    set_fields = {
+        key: saved_document[key]
+        for key in ("title", "content", "doc_type", "tags", "search_text", "file_name", "file_size")
+        if key in saved_document
+    }
+    set_fields["updated_at"] = datetime.now(timezone.utc)
+    workbook_path = None
+    temporary = None
+    if document.get("kind") == "excel":
+        from app.routers.drive_excel import MAX_XLSX_BYTES, _path, _workbook_search_text
+        if workbook_bytes is None or len(workbook_bytes) > MAX_XLSX_BYTES:
+            raise HTTPException(status_code=410, detail="The saved workbook snapshot is unavailable or too large.")
+        try:
+            set_fields["search_text"] = await asyncio.to_thread(_workbook_search_text, workbook_bytes)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail="The saved workbook is invalid.") from exc
+        set_fields["search_indexed"] = True
+        workbook_path = _path(document_id)
+        workbook_path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = workbook_path.with_suffix(".restore.tmp")
+        await asyncio.to_thread(temporary.write_bytes, workbook_bytes)
+
+    restored = await _collection().find_one_and_update(
+        {"_id": doc_oid, "version": current_version, "is_deleted": {"$ne": True}},
+        {"$set": set_fields, "$inc": {"version": 1}},
+        return_document=True,
+    )
+    if not restored:
+        if temporary:
+            temporary.unlink(missing_ok=True)
+        raise HTTPException(status_code=409, detail="The document changed. Refresh before adopting this version.")
+    if document.get("kind") == "spreadsheet":
+        db = MongoClientManager.get_db()
+        previous_sheets = await db["drive_sheets"].find({"document_id": document_id}).to_list(length=None)
+        next_sheet_version = 1 + max((int(sheet.get("version", 0)) for sheet in previous_sheets), default=0)
+        next_cell_revision = 1 + max((
+            int(cell.get("revision", 0))
+            for sheet in previous_sheets
+            for cell in sheet.get("cells", {}).values()
+            if isinstance(cell, dict)
+        ), default=0)
+        for sheet in saved_sheets:
+            sheet["version"] = next_sheet_version
+            for cell in sheet.get("cells", {}).values():
+                if isinstance(cell, dict):
+                    cell["revision"] = next_cell_revision
+        await db["drive_sheet_images"].delete_many({"document_id": document_id})
+        await db["drive_sheets"].delete_many({"document_id": document_id})
+        if saved_images:
+            await db["drive_sheet_images"].insert_many(saved_images)
+        if saved_sheets:
+            await db["drive_sheets"].insert_many(saved_sheets)
+    elif document.get("kind") == "excel" and temporary and workbook_path:
+        await asyncio.to_thread(temporary.replace, workbook_path)
+    await record_drive_document_history(
+        document_id, restored.get("title", ""), f"v{version['version_number']} 버전 채택",
+        actor_id=str(current_user.id), actor_name=current_user.full_name or current_user.email,
+        owner_id=restored.get("owner_id", str(current_user.id)),
+        details={"adopted_version": version["version_number"]},
+        version=restored.get("version", 1), capture_version=True,
+    )
+    return _to_out(restored)
+
+
+@router.get("/documents/{document_id}/history/{version_id}/preview")
+async def preview_document_version(
+    document_id: str,
+    version_id: str,
+    current_user: UserPublic = Depends(get_current_user),
+):
+    document_oid = parse_oid(document_id, "잘못된 문서 ID입니다.")
+    version_oid = parse_oid(version_id, "Invalid document version ID.")
+    document = await _collection().find_one({"_id": document_oid})
+    user_id = str(current_user.id)
+    if not document or (
+        not current_user.is_admin
+        and document.get("owner_id") != user_id
+        and (document.get("is_deleted") or not document.get("is_shared"))
+    ):
+        raise HTTPException(status_code=404, detail="문서 버전을 찾을 수 없습니다.")
+    version = await _version_collection().find_one({"_id": version_oid, "document_id": document_id})
+    if not version:
+        raise HTTPException(status_code=404, detail="문서 버전을 찾을 수 없습니다.")
+    path = _version_path(document_id, int(version["version_number"]))
+    if not path.is_file():
+        raise HTTPException(status_code=410, detail="저장된 버전 내용을 찾을 수 없습니다.")
+    try:
+        saved_document, saved_sheets, saved_images, workbook_bytes = _read_drive_version_archive(path)
+        if saved_document.get("kind") != document.get("kind"):
+            raise HTTPException(status_code=409, detail="문서 유형이 현재 파일과 다릅니다.")
+        preview_text, truncated = _drive_version_preview_text(saved_document, saved_sheets, workbook_bytes)
+    except HTTPException:
+        raise
+    except (OSError, ValueError, KeyError, BadZipFile) as exc:
+        raise HTTPException(status_code=500, detail="저장된 버전 내용을 읽지 못했습니다.") from exc
+    except Exception as exc:
+        logging.exception("Unable to preview drive document version %s", version_id)
+        raise HTTPException(status_code=500, detail="버전 미리보기를 만들지 못했습니다.") from exc
+
+    matches_current = False
+    if not document.get("is_deleted"):
+        matches_current = await _drive_version_matches_current(
+            document_id, document, saved_document, saved_sheets, saved_images, workbook_bytes,
+        )
+    return {
+        "version_number": version.get("version_number"),
+        "kind": saved_document.get("kind", ""),
+        "title": saved_document.get("title", ""),
+        "doc_type": saved_document.get("doc_type", "none"),
+        "tags": saved_document.get("tags") or [],
+        "content_preview": preview_text,
+        "truncated": truncated,
+        "file_name": saved_document.get("file_name"),
+        "file_size": saved_document.get("file_size"),
+        "matches_current": matches_current,
+    }
 
 
 @router.post("/documents/{document_id}/duplicate", status_code=201)
@@ -1113,6 +1734,10 @@ async def update_document(document_id: str, payload: DriveDocumentInput, current
     title = payload.title.strip()
     if not title:
         raise HTTPException(status_code=422, detail="제목을 입력해 주세요.")
+    await ensure_drive_document_version_baseline(
+        document_id, doc, actor_id=user_id,
+        actor_name=current_user.full_name or current_user.email,
+    )
     updated = await col.find_one_and_update(
         {"_id": doc_oid, "version": doc.get("version", 1), **_visible_query(user_id)},
         {"$set": {
@@ -1146,7 +1771,7 @@ async def update_document(document_id: str, payload: DriveDocumentInput, current
         document_id, title, "수정", actor_id=user_id,
         actor_name=current_user.full_name or current_user.email,
         owner_id=doc.get("owner_id", user_id), details={"changed_fields": changed_fields},
-        version=updated.get("version", doc.get("version", 1)),
+        version=updated.get("version", doc.get("version", 1)), capture_version=True,
     )
     return _to_out(updated)
 

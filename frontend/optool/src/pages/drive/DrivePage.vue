@@ -281,6 +281,8 @@
         <q-separator />
         <q-card-section class="row items-center q-gutter-sm text-caption text-grey-7">
           <span>파일 유형: {{ kindLabel(selected.kind) }}<template v-if="selected.kind === 'post'"> · 문서 분류: {{ documentTypeLabel(selected.docType) }}</template> · {{ selected.ownerName }} · {{ formatDate(selected.updatedAt) }}</span>
+          <q-badge v-if="selected.kind === 'excel' && selected.lastSavedAt" color="grey-7"
+            :label="`마지막 저장: ${selected.lastSavedBy || '사용자'} · ${formatDate(selected.lastSavedAt)}`" />
           <q-chip dense>{{ selected.isShared ? '공유' : '개인' }}</q-chip>
           <q-chip v-for="tag in selected.tags" :key="tag" dense>{{ tag }}</q-chip>
         </q-card-section>
@@ -324,14 +326,49 @@
           <q-list separator>
             <q-item v-if="historyLoading"><q-item-section><q-spinner size="24px" /></q-item-section></q-item>
             <q-item v-else-if="!documentHistory.length"><q-item-section class="text-grey-6 q-py-md">등록된 이력이 없습니다.</q-item-section></q-item>
-            <q-item v-for="entry in documentHistory" :key="entry.id">
+            <template v-for="entry in documentHistory" :key="entry.id">
+            <q-item>
               <q-item-section avatar><q-icon name="radio_button_checked" size="18px" color="primary" /></q-item-section>
               <q-item-section>
                 <q-item-label class="text-weight-medium">{{ entry.action }}</q-item-label>
-                <q-item-label caption>{{ entry.actorName || '알 수 없음' }} · {{ formatDate(entry.occurredAt) }}<template v-if="entry.version"> · v{{ entry.version }}</template></q-item-label>
+                <q-item-label caption>{{ entry.actorName || '알 수 없음' }} · {{ formatDate(entry.occurredAt) }}<template v-if="entry.snapshotVersion || entry.version"> · v{{ entry.snapshotVersion ?? entry.version }}</template></q-item-label>
                 <q-item-label v-if="historyDetailsText(entry)" caption class="q-mt-xs">{{ historyDetailsText(entry) }}</q-item-label>
               </q-item-section>
+              <q-item-section side v-if="entry.versionId">
+                <div class="row no-wrap items-center q-gutter-xs">
+                    <q-badge v-if="entry.matchesCurrent" color="grey-7" label="현재 내용과 같음" />
+                  <q-btn flat dense color="grey-8" :icon="historyPreviewVersionId === entry.versionId ? 'visibility_off' : 'visibility'"
+                    :label="historyPreviewVersionId === entry.versionId ? '내용 닫기' : '내용 보기'"
+                    :loading="historyPreviewLoadingId === entry.versionId" @click="toggleHistoryPreview(entry)" />
+                  <q-btn v-if="historyCanAdopt" outline dense color="primary" icon="restore" label="이 버전 채택"
+                    :disable="entry.matchesCurrent === true || historyPreviewFor(entry)?.matchesCurrent === true"
+                    :loading="adoptingVersionId === entry.versionId" @click="confirmAdoptVersion(entry)" />
+                </div>
+              </q-item-section>
             </q-item>
+            <q-card v-if="historyPreviewFor(entry)" flat bordered class="q-mx-md q-mb-md">
+              <q-card-section class="q-py-sm">
+                <div class="row items-center q-gutter-sm q-mb-sm">
+                  <div class="text-subtitle2">v{{ historyPreviewFor(entry)?.versionNumber }} 내용</div>
+                  <q-badge v-if="historyPreviewFor(entry)?.matchesCurrent" color="grey-7" label="현재 내용과 같음" />
+                </div>
+                <div class="text-caption text-grey-7 q-mb-xs">
+                  {{ kindLabel(historyPreviewFor(entry)?.kind || 'post') }}<template v-if="historyPreviewFor(entry)?.fileName"> · {{ historyPreviewFor(entry)?.fileName }}</template>
+                  <template v-if="typeof historyPreviewFor(entry)?.fileSize === 'number'"> · {{ formatFileSize(historyPreviewFor(entry)?.fileSize ?? 0) }}</template>
+                </div>
+                <div v-if="historyPreviewFor(entry)?.tags.length" class="row q-gutter-xs q-mb-sm">
+                  <q-badge v-for="tag in historyPreviewFor(entry)?.tags" :key="tag" outline color="primary" :label="tag" />
+                </div>
+                <pre class="drive-history-preview">{{ historyPreviewFor(entry)?.contentPreview || '내용이 비어 있습니다.' }}</pre>
+                <div v-if="historyPreviewFor(entry)?.truncated" class="text-caption text-grey-7 q-mt-xs">
+                  미리보기는 용량을 줄이기 위해 일부 내용만 표시합니다.
+                </div>
+              </q-card-section>
+            </q-card>
+            <q-item v-else-if="historyPreviewLoadingId === entry.versionId" dense class="q-px-md q-pb-md">
+              <q-item-section><q-spinner size="20px" /> 버전 내용을 불러오는 중입니다.</q-item-section>
+            </q-item>
+            </template>
           </q-list>
         </q-card-section>
         <q-card-actions align="right"><q-btn flat label="닫기" @click="historyDialogOpen = false" /></q-card-actions>
@@ -556,6 +593,11 @@ const permanentDeleteLoadingId = ref<string | null>(null)
 const historyDialogOpen = ref(false)
 const historyLoading = ref(false)
 const historyDocumentTitle = ref('')
+const historyDocumentId = ref<string | null>(null)
+const adoptingVersionId = ref<string | null>(null)
+const historyPreviewVersionId = ref<string | null>(null)
+const historyPreviewLoadingId = ref<string | null>(null)
+const historyPreview = ref<Awaited<ReturnType<typeof driveService.previewVersion>> | null>(null)
 const documentHistory = ref<DriveDocumentHistory[]>([])
 const listPage = ref(1)
 const rowsPerPage = ref(15)
@@ -618,6 +660,11 @@ const personalReferenceSearch = ref('')
 const personalReferenceOpen = ref(false)
 const isOwner = computed(() => !selected.value || selected.value.ownerId === String(auth.me?.id))
 const canEdit = computed(() => !!selected.value && (isOwner.value || selected.value.editorIds.includes(String(auth.me?.id))))
+const historyCanAdopt = computed(() => {
+  const document = documents.value.find((item) => item.id === historyDocumentId.value)
+  const userId = String(auth.me?.id ?? '')
+  return !!document && (document.ownerId === userId || document.editorIds.includes(userId))
+})
 const canCreateInCurrentFolder = computed(() => {
   if (!currentFolderId.value) return true
   const folder = folders.value.find((item) => item.id === currentFolderId.value)
@@ -999,8 +1046,11 @@ async function restoreTrashEntry(entry: (typeof trashEntries.value)[number]) {
 }
 
 async function openDocumentHistory(doc: DriveDocument) {
+  historyDocumentId.value = doc.id
   historyDocumentTitle.value = doc.title
   documentHistory.value = []
+  historyPreviewVersionId.value = null
+  historyPreview.value = null
   historyDialogOpen.value = true
   historyLoading.value = true
   try {
@@ -1009,6 +1059,58 @@ async function openDocumentHistory(doc: DriveDocument) {
     historyDialogOpen.value = false
     $q.notify({ type: 'negative', message: getErrorMessage(error, '파일 이력을 불러오지 못했습니다.') })
   } finally { historyLoading.value = false }
+}
+
+function historyPreviewFor(entry: DriveDocumentHistory) {
+  return entry.versionId && historyPreviewVersionId.value === entry.versionId ? historyPreview.value : null
+}
+
+async function toggleHistoryPreview(entry: DriveDocumentHistory) {
+  if (!entry.versionId || !historyDocumentId.value || historyPreviewLoadingId.value) return
+  if (historyPreviewVersionId.value === entry.versionId) {
+    historyPreviewVersionId.value = null
+    historyPreview.value = null
+    return
+  }
+  historyPreviewVersionId.value = entry.versionId
+  historyPreview.value = null
+  historyPreviewLoadingId.value = entry.versionId
+  try {
+    const preview = await driveService.previewVersion(historyDocumentId.value, entry.versionId)
+    if (historyPreviewVersionId.value === entry.versionId) historyPreview.value = preview
+  } catch (error) {
+    historyPreviewVersionId.value = null
+    $q.notify({ type: 'negative', message: getErrorMessage(error, '버전 내용을 불러오지 못했습니다.') })
+  } finally { historyPreviewLoadingId.value = null }
+}
+
+function confirmAdoptVersion(entry: DriveDocumentHistory) {
+  if (!entry.versionId || !historyDocumentId.value) return
+  $q.dialog({
+    title: '버전 채택',
+    message: `파일 내용을 v${entry.snapshotVersion ?? ''} 버전으로 바꿉니다. 이 작업도 새 버전 이력으로 남습니다. 계속할까요?`,
+    cancel: true,
+    persistent: true,
+    ok: { label: '이 버전 채택', color: 'primary', unelevated: true },
+  }).onOk(() => { void adoptDocumentVersion(entry) })
+}
+
+async function adoptDocumentVersion(entry: DriveDocumentHistory) {
+  if (!entry.versionId || !historyDocumentId.value || adoptingVersionId.value) return
+  adoptingVersionId.value = entry.versionId
+  try {
+    const updated = await driveService.adoptVersion(historyDocumentId.value, entry.versionId)
+    await load()
+    const refreshed = documents.value.find((item) => item.id === updated.id) ?? updated
+    if (selected.value?.id === updated.id) selected.value = refreshed
+    historyDocumentTitle.value = refreshed.title
+    documentHistory.value = await driveService.listHistory(updated.id)
+    historyPreviewVersionId.value = null
+    historyPreview.value = null
+    $q.notify({ type: 'positive', message: `v${entry.snapshotVersion ?? ''} 버전을 적용하고 새 이력으로 저장했습니다.` })
+  } catch (error) {
+    $q.notify({ type: 'negative', message: getErrorMessage(error, '선택한 버전을 적용하지 못했습니다.') })
+  } finally { adoptingVersionId.value = null }
 }
 
 function historyDetailsText(entry: DriveDocumentHistory) {
@@ -1535,6 +1637,21 @@ watch(() => route.query.folder, (value) => {
 watch(() => route.query.document, () => { void load().then(openLinkedDocument) })
 onUnmounted(() => { searchRefreshTimers.forEach(clearTimeout) })
 </script>
+
+<style scoped>
+.drive-history-preview {
+  max-height: 280px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0;
+  padding: 12px;
+  border-radius: 6px;
+  background: rgba(127, 127, 127, 0.08);
+  font: inherit;
+  font-size: 12px;
+}
+</style>
 
 <style scoped>
 .drive-layout { display: grid; grid-template-columns: 224px minmax(0, 1fr); gap: 20px; align-items: start; }

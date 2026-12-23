@@ -36,6 +36,7 @@ class DriveExcelTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(drive_excel, "STORAGE", Path(directory)), \
                  patch.object(drive_excel, "get_accessible_drive_document",
                               new=AsyncMock(return_value=self.document)), \
+                 patch.object(drive_excel, "record_drive_document_history", new=AsyncMock()), \
                  patch.dict("os.environ", {"ONLYOFFICE_JWT_SECRET": SECRET}):
                 result = await drive_excel.excel_config(DOCUMENT_ID, False, self.editor)
                 self.assertTrue(Path(directory, f"{DOCUMENT_ID}.xlsx").is_file())
@@ -107,6 +108,8 @@ class DriveExcelTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as directory, \
              patch.object(drive_excel, "STORAGE", Path(directory)), \
              patch.object(drive_excel, "_excel_document", new=AsyncMock(return_value=self.document)), \
+             patch.object(drive_excel, "ensure_drive_document_version_baseline", new=AsyncMock()), \
+             patch.object(drive_excel, "record_drive_document_history", new=AsyncMock()), \
              patch.object(drive_excel.MongoClientManager, "get_db", return_value=database):
             result = await drive_excel.upload_excel(DOCUMENT_ID, csv_file, self.owner)
             path = Path(directory, f"{DOCUMENT_ID}.xlsx")

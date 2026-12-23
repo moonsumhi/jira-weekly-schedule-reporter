@@ -19,7 +19,12 @@ from openpyxl import Workbook, load_workbook
 from app.db.mongo import MongoClientManager
 from app.models.user import UserPublic
 from app.routers.auth import get_current_user
-from app.routers.drive import get_accessible_drive_document, record_drive_document_history
+from app.routers.drive import (
+    capture_drive_document_version_if_changed,
+    ensure_drive_document_version_baseline,
+    get_accessible_drive_document,
+    record_drive_document_history,
+)
 from app.utils.mongo import oid as parse_oid
 
 router = APIRouter()
@@ -80,10 +85,12 @@ async def excel_config(document_id: str, view_only: bool = False,
     doc = await _excel_document(document_id, user)
     path = _path(document_id)
     STORAGE.mkdir(parents=True, exist_ok=True)
+    workbook_created = False
     if not path.exists():
         try:
             with path.open("xb") as handle:
                 handle.write(_initial_workbook())
+                workbook_created = True
         except FileExistsError:
             pass
     revision = path.stat().st_mtime_ns
@@ -96,6 +103,12 @@ async def excel_config(document_id: str, view_only: bool = False,
                                  "actor_name": user.full_name or user.email,
                                  "exp": now + timedelta(days=7)}, secret, algorithm="HS256")
     editable = _can_edit(doc, user) and not view_only
+    if workbook_created and editable:
+        await record_drive_document_history(
+            document_id, doc.get("title", ""), "엑셀 초기 버전 저장",
+            actor_id=str(user.id), actor_name=user.full_name or user.email,
+            owner_id=doc.get("owner_id", str(user.id)), capture_version=True,
+        )
     config = {
         "document": {
             "fileType": "xlsx", "key": document_key,
@@ -196,6 +209,9 @@ async def upload_excel(document_id: str, file: UploadFile = File(...),
     STORAGE.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".tmp")
     temporary.write_bytes(content)
+    await ensure_drive_document_version_baseline(
+        document_id, doc, actor_id=str(user.id), actor_name=user.full_name or user.email,
+    )
     temporary.replace(path)
     await MongoClientManager.get_db()["drive_documents"].update_one(
         {"_id": doc["_id"], "kind": "excel", "owner_id": str(user.id)},
@@ -206,7 +222,7 @@ async def upload_excel(document_id: str, file: UploadFile = File(...),
         document_id, doc.get("title", ""), "엑셀 파일 가져오기",
         actor_id=str(user.id), actor_name=user.full_name or user.email,
         owner_id=doc.get("owner_id", str(user.id)),
-        details={"file_name": Path(file.filename or "").name},
+        details={"file_name": Path(file.filename or "").name}, capture_version=True,
     )
     return {"uploaded": True}
 
@@ -297,7 +313,8 @@ async def excel_callback(document_id: str, request: Request, token: str,
     except jwt.InvalidTokenError as exc:
         raise HTTPException(status_code=403, detail="문서 서버 서명이 유효하지 않습니다.") from exc
     payload = await request.json()
-    if payload.get("status") not in (2, 6):
+    status = payload.get("status")
+    if status not in (2, 6):
         return {"error": 0}
     doc = await MongoClientManager.get_db()["drive_documents"].find_one({"_id": parse_oid(document_id)})
     if not doc or doc.get("kind") != "excel":
@@ -326,20 +343,43 @@ async def excel_callback(document_id: str, request: Request, token: str,
     except FileNotFoundError:
         previous_content = None
     content_changed = previous_content != content
+    if content_changed:
+        await ensure_drive_document_version_baseline(
+            document_id, doc,
+            actor_id=callback_claims.get("actor_id") or doc.get("owner_id", ""),
+            actor_name=callback_claims.get("actor_name") or "엑셀 편집기",
+        )
     STORAGE.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".tmp")
     temporary.write_bytes(content)
     temporary.replace(path)
+    saved_at = datetime.now(timezone.utc)
+    set_fields = {
+        "search_text": search_text,
+        "search_indexed": True,
+        "updated_at": saved_at,
+    }
+    if status == 2:
+        set_fields.update({
+            "last_saved_by": callback_claims.get("actor_name") or "엑셀 편집기",
+            "last_saved_user_id": callback_claims.get("actor_id"),
+            "last_saved_at": saved_at,
+        })
     await MongoClientManager.get_db()["drive_documents"].update_one(
         {"_id": doc["_id"], "kind": "excel"},
-        {"$set": {"search_text": search_text, "search_indexed": True,
-                  "updated_at": datetime.now(timezone.utc)}},
+        {"$set": set_fields},
     )
-    if content_changed:
-        await record_drive_document_history(
-            document_id, doc.get("title", ""), "엑셀 저장",
+    if status == 2:
+        version_snapshot = await capture_drive_document_version_if_changed(
+            document_id,
             actor_id=callback_claims.get("actor_id"),
             actor_name=callback_claims.get("actor_name") or "엑셀 편집기",
-            owner_id=doc.get("owner_id", ""),
         )
+        if version_snapshot:
+            await record_drive_document_history(
+                document_id, doc.get("title", ""), "엑셀 저장",
+                actor_id=callback_claims.get("actor_id"),
+                actor_name=callback_claims.get("actor_name") or "엑셀 편집기",
+                owner_id=doc.get("owner_id", ""), version_snapshot=version_snapshot,
+            )
     return {"error": 0}

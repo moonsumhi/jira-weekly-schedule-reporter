@@ -20,6 +20,9 @@ export interface DriveDocument {
   version: number
   createdAt: string
   updatedAt: string
+  lastSavedBy?: string | null
+  lastSavedUserId?: string | null
+  lastSavedAt?: string | null
   deletedAt?: string | null
   deletedBy?: string | null
   fileName?: string | null
@@ -67,6 +70,9 @@ export interface DriveDocumentHistory {
   actorName: string
   occurredAt: string
   version?: number | null
+  versionId?: string | null
+  snapshotVersion?: number | null
+  matchesCurrent?: boolean | null
   details: {
     sourceDocumentTitle?: string
     copyDocumentTitle?: string
@@ -81,6 +87,19 @@ export interface DriveDocumentHistory {
     cell?: string
     dimension?: string
   }
+}
+
+export interface DriveVersionPreview {
+  versionNumber: number
+  kind: DriveKind
+  title: string
+  docType: string
+  tags: string[]
+  contentPreview: string
+  truncated: boolean
+  fileName?: string | null
+  fileSize?: number | null
+  matchesCurrent: boolean
 }
 
 export interface DriveFolderInput {
@@ -132,6 +151,8 @@ export const driveService = {
   permanentlyDeleteDocument: (id: string) => api.delete(`/drive/trash/documents/${id}/permanent`),
   permanentlyDeleteFolder: (id: string) => api.delete(`/drive/trash/folders/${id}/permanent`),
   listHistory: (id: string) => api.get<DriveDocumentHistory[]>(`/drive/documents/${id}/history`).then((response) => response.data),
+  previewVersion: (id: string, versionId: string) => api.get<DriveVersionPreview>(`/drive/documents/${id}/history/${versionId}/preview`).then((response) => response.data),
+  adoptVersion: (id: string, versionId: string) => api.post<DriveDocument>(`/drive/documents/${id}/history/${versionId}/adopt`).then((response) => response.data),
   create: (input: DriveDocumentInput) => api.post<DriveDocument>('/drive/documents', input).then((response) => response.data),
   duplicate: (id: string) => api.post<DriveDocument>(`/drive/documents/${id}/duplicate`).then((response) => response.data),
   uploadExcel: (id: string, file: File) => {

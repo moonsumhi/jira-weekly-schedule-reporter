@@ -5,10 +5,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 from io import BytesIO
+from zipfile import ZipFile
 
 from fastapi import HTTPException
+from openpyxl import Workbook
 from starlette.datastructures import UploadFile
 
 from app.routers import drive
@@ -81,7 +83,8 @@ class DriveAccessTests(unittest.IsolatedAsyncioTestCase):
         collection = SimpleNamespace(insert_one=AsyncMock())
         with TemporaryDirectory() as temp, \
              patch.object(drive, "ARCHIVE_STORAGE", Path(temp)), \
-             patch.object(drive, "_collection", return_value=collection):
+             patch.object(drive, "_collection", return_value=collection), \
+             patch.object(drive, "record_drive_document_history", new=AsyncMock()):
             file = UploadFile(file=BytesIO(b"PK\x03\x04binary"), filename="backup.zip")
             result = await drive.upload_archive(file, False, "[]", '["백업"]', None, self.owner)
             self.assertEqual(Path(temp, result["id"]).read_bytes(), b"PK\x03\x04binary")
@@ -301,3 +304,216 @@ class DriveAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(inserted["owner_id"], "owner")
         self.assertEqual(inserted["tags"], ["운영"])
         self.assertEqual(result["id"], "preset-id")
+
+    async def test_adopting_a_saved_version_restores_content_and_records_new_version(self):
+        document_id = "507f1f77bcf86cd799439011"
+        version_id = "507f1f77bcf86cd799439012"
+        current = {
+            "_id": document_id, "kind": "post", "title": "Current", "content": "new",
+            "doc_type": "none", "owner_id": "owner", "version": 2,
+            "created_at": self.now, "updated_at": self.now,
+        }
+        restored = {**current, "title": "Earlier", "content": "old", "version": 3}
+        documents = SimpleNamespace(find_one_and_update=AsyncMock(return_value=restored))
+        versions = SimpleNamespace(find_one=AsyncMock(return_value={
+            "_id": version_id, "document_id": document_id, "version_number": 1,
+        }))
+        snapshot = {**current, "title": "Earlier", "content": "old"}
+        with TemporaryDirectory() as temp:
+            path = Path(temp, document_id, "v1.zip")
+            drive._write_version_archive(path, snapshot, [], [], None)
+            with (
+                patch.object(drive, "VERSION_STORAGE", Path(temp)),
+                patch.object(drive, "parse_oid", side_effect=lambda value, *_: value),
+                patch.object(drive, "get_accessible_drive_document", new=AsyncMock(return_value=current)) as accessible,
+                patch.object(drive, "_version_collection", return_value=versions),
+                patch.object(drive, "_collection", return_value=documents),
+                patch.object(drive, "record_drive_document_history", new=AsyncMock()) as record,
+            ):
+                result = await drive.adopt_document_version(document_id, version_id, self.owner)
+
+        self.assertEqual(result["title"], "Earlier")
+        self.assertEqual(result["content"], "old")
+        self.assertEqual(documents.find_one_and_update.await_args.args[1]["$set"]["title"], "Earlier")
+        self.assertTrue(accessible.await_args.kwargs["require_edit"])
+        self.assertTrue(record.await_args.kwargs["capture_version"])
+
+    async def test_adopting_same_content_version_is_rejected_without_writing(self):
+        document_id = "507f1f77bcf86cd799439011"
+        version_id = "507f1f77bcf86cd799439012"
+        current = {
+            "_id": document_id, "kind": "post", "title": "Same", "content": "same body",
+            "doc_type": "none", "tags": ["ops"], "owner_id": "owner", "version": 4,
+        }
+        documents = SimpleNamespace(find_one_and_update=AsyncMock())
+        versions = SimpleNamespace(find_one=AsyncMock(return_value={
+            "_id": version_id, "document_id": document_id, "version_number": 2,
+        }))
+        with TemporaryDirectory() as temp:
+            path = Path(temp, document_id, "v2.zip")
+            drive._write_version_archive(path, dict(current), [], [], None)
+            with (
+                patch.object(drive, "VERSION_STORAGE", Path(temp)),
+                patch.object(drive, "parse_oid", side_effect=lambda value, *_: value),
+                patch.object(drive, "get_accessible_drive_document", new=AsyncMock(return_value=current)),
+                patch.object(drive, "_version_collection", return_value=versions),
+                patch.object(drive, "_collection", return_value=documents),
+            ):
+                with self.assertRaises(HTTPException) as raised:
+                    await drive.adopt_document_version(document_id, version_id, self.owner)
+
+        self.assertEqual(raised.exception.status_code, 409)
+        self.assertIn("같아 채택할 필요가 없습니다", raised.exception.detail)
+        documents.find_one_and_update.assert_not_awaited()
+
+    async def test_version_preview_returns_saved_content_and_marks_current_version(self):
+        document_id = "507f1f77bcf86cd799439011"
+        version_id = "507f1f77bcf86cd799439012"
+        current = {
+            "_id": document_id, "kind": "post", "title": "미리보기 문서",
+            "content": "<p>이 버전의 본문</p>", "doc_type": "note", "tags": ["운영"],
+            "owner_id": "owner", "is_shared": True,
+        }
+        versions = SimpleNamespace(find_one=AsyncMock(return_value={
+            "_id": version_id, "document_id": document_id, "version_number": 3,
+        }))
+        with TemporaryDirectory() as temp:
+            path = Path(temp, document_id, "v3.zip")
+            drive._write_version_archive(path, dict(current), [], [], None)
+            with (
+                patch.object(drive, "VERSION_STORAGE", Path(temp)),
+                patch.object(drive, "parse_oid", side_effect=lambda value, *_: value),
+                patch.object(drive, "_collection", return_value=SimpleNamespace(find_one=AsyncMock(return_value=current))),
+                patch.object(drive, "_version_collection", return_value=versions),
+            ):
+                result = await drive.preview_document_version(document_id, version_id, self.owner)
+
+        self.assertEqual(result["version_number"], 3)
+        self.assertEqual(result["content_preview"], "이 버전의 본문")
+        self.assertEqual(result["tags"], ["운영"])
+        self.assertTrue(result["matches_current"])
+
+    async def test_history_marks_same_content_version_before_preview_is_opened(self):
+        document_id = "507f1f77bcf86cd799439011"
+        version_id = "507f1f77bcf86cd799439012"
+        current = {
+            "_id": document_id, "kind": "post", "title": "Same", "content": "same body",
+            "doc_type": "note", "tags": ["ops"], "owner_id": "owner", "is_shared": False,
+            "is_deleted": False,
+        }
+        saved_hash = drive._drive_version_content_hash(current, [], [], None)
+        history_entry = {
+            "_id": "history-id", "document_id": document_id, "version_id": version_id,
+            "document_title": "Same", "action": "saved", "occurred_at": self.now,
+        }
+
+        class HistoryCursor:
+            def sort(self, *_args):
+                return self
+
+            async def to_list(self, length=None):
+                return [history_entry]
+
+        class VersionCursor:
+            async def to_list(self, length=None):
+                return [{
+                    "_id": version_id, "document_id": document_id,
+                    "content_signature_hash": saved_hash,
+                }]
+
+        versions = SimpleNamespace(
+            find=Mock(return_value=VersionCursor()),
+        )
+        history = SimpleNamespace(find=Mock(return_value=HistoryCursor()))
+        with (
+            patch.object(drive, "parse_oid", side_effect=lambda value, *_: value),
+            patch.object(drive, "_collection", return_value=SimpleNamespace(
+                find_one=AsyncMock(return_value=current),
+            )),
+            patch.object(drive, "_history_collection", return_value=history),
+            patch.object(drive, "_version_collection", return_value=versions),
+            patch.object(drive, "ensure_drive_document_version_baseline", new=AsyncMock()),
+        ):
+            result = await drive.list_document_history(document_id, self.owner)
+
+        self.assertEqual(len(result), 1)
+        self.assertTrue(result[0]["matches_current"])
+
+    async def test_version_capture_skips_content_identical_to_latest_version(self):
+        document_id = "507f1f77bcf86cd799439011"
+        current = {
+            "_id": document_id, "kind": "post", "title": "Same", "content": "same body",
+            "doc_type": "note", "tags": ["ops"], "owner_id": "owner",
+        }
+        current_hash = drive._drive_version_content_hash(current, [], [], None)
+        versions = SimpleNamespace(find_one=AsyncMock(return_value={
+            "_id": "version-id", "document_id": document_id,
+            "content_signature_hash": current_hash,
+        }))
+        with (
+            patch.object(drive, "parse_oid", side_effect=lambda value, *_: value),
+            patch.object(drive, "_collection", return_value=SimpleNamespace(
+                find_one=AsyncMock(return_value=current),
+            )),
+            patch.object(drive, "_version_collection", return_value=versions),
+            patch.object(drive, "capture_drive_document_version", new=AsyncMock()) as capture,
+        ):
+            result = await drive.capture_drive_document_version_if_changed(
+                document_id, actor_id="owner", actor_name="Owner",
+            )
+
+        self.assertIsNone(result)
+        capture.assert_not_awaited()
+
+    def test_spreadsheet_version_archive_preserves_cells_and_embedded_images(self):
+        sheet = {
+            "_id": "document:main", "document_id": "document", "tab": "main",
+            "version": 4, "cells": {"0:0": {"value": "old value", "image": "image-id"}},
+        }
+        image = {
+            "_id": "image-id", "document_id": "document", "tab": "main",
+            "content": b"png-binary", "content_type": "image/png", "size": 10,
+        }
+        with TemporaryDirectory() as temp:
+            path = Path(temp, "v1.zip")
+            drive._write_version_archive(path, {"kind": "spreadsheet"}, [sheet], [image], None)
+            with ZipFile(path) as archive:
+                restored_sheet = drive.json_util.loads(archive.read("sheets/0.json"))
+                restored_image = drive.json_util.loads(archive.read("images/0.json"))
+        self.assertEqual(restored_sheet["cells"]["0:0"]["value"], "old value")
+        self.assertEqual(restored_sheet["cells"]["0:0"]["image"], "image-id")
+        self.assertEqual(restored_image["content"], b"png-binary")
+
+    def test_excel_version_signature_ignores_workbook_metadata_changes(self):
+        workbooks = []
+        for creator in ("first writer", "second writer"):
+            workbook = Workbook()
+            workbook.active["A1"] = "same content"
+            workbook.properties.creator = creator
+            stream = BytesIO()
+            workbook.save(stream)
+            workbooks.append(stream.getvalue())
+            workbook.close()
+
+        self.assertNotEqual(workbooks[0], workbooks[1])
+        self.assertEqual(
+            drive._excel_version_content_signature(workbooks[0]),
+            drive._excel_version_content_signature(workbooks[1]),
+        )
+
+    async def test_ensure_version_baseline_records_existing_document_state_once(self):
+        versions = SimpleNamespace(find_one=AsyncMock(return_value=None))
+        history = SimpleNamespace(insert_one=AsyncMock())
+        snapshot = {"_id": "version-id", "version_number": 1}
+        document = {"kind": "post", "title": "Existing", "owner_id": "owner", "version": 4}
+        with patch.object(drive, "_version_collection", return_value=versions), \
+             patch.object(drive, "capture_drive_document_version", new=AsyncMock(return_value=snapshot)) as capture, \
+             patch.object(drive, "_history_collection", return_value=history):
+            await drive.ensure_drive_document_version_baseline(
+                "document-id", document, actor_id="editor", actor_name="Editor",
+            )
+
+        capture.assert_awaited_once_with("document-id", actor_id="editor", actor_name="Editor")
+        entry = history.insert_one.await_args.args[0]
+        self.assertEqual(entry["version_id"], "version-id")
+        self.assertEqual(entry["snapshot_version"], 1)

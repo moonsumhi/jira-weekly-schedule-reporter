@@ -12,7 +12,11 @@ from PIL import Image, UnidentifiedImageError
 from app.db.mongo import MongoClientManager
 from app.models.user import UserPublic
 from app.routers.auth import get_current_user
-from app.routers.drive import get_accessible_drive_document, record_drive_document_history
+from app.routers.drive import (
+    ensure_drive_document_version_baseline,
+    get_accessible_drive_document,
+    record_drive_document_history,
+)
 
 router = APIRouter()
 
@@ -76,12 +80,17 @@ async def _record_sheet_history(
     await record_drive_document_history(
         document_id, doc.get("title", ""), action,
         actor_id=str(user.id), actor_name=user.full_name or user.email,
-        owner_id=doc.get("owner_id", str(user.id)), details=details,
+        owner_id=doc.get("owner_id", str(user.id)), details=details, capture_version=True,
     )
 
 
 async def _get_tab(document_id: str, tab: str, user: UserPublic, *, require_edit: bool = False) -> str:
-    await _document(document_id, user, require_edit=require_edit)
+    document = await _document(document_id, user, require_edit=require_edit)
+    if require_edit:
+        await ensure_drive_document_version_baseline(
+            document_id, document, actor_id=str(user.id),
+            actor_name=user.full_name or user.email,
+        )
     if tab == "main":
         return _sheet_id(document_id, tab)
     root = await MongoClientManager.get_db()["drive_sheets"].find_one(
