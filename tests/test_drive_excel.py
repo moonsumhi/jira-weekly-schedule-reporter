@@ -31,6 +31,33 @@ class DriveExcelTests(unittest.IsolatedAsyncioTestCase):
             "is_shared": True, "editor_ids": ["editor"],
         }
 
+    async def test_thumbnail_uses_first_visible_sheet_and_bounds(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, f"{DOCUMENT_ID}.xlsx")
+            book = Workbook()
+            book.active["A1"] = "hidden"
+            book.active.sheet_state = "hidden"
+            sheet = book.create_sheet("preview")
+            sheet["B1"] = 0
+            sheet["D7"] = "=SUM(B1:B2)"
+            sheet["E8"] = "omitted"
+            book.save(path)
+            with patch.object(drive_excel, "STORAGE", Path(directory)), patch.object(
+                drive_excel, "get_accessible_drive_document", return_value=self.document
+            ):
+                rows = await drive_excel.excel_thumbnail(DOCUMENT_ID, self.owner)
+            self.assertEqual(len(rows), 7)
+            self.assertEqual(rows[0], ["", "0", "", ""])
+            self.assertEqual(rows[-1], ["", "", "", "=SUM(B1:B2)"])
+
+    async def test_thumbnail_denies_inaccessible_document_before_reading(self):
+        with patch.object(drive_excel, "get_accessible_drive_document", side_effect=HTTPException(403)), patch.object(
+            drive_excel, "_thumbnail_rows"
+        ) as read:
+            with self.assertRaises(HTTPException):
+                await drive_excel.excel_thumbnail(DOCUMENT_ID, self.editor)
+            read.assert_not_called()
+
     async def test_config_creates_xlsx_and_respects_view_mode(self):
         with tempfile.TemporaryDirectory() as directory:
             with patch.object(drive_excel, "STORAGE", Path(directory)), \

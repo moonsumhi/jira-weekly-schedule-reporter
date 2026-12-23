@@ -265,7 +265,7 @@ def _csv_to_xlsx(content: bytes) -> bytes:
     return stream.getvalue()
 
 
-def _workbook_search_text(content: bytes) -> str:
+def _validate_workbook_archive(content: bytes) -> None:
     try:
         with ZipFile(BytesIO(content)) as archive:
             entries = archive.infolist()
@@ -276,6 +276,41 @@ def _workbook_search_text(content: bytes) -> str:
                 raise ValueError("Invalid or oversized XLSX archive")
     except BadZipFile as exc:
         raise ValueError("Invalid XLSX archive") from exc
+
+
+def _thumbnail_rows(path: Path) -> list[list[str]]:
+    if not path.exists() or path.stat().st_size > MAX_XLSX_BYTES:
+        return []
+    content = path.read_bytes()
+    _validate_workbook_archive(content)
+    workbook = load_workbook(BytesIO(content), read_only=True, data_only=False, keep_links=False)
+    try:
+        sheet = next((s for s in workbook.worksheets if s.sheet_state == "visible"), None)
+        if sheet is None:
+            return []
+        return [
+            ["" if value is None else str(value)[:80] for value in row]
+            for row in sheet.iter_rows(max_row=7, max_col=4, values_only=True)
+        ]
+    finally:
+        workbook.close()
+
+
+_thumbnail_workers = asyncio.Semaphore(2)
+
+
+@router.get("/documents/{document_id}/excel/thumbnail")
+async def excel_thumbnail(document_id: str, user: UserPublic = Depends(get_current_user)):
+    await _excel_document(document_id, user)
+    async with _thumbnail_workers:
+        try:
+            return await asyncio.to_thread(_thumbnail_rows, _path(document_id))
+        except Exception:
+            return []
+
+
+def _workbook_search_text(content: bytes) -> str:
+    _validate_workbook_archive(content)
     workbook = load_workbook(BytesIO(content), read_only=True, data_only=False)
     values: list[str] = []
     remaining = 100000

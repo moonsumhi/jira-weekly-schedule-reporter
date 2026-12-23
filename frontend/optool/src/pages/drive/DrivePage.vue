@@ -1,58 +1,35 @@
 <template>
-  <q-page class="bo-page q-pa-md drive-page">
-    <div class="row items-center q-gutter-sm q-mb-md">
-      <div>
-        <div class="text-h6 text-weight-bold">협업관리</div>
-        <div class="text-caption text-grey-7">내 문서를 보관하고 필요한 사람과 함께 편집하세요.</div>
-      </div>
-      <q-space />
-    </div>
-
+  <q-page class="bo-page q-pa-md drive-page" :class="{ night: $q.dark.isActive }">
     <div class="drive-layout">
       <aside class="drive-sidebar">
-        <q-btn class="drive-create-btn" color="primary" unelevated no-caps icon="add" label="신규 만들기" :disable="filter === 'trash' || !canCreateInCurrentFolder">
+        <div class="drive-brand"><q-icon name="folder_special" size="31px" color="primary" />협업관리</div>
+        <q-btn class="drive-create-btn" unelevated no-caps icon="add" label="신규" :disable="filter === 'trash' || !canCreateInCurrentFolder">
           <q-menu>
-            <q-list style="min-width: 190px">
-              <q-item clickable v-close-popup @click="openCreateFolder">
-                <q-item-section avatar><q-icon name="create_new_folder" /></q-item-section>
-                <q-item-section>폴더 만들기</q-item-section>
-              </q-item>
-              <q-separator />
-              <q-item v-for="kind in createKinds" :key="kind.value" clickable v-close-popup @click="create(kind.value)">
-                <q-item-section avatar><q-icon :name="kind.icon" /></q-item-section>
-                <q-item-section>{{ kind.label }}</q-item-section>
-              </q-item>
-              <q-separator />
-              <q-item clickable v-close-popup @click="openFileImport">
-                <q-item-section avatar><q-icon name="upload_file" /></q-item-section>
-                <q-item-section>파일 업로드</q-item-section>
-              </q-item>
-              <q-item clickable v-close-popup @click="openFolderImport">
-                <q-item-section avatar><q-icon name="drive_folder_upload" /></q-item-section>
-                <q-item-section>폴더 업로드</q-item-section>
-              </q-item>
-            </q-list>
+            <DriveNewMenu :create-kinds="createKinds" @folder="openCreateFolder" @create="create" @files="openFileImport" @folders="openFolderImport" />
           </q-menu>
         </q-btn>
 
         <q-list class="drive-sidebar-nav" padding>
-          <q-item clickable :active="filter === 'all'" active-class="drive-sidebar-nav__active" @click="setDriveFilter('all')">
-            <q-item-section avatar><q-icon name="folder_copy" /></q-item-section>
-            <q-item-section>전체 문서</q-item-section>
+          <template v-for="nav in navigation" :key="nav.value">
+          <q-item clickable :active="filter === nav.value" active-class="drive-sidebar-nav__active" @click="setDriveFilter(nav.value)">
+            <q-item-section v-if="nav.value === 'personal' || nav.value === 'shared'" side class="tree-chevron">
+              <q-btn dense round flat size="sm" :icon="expanded.includes(nav.value) ? 'arrow_drop_down' : 'arrow_right'"
+                :aria-label="nav.label + ' 폴더 트리'" :aria-expanded="expanded.includes(nav.value)" @click.stop="toggleTree(nav.value)" />
+            </q-item-section>
+            <q-item-section avatar><q-icon :name="nav.icon" /></q-item-section>
+            <q-item-section>{{ nav.label }}</q-item-section>
+            <q-item-section v-if="nav.value === 'trash' && trashEntries.length" side><q-badge rounded color="grey-7">{{ trashEntries.length }}</q-badge></q-item-section>
           </q-item>
-          <q-item clickable :active="filter === 'personal'" active-class="drive-sidebar-nav__active" @click="setDriveFilter('personal')">
-            <q-item-section avatar><q-icon name="folder_open" /></q-item-section>
-            <q-item-section>개인 문서</q-item-section>
-          </q-item>
-          <q-item clickable :active="filter === 'shared'" active-class="drive-sidebar-nav__active" @click="setDriveFilter('shared')">
-            <q-item-section avatar><q-icon name="people_alt" /></q-item-section>
-            <q-item-section>공유 문서함</q-item-section>
-          </q-item>
-          <q-item clickable :active="filter === 'trash'" active-class="drive-sidebar-nav__active" @click="setDriveFilter('trash')">
-            <q-item-section avatar><q-icon name="delete_outline" /></q-item-section>
-            <q-item-section>휴지통</q-item-section>
-            <q-item-section side v-if="trashEntries.length"><q-badge color="grey-6">{{ trashEntries.length }}</q-badge></q-item-section>
-          </q-item>
+          <div v-if="(nav.value === 'personal' || nav.value === 'shared') && expanded.includes(nav.value)" class="folder-tree">
+            <div v-for="node in folderTrees[nav.value]" :key="node.folder.id" class="tree-node" :class="{here: currentFolderId === node.folder.id}" :style="{paddingLeft: (12 + Math.min(node.depth,5)*12) + 'px'}">
+              <q-btn v-if="node.hasChildren" dense flat round size="sm" :aria-label="node.folder.title + ' 하위 폴더'" :aria-expanded="expanded.includes(node.folder.id)"
+                :icon="expanded.includes(node.folder.id) ? 'arrow_drop_down' : 'arrow_right'" @click="toggleTree(node.folder.id)" />
+              <span v-else style="width:24px;flex:none" />
+              <button class="ellipsis" :title="node.folder.title" @click="openTreeFolder(node.folder)"><q-icon name="folder" size="17px" /> {{ node.folder.title }}</button>
+            </div>
+            <div v-if="!folderTrees[nav.value].length" class="meta q-pl-lg q-py-sm">폴더가 없습니다.</div>
+          </div>
+          </template>
         </q-list>
 
         <q-separator />
@@ -62,36 +39,75 @@
       </aside>
 
       <main class="drive-content">
-        <div class="row items-center q-gutter-sm q-mb-md drive-toolbar">
-          <q-input v-model="search" dense outlined clearable :placeholder="filter === 'trash' ? '휴지통 검색' : '제목·내용·태그 검색'" class="drive-search">
+        <div class="drive-toolbar">
+          <q-input :model-value="search" @update:model-value="search = String($event ?? '')" borderless clearable
+            :placeholder="filter === 'trash' ? '휴지통 검색' : '드라이브에서 검색'" class="drive-search">
             <template #prepend><q-icon name="search" /></template>
+            <template v-if="filter !== 'trash'" #append>
+              <q-btn flat round dense icon="tune" aria-label="상세 검색" @click.stop="advanced = !advanced" :aria-expanded="advanced">
+                <q-tooltip>상세 검색</q-tooltip>
+              </q-btn>
+            </template>
           </q-input>
-          <q-select v-if="filter !== 'trash'" v-model="kindFilter" dense outlined emit-value map-options :options="kindFilterOptions"
-            label="문서 유형" class="drive-type-filter" />
-          <q-space />
-          <q-btn-toggle v-model="viewMode" dense unelevated toggle-color="primary" :options="viewOptions" aria-label="보기 방식" />
         </div>
-
-        <div class="row items-center q-gutter-xs q-mb-sm drive-breadcrumbs">
-          <template v-if="filter === 'trash'">
-            <q-icon name="delete_outline" color="grey-7" />
-            <span class="text-weight-medium">휴지통</span>
-          </template>
-          <template v-else-if="search.trim()">
-            <q-btn flat dense no-caps icon="search" label="검색 결과" @click="search = ''" />
-            <span class="text-caption text-grey-7">‘{{ search }}’</span>
+        <section class="drive-surface" @contextmenu.self="blankContext">
+        <div class="drive-path">
+          <div class="row items-center drive-breadcrumbs">
+          <template v-if="filter === 'trash'">휴지통</template>
+          <template v-else-if="search.trim() || nameFilter.trim()">
+            <q-btn flat dense no-caps icon="arrow_back" label="검색 결과" @click="search = ''; nameFilter = ''" />
+            <span class="text-caption">{{ filteredItemCount }}개</span>
           </template>
           <template v-else>
-            <q-btn v-if="currentFolderId" flat dense no-caps icon="arrow_upward" label="상위 폴더" @click="navigateToFolder(currentFolder?.parentId ?? null)" />
-            <q-btn flat dense no-caps icon="home" label="협업관리" :disable="!currentFolderId" @click="navigateToFolder(null)" />
+            <q-btn v-if="currentFolderId" flat round dense icon="arrow_upward" aria-label="상위 폴더" @click="navigateToFolder(currentFolder?.parentId ?? null)" />
+            <button class="path-link" @click="navigateToFolder(null)">{{ navigation.find(n => n.value === filter)?.label }}</button>
             <template v-for="folder in folderTrail" :key="folder.id">
-              <q-icon name="chevron_right" color="grey-6" />
-              <q-btn flat dense no-caps :label="folder.title" :disable="folder.id === currentFolderId" @click="navigateToFolder(folder.id)" />
+              <q-icon name="chevron_right" size="20px" />
+              <button class="path-link ellipsis" @click="navigateToFolder(folder.id)">{{ folder.title }}</button>
             </template>
           </template>
+          </div>
+          <div v-if="filter !== 'trash'" class="view-switch">
+            <q-btn v-for="v in viewOptions" :key="v.value" flat dense :icon="v.icon" :aria-label="v.label" :aria-pressed="viewMode === v.value"
+              @click="viewMode = v.value"><q-tooltip>{{ v.label }}</q-tooltip></q-btn>
+          </div>
         </div>
-
-        <q-card flat bordered class="drive-file-browser">
+        <div v-if="filter !== 'trash' && activeEntry" class="drive-actions">
+          <q-btn flat dense round icon="close" aria-label="선택 해제" @click="activeId = ''" />
+          <span class="ellipsis">1개 선택됨</span>
+          <q-btn flat dense round icon="open_in_new" aria-label="열기" @click="enterEntry(activeEntry)"><q-tooltip>열기</q-tooltip></q-btn>
+          <template v-if="activeEntry.type === 'document'">
+            <q-btn flat dense round icon="link" aria-label="링크 복사" @click="copyDocumentLink(activeEntry.item)"><q-tooltip>링크 복사</q-tooltip></q-btn>
+            <q-btn flat dense round icon="history" aria-label="파일 이력" @click="openDocumentHistory(activeEntry.item)"><q-tooltip>파일 이력</q-tooltip></q-btn>
+            <q-btn v-if="activeEntry.item.ownerId === String(auth.me?.id)" flat dense round icon="drive_file_move" aria-label="이동" @click="openMoveDialog(activeEntry.item)"><q-tooltip>이동</q-tooltip></q-btn>
+            <q-btn v-if="activeEntry.item.ownerId === String(auth.me?.id) || auth.me?.isAdmin" flat dense round icon="delete_outline" aria-label="휴지통으로 이동" @click="moveDocumentToTrash(activeEntry.item)"><q-tooltip>휴지통으로 이동</q-tooltip></q-btn>
+          </template>
+          <template v-else-if="canManageFolder(activeEntry.item)">
+            <q-btn flat dense round icon="drive_file_rename_outline" aria-label="이름 변경" @click="openRenameFolder(activeEntry.item)"><q-tooltip>이름 변경</q-tooltip></q-btn>
+            <q-btn flat dense round icon="drive_file_move" aria-label="이동" @click="openMoveFolderDialog(activeEntry.item)"><q-tooltip>이동</q-tooltip></q-btn>
+            <q-btn flat dense round icon="delete_outline" aria-label="휴지통으로 이동" @click="moveFolderToTrash(activeEntry.item)"><q-tooltip>휴지통으로 이동</q-tooltip></q-btn>
+          </template>
+        </div>
+        <div v-else-if="filter !== 'trash'" class="drive-filters">
+          <q-select v-model="kindFilter" dense outlined emit-value map-options :options="kindFilterOptions" aria-label="유형" :display-value="kindFilter === 'all' ? '유형' : undefined" />
+          <q-select v-model="ownerFilter" dense outlined emit-value map-options :options="owners" aria-label="소유자" />
+          <q-select v-model="ageFilter" dense outlined emit-value map-options :options="periods" aria-label="수정한 날짜" />
+          <q-btn v-if="kindFilter !== 'all' || ownerFilter || ageFilter || nameFilter" flat no-caps color="primary" label="필터 초기화" @click="resetFilters" />
+          <q-space />
+          <q-btn v-if="viewMode === 'grid'" flat no-caps :label="sortLabel" :icon-right="ascending ? 'arrow_upward' : 'arrow_downward'">
+            <q-menu><q-list><q-item v-for="field in sortFields" :key="field.key" clickable v-close-popup @click="sortBy(field.key)"><q-item-section>{{ field.label }}</q-item-section></q-item></q-list></q-menu>
+          </q-btn>
+        </div>
+        <div v-if="advanced && filter !== 'trash'" class="advanced-search">
+          <q-input v-model="nameFilter" outlined dense label="파일 또는 폴더 이름" @keyup.enter="advanced = false" />
+          <q-input v-model="search" outlined dense label="제목·내용·태그 포함 단어" @keyup.enter="advanced = false" />
+          <q-btn flat color="primary" label="초기화" @click="resetFilters(); search = ''" />
+          <q-btn unelevated rounded color="primary" label="완료" @click="advanced = false" />
+        </div>
+        <q-card flat class="drive-file-browser" @click="activeId = ''">
+          <q-menu v-if="filter !== 'trash' && canCreateInCurrentFolder" ref="blankMenu" no-parent-event touch-position>
+            <DriveNewMenu :create-kinds="createKinds" @folder="openCreateFolder" @create="create" @files="openFileImport" @folders="openFolderImport" />
+          </q-menu>
           <q-list v-if="filter === 'trash'" separator>
             <q-item v-if="trashLoading"><q-item-section><q-spinner size="24px" /></q-item-section></q-item>
             <q-item v-else-if="!pagedTrashEntries.length"><q-item-section class="text-grey-6 q-py-md">휴지통이 비어 있습니다.</q-item-section></q-item>
@@ -124,94 +140,59 @@
             </q-item>
           </q-list>
 
-          <q-list v-else-if="viewMode === 'list'" separator>
-            <q-item v-if="loading"><q-item-section><q-spinner size="24px" /></q-item-section></q-item>
-            <q-item v-else-if="filteredItemCount === 0"><q-item-section class="text-grey-6 q-py-md">표시할 항목이 없습니다.</q-item-section></q-item>
-            <q-item v-for="folder in pagedFolders" :key="`folder-${folder.id}`" clickable @click="search = ''; navigateToFolder(folder.id)">
-              <q-menu v-if="canManageFolder(folder)" context-menu>
-                <DriveFolderActions @rename="openRenameFolder(folder)" @move="openMoveFolderDialog(folder)" @remove="moveFolderToTrash(folder)" />
-              </q-menu>
-              <q-item-section avatar><q-icon name="folder" color="amber-8" /></q-item-section>
-              <q-item-section>
-                <q-item-label class="text-weight-medium">{{ folder.title }}</q-item-label>
-                <q-item-label caption>폴더 · {{ folder.ownerName }} · {{ formatDate(folder.updatedAt) }}</q-item-label>
-              </q-item-section>
-              <q-item-section side class="row items-center no-wrap q-gutter-xs">
-                <q-chip dense :color="folder.isShared ? 'blue-1' : 'grey-3'" :text-color="folder.isShared ? 'blue-9' : 'grey-9'">{{ folder.isShared ? '공유' : '개인' }}</q-chip>
-                <q-btn v-if="canManageFolder(folder)" flat round dense icon="more_vert" aria-label="폴더 메뉴" @click.stop>
-                  <q-menu><DriveFolderActions @rename="openRenameFolder(folder)" @move="openMoveFolderDialog(folder)" @remove="moveFolderToTrash(folder)" /></q-menu>
-                </q-btn>
-              </q-item-section>
-            </q-item>
-            <q-item v-for="doc in pagedDocuments" :key="doc.id" clickable @click="open(doc)">
-              <q-menu context-menu>
-                <DriveDocumentActions :can-move="doc.ownerId === String(auth.me?.id)" :can-remove="doc.ownerId === String(auth.me?.id) || !!auth.me?.isAdmin" :duplicating="duplicatingId === doc.id"
-                  @duplicate="duplicateDocument(doc)" @copy-link="copyDocumentLink(doc)" @move="openMoveDialog(doc)" @remove="moveDocumentToTrash(doc)" />
-              </q-menu>
-              <q-item-section avatar><q-icon :name="iconFor(doc.kind)" color="primary" /></q-item-section>
-              <q-item-section>
-                <q-item-label class="text-weight-medium"><q-icon v-if="doc.parentId" name="subdirectory_arrow_right" />{{ doc.title }}</q-item-label>
-                <q-item-label caption>파일 유형: {{ kindLabel(doc.kind) }}<template v-if="doc.kind === 'post'"> · 문서 분류: {{ documentTypeLabel(doc.docType) }}</template> · {{ doc.ownerName }} · {{ formatDate(doc.updatedAt) }}<span v-if="parentTitle(doc)"> · 상위 문서: {{ parentTitle(doc) }}</span></q-item-label>
-                <q-item-label v-if="matchingExcerpt(doc)" caption>{{ matchingExcerpt(doc) }}</q-item-label>
-                <q-item-label v-if="doc.tags?.length" caption><q-chip v-for="tag in doc.tags" :key="tag" dense size="sm" color="primary" text-color="white">{{ tag }}</q-chip></q-item-label>
-              </q-item-section>
-              <q-item-section side class="row items-center no-wrap q-gutter-xs">
-                <q-chip dense :color="doc.isShared ? 'blue-1' : 'grey-3'" :text-color="doc.isShared ? 'blue-9' : 'grey-9'">{{ doc.isShared ? '공유' : '개인' }}</q-chip>
-                <q-btn flat round dense icon="more_vert" aria-label="파일 메뉴" @click.stop>
-                  <q-menu>
-                    <DriveDocumentActions :can-move="doc.ownerId === String(auth.me?.id)" :can-remove="doc.ownerId === String(auth.me?.id) || !!auth.me?.isAdmin" :duplicating="duplicatingId === doc.id"
-                      @duplicate="duplicateDocument(doc)" @copy-link="copyDocumentLink(doc)" @move="openMoveDialog(doc)" @remove="moveDocumentToTrash(doc)" />
-                  </q-menu>
-                </q-btn>
-              </q-item-section>
-            </q-item>
-          </q-list>
-
-          <div v-else class="drive-grid">
+          <div v-else :class="['entries', { tiles: viewMode === 'grid' }]" @contextmenu="blankContext" @click.self="activeId = ''" @keydown.esc="activeId = ''">
+            <div v-if="viewMode === 'list'" class="entry headings" @contextmenu.stop>
+              <button v-for="field in sortFields" :key="field.key" :class="field.key" @click="sortBy(field.key)">
+                {{ field.label }} <q-icon v-if="sortKey === field.key" :name="ascending ? 'arrow_upward' : 'arrow_downward'" />
+              </button>
+            </div>
             <div v-if="loading" class="drive-grid-empty"><q-spinner size="24px" /></div>
-            <div v-else-if="filteredItemCount === 0" class="drive-grid-empty text-grey-6">표시할 항목이 없습니다.</div>
-            <q-card v-for="folder in pagedFolders" :key="`grid-folder-${folder.id}`" flat bordered class="drive-grid-card" clickable @click="search = ''; navigateToFolder(folder.id)">
-              <q-menu v-if="canManageFolder(folder)" context-menu>
-                <DriveFolderActions @rename="openRenameFolder(folder)" @move="openMoveFolderDialog(folder)" @remove="moveFolderToTrash(folder)" />
-              </q-menu>
-              <q-card-section class="row items-center no-wrap q-gutter-sm">
-                <q-icon name="folder" color="amber-8" size="24px" />
-                <div class="ellipsis text-weight-medium">{{ folder.title }}</div>
-                <q-space />
-                <q-btn v-if="canManageFolder(folder)" flat round dense icon="more_vert" aria-label="폴더 메뉴" @click.stop>
-                  <q-menu><DriveFolderActions @rename="openRenameFolder(folder)" @move="openMoveFolderDialog(folder)" @remove="moveFolderToTrash(folder)" /></q-menu>
-                </q-btn>
-              </q-card-section>
-              <q-card-section class="drive-grid-card__meta text-caption text-grey-7">
-                <div>폴더 · {{ folder.ownerName }}</div><div>{{ formatDate(folder.updatedAt) }}</div>
-                <q-chip dense size="sm" :color="folder.isShared ? 'blue-1' : 'grey-3'" :text-color="folder.isShared ? 'blue-9' : 'grey-9'">{{ folder.isShared ? '공유' : '개인' }}</q-chip>
-              </q-card-section>
-            </q-card>
-            <q-card v-for="doc in pagedDocuments" :key="`grid-doc-${doc.id}`" flat bordered class="drive-grid-card" clickable @click="open(doc)">
-              <q-menu context-menu>
-                <DriveDocumentActions :can-move="doc.ownerId === String(auth.me?.id)" :can-remove="doc.ownerId === String(auth.me?.id) || !!auth.me?.isAdmin" :duplicating="duplicatingId === doc.id"
-                  @duplicate="duplicateDocument(doc)" @copy-link="copyDocumentLink(doc)" @move="openMoveDialog(doc)" @remove="moveDocumentToTrash(doc)" />
-              </q-menu>
-              <q-card-section class="row items-center no-wrap q-gutter-sm">
-                <q-icon :name="iconFor(doc.kind)" color="primary" size="24px" />
-                <div class="ellipsis text-weight-medium">{{ doc.title }}</div>
-                <q-space />
-                <q-btn flat round dense icon="more_vert" aria-label="문서 메뉴" @click.stop>
-                  <q-menu>
-                    <DriveDocumentActions :can-move="doc.ownerId === String(auth.me?.id)" :can-remove="doc.ownerId === String(auth.me?.id) || !!auth.me?.isAdmin" :duplicating="duplicatingId === doc.id"
-                      @duplicate="duplicateDocument(doc)" @copy-link="copyDocumentLink(doc)" @move="openMoveDialog(doc)" @remove="moveDocumentToTrash(doc)" />
-                  </q-menu>
-                </q-btn>
-              </q-card-section>
-              <q-card-section class="drive-grid-card__meta text-caption text-grey-7">
-                <div>{{ kindLabel(doc.kind) }} · {{ doc.ownerName }}</div><div>{{ formatDate(doc.updatedAt) }}</div>
-                <q-chip dense size="sm" :color="doc.isShared ? 'blue-1' : 'grey-3'" :text-color="doc.isShared ? 'blue-9' : 'grey-9'">{{ doc.isShared ? '공유' : '개인' }}</q-chip>
-                <div v-if="matchingExcerpt(doc)" class="drive-grid-card__excerpt">{{ matchingExcerpt(doc) }}</div>
-              </q-card-section>
-            </q-card>
+            <div v-else-if="!filteredItemCount" class="drive-grid-empty">
+              <q-icon name="folder_open" size="50px" />
+              {{ search || nameFilter || kindFilter !== 'all' || ageFilter || ownerFilter ? '검색 조건에 맞는 항목이 없습니다.' : '표시할 항목이 없습니다.' }}
+            </div>
+            <div v-for="entry in pageEntries" :key="entry.item.id" class="entry file-row" tabindex="0"
+              :class="{ picked: activeId === entry.item.id }" :aria-label="entry.item.title"
+              @click.stop="activeId = entry.item.id; $q.platform.is.mobile && enterEntry(entry)"
+              @dblclick.stop="!$q.platform.is.mobile && enterEntry(entry)"
+              @keydown.enter.self.prevent="enterEntry(entry)" @keydown.space.self.prevent="activeId = entry.item.id"
+              @contextmenu.stop="activeId = entry.item.id">
+              <div class="entry-name">
+                <q-icon size="23px" :name="entry.type === 'folder' ? 'folder' : iconFor(entry.item.kind)"
+                  :class="entry.type === 'folder' ? 'folder-icon' : entry.item.kind" />
+                <div class="col">
+                  <div class="ellipsis" :title="entry.item.title">{{ entry.item.title }}
+                    <q-icon v-if="entry.item.isShared" name="group" size="16px"><q-tooltip>공유</q-tooltip></q-icon>
+                    <q-icon v-if="stars.includes(entry.item.id)" name="star" color="amber-8" />
+                  </div>
+                  <template v-if="entry.type === 'document' && viewMode === 'list'">
+                    <div v-if="entry.item.tags?.length || entry.item.parentId || (entry.item.kind === 'post' && entry.item.docType !== 'none')" class="ellipsis meta">
+                      {{ entry.item.kind === 'post' && entry.item.docType !== 'none' ? documentTypeLabel(entry.item.docType) : '' }}
+                      {{ parentTitle(entry.item) }} {{ entry.item.tags?.map(t => '#' + t).join(' ') }}
+                    </div>
+                    <div v-if="matchingExcerpt(entry.item)" class="ellipsis meta">{{ matchingExcerpt(entry.item) }}</div>
+                  </template>
+                </div>
+              </div>
+              <DriveThumbnail :key="entry.item.updatedAt" v-if="viewMode === 'grid' && entry.type === 'document'" :doc="entry.item"
+                :text="searchableDocuments.get(entry.item.id)?.body || ''" />
+              <div class="ownerName ellipsis"><span class="avatar">{{ entry.item.ownerName?.slice(0,1) }}</span>{{ entry.item.ownerName }}</div>
+              <div class="updatedAt ellipsis" :title="formatDate(entry.item.updatedAt)">{{ shortDate(entry.item.updatedAt) }}</div>
+              <div class="fileSize ellipsis">{{ entry.type === 'document' && entry.item.fileSize != null ? formatFileSize(entry.item.fileSize) : '—' }}</div>
+              <DriveMenus :label="entry.type === 'folder' ? '폴더 메뉴' : '파일 메뉴'" @select="activeId = entry.item.id">
+                <q-list dense class="q-pa-xs" style="min-width:210px">
+                  <q-item clickable v-close-popup @click.stop="enterEntry(entry)"><q-item-section avatar><q-icon name="open_in_new" /></q-item-section><q-item-section>열기</q-item-section></q-item>
+                  <q-item clickable v-close-popup @click.stop="toggleStar(entry.item.id)"><q-item-section avatar><q-icon name="star_outline" /></q-item-section><q-item-section>{{ stars.includes(entry.item.id) ? '중요 문서함에서 삭제' : '중요 문서함에 추가' }}</q-item-section></q-item>
+                  <q-item v-if="entry.type === 'document'" clickable v-close-popup @click.stop="openDocumentHistory(entry.item)"><q-item-section avatar><q-icon name="history" /></q-item-section><q-item-section>파일 이력</q-item-section></q-item>
+                </q-list>
+                <DriveFolderActions v-if="entry.type === 'folder' && canManageFolder(entry.item)" @rename="openRenameFolder(entry.item)" @move="openMoveFolderDialog(entry.item)" @remove="moveFolderToTrash(entry.item)" />
+                <DriveDocumentActions v-if="entry.type === 'document'" :can-move="entry.item.ownerId === String(auth.me?.id)" :can-remove="entry.item.ownerId === String(auth.me?.id) || !!auth.me?.isAdmin" :duplicating="duplicatingId === entry.item.id"
+                  @duplicate="duplicateDocument(entry.item)" @copy-link="copyDocumentLink(entry.item)" @move="openMoveDialog(entry.item)" @remove="moveDocumentToTrash(entry.item)" />
+              </DriveMenus>
+            </div>
           </div>
 
-          <div v-if="filteredItemCount" class="drive-pagination row items-center justify-between q-pa-sm">
+          <div v-if="filteredItemCount" @contextmenu.stop class="drive-pagination row items-center justify-between q-pa-sm">
             <div class="text-caption text-grey-7">{{ pageStart }}–{{ pageEnd }} / {{ filteredItemCount }}개</div>
             <div class="row items-center q-gutter-sm">
               <q-select v-model="rowsPerPage" dense outlined emit-value map-options :options="rowsPerPageOptions" label="페이지당" style="min-width: 118px" />
@@ -219,6 +200,7 @@
             </div>
           </div>
         </q-card>
+        </section>
       </main>
     </div>
 
@@ -562,6 +544,9 @@ import DriveSpreadsheetEditor from 'src/components/drive/DriveSpreadsheetEditor.
 import ExcelHistoryPreview from 'src/components/drive/ExcelHistoryPreview.vue'
 import DriveExcelEditor from 'src/components/drive/DriveExcelEditor.vue'
 import DriveDocumentActions from 'src/components/drive/DriveDocumentActions.vue'
+import DriveNewMenu from 'src/components/drive/DriveNewMenu.vue'
+import DriveMenus from 'src/components/drive/DriveMenus.vue'
+import DriveThumbnail from 'src/components/drive/DriveThumbnail.vue'
 import DriveFolderActions from 'src/components/drive/DriveFolderActions.vue'
 import { createVisualDocument, parseVisualDocument, serializeVisualDocument } from 'src/components/drive/visualDocument'
 
@@ -581,9 +566,9 @@ const createKinds = kinds.filter((kind) => kind.value !== 'spreadsheet' && kind.
 const viewOptions = [
   { label: '목록 보기', value: 'list', icon: 'view_list' },
   { label: '그리드 보기', value: 'grid', icon: 'grid_view' },
-]
+] as const
 const kindFilterOptions = [
-  { label: '전체', value: 'all' }, { label: '엑셀', value: 'excel' }, { label: '문서', value: 'document' },
+  { label: '전체', value: 'all' }, { label: '폴더', value: 'folder' }, { label: '엑셀', value: 'excel' }, { label: '문서', value: 'document' },
   { label: '마인드맵', value: 'mindmap' }, { label: '다이어그램', value: 'diagram' },
   { label: '압축파일', value: 'archive' },
 ]
@@ -658,7 +643,118 @@ const importEditorIds = ref<string[]>([])
 const importUserOptions = ref<{ label: string; value: string }[]>([])
 const importTags = ref<string[]>([])
 const selected = ref<DriveDocument | null>(null)
-const filter = ref<'all' | 'personal' | 'shared' | 'trash'>('all')
+const navigation = [
+  { value: 'all', label: '홈', icon: 'home' },
+  { value: 'personal', label: '내 드라이브', icon: 'folder_open' },
+  { value: 'shared', label: '공유 문서함', icon: 'people_alt' },
+  { value: 'recent', label: '최근 문서함', icon: 'schedule' },
+  { value: 'starred', label: '중요 문서함', icon: 'star_outline' },
+  { value: 'trash', label: '휴지통', icon: 'delete_outline' },
+] as const
+type Section = typeof navigation[number]['value']
+const filter = ref<Section>('all')
+const stars = ref<string[]>([])
+const recent = ref<string[]>([])
+const preferenceKey = computed(() => 'drive-browser:' + String(auth.me?.id ?? ''))
+watch(preferenceKey, key => {
+  stars.value = []
+  recent.value = []
+  try {
+    const prefs = JSON.parse(localStorage.getItem(key) || '{}')
+    if (Array.isArray(prefs.stars)) stars.value = prefs.stars
+    if (Array.isArray(prefs.recent)) recent.value = prefs.recent
+  } catch { /* Storage may be disabled. */ }
+}, { immediate: true })
+function savePreferences() {
+  if (!auth.me?.id) return
+  try { localStorage.setItem(preferenceKey.value, JSON.stringify({stars: stars.value, recent: recent.value})) }
+  catch { $q.notify('이 브라우저에서는 목록을 저장할 수 없습니다.') }
+}
+function toggleStar(id: string) {
+  stars.value = stars.value.includes(id) ? stars.value.filter(x => x !== id) : [...stars.value,id]
+  savePreferences()
+}
+const expanded = ref<string[]>([])
+function toggleTree(id: string) {
+  expanded.value = expanded.value.includes(id) ? expanded.value.filter(x => x !== id) : [...expanded.value,id]
+}
+function treeRows(shared: boolean) {
+  const items = folders.value.filter(f => f.isShared === shared).sort((a,b) => collator.compare(a.title,b.title))
+  const ids = new Set(items.map(f => f.id))
+  const children = new Map<string,DriveFolder[]>()
+  for (const f of items) {
+    const key = f.parentId && ids.has(f.parentId) ? f.parentId : ''
+    if (!children.has(key)) children.set(key,[])
+    children.get(key)?.push(f)
+  }
+  const rows: {folder:DriveFolder;depth:number;hasChildren:boolean}[] = []
+  function walk(parent: string, depth: number) {
+    for (const folder of children.get(parent) || []) {
+      rows.push({folder,depth,hasChildren:children.has(folder.id)})
+      if (expanded.value.includes(folder.id)) walk(folder.id,depth+1)
+    }
+  }
+  walk('',0)
+  return rows
+}
+const folderTrees = computed(() => ({ personal: treeRows(false), shared: treeRows(true) }))
+function openTreeFolder(folder: DriveFolder) {
+  filter.value = folder.isShared ? 'shared' : 'personal'
+  advanced.value = false
+  enterEntry({type:'folder',item:folder})
+}
+const activeId = ref('')
+const advanced = ref(false)
+const nameFilter = ref('')
+const ownerFilter = ref('')
+const ageFilter = ref(0)
+const periods = [{label:'수정한 날짜',value:0},{label:'지난 7일',value:7},{label:'지난 30일',value:30},{label:'지난 1년',value:365}]
+const owners = computed(() => [
+  { label: '소유자', value: '' },
+  ...Array.from(new Map([...folders.value,...documents.value].map(i=>[i.ownerId,i.ownerName])), ([value,label])=>({value,label})),
+])
+function resetFilters() {
+  nameFilter.value = ''
+  ownerFilter.value = ''
+  ageFilter.value = 0
+  kindFilter.value = 'all'
+}
+function timestamp(value: string) {
+  return Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(value) ? value : value + 'Z')
+}
+const dateFormatter = new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',year:'numeric',month:'short',day:'numeric'})
+function shortDate(value: string) {
+  const ms = timestamp(value)
+  return Number.isFinite(ms) ? dateFormatter.format(ms) : value
+}
+function matchesFilters(item: DriveFolder | DriveDocument) {
+  if (filter.value === 'starred' && !stars.value.includes(item.id)) return false
+  if (filter.value === 'recent' && !recent.value.includes(item.id)) return false
+  if (ownerFilter.value && ownerFilter.value !== item.ownerId) return false
+  if (ageFilter.value && timestamp(item.updatedAt) < Date.now() - ageFilter.value * 86400000) return false
+  return normalizeSearch(item.title).includes(normalizeSearch(nameFilter.value))
+}
+const sortFields = [{key:'title',label:'이름'},{key:'ownerName',label:'소유자'},{key:'updatedAt',label:'수정한 날짜'},{key:'fileSize',label:'파일 크기'}] as const
+type SortKey = typeof sortFields[number]['key'] | 'recent'
+const sortKey = ref<SortKey>('updatedAt')
+const ascending = ref(false)
+const sortLabel = computed(() => sortFields.find(f=>f.key === sortKey.value)?.label || '최근 열어본 순')
+function sortBy(key: SortKey) {
+  ascending.value = sortKey.value === key ? !ascending.value : key !== 'updatedAt'
+  sortKey.value = key
+  listPage.value = 1
+}
+const collator = new Intl.Collator('ko',{numeric:true})
+function compareItems(a: DriveDocument | DriveFolder,b: DriveDocument | DriveFolder) {
+  const key = sortKey.value
+  if (key === 'recent') return recent.value.indexOf(a.id) - recent.value.indexOf(b.id)
+  const result = key === 'updatedAt' ? timestamp(a.updatedAt)-timestamp(b.updatedAt)
+    : key === 'fileSize' ? (('fileSize' in a && a.fileSize) || 0) - (('fileSize' in b && b.fileSize) || 0)
+    : collator.compare(a[key],b[key])
+  return (ascending.value ? result : -result) || collator.compare(a.title,b.title)
+}
+const acrossFolders = computed(() => !!(search.value.trim() || nameFilter.value.trim() || filter.value === 'starred' || filter.value === 'recent'))
+
 const viewMode = ref<'list' | 'grid'>('list')
 const search = ref('')
 const userOptions = ref<{ label: string; value: string }[]>([])
@@ -727,7 +823,8 @@ const matchingExcerpt = (doc: DriveDocument) => {
 }
 const filteredDocuments = computed(() => documents.value.filter((doc) => {
   const term = normalizeSearch(search.value || '')
-  if (!term && (doc.folderId ?? null) !== currentFolderId.value) return false
+  if (!matchesFilters(doc) || kindFilter.value === 'folder') return false
+  if (!acrossFolders.value && (doc.folderId ?? null) !== currentFolderId.value) return false
   if (filter.value === 'personal' && doc.isShared) return false
   if (filter.value === 'shared' && !doc.isShared) return false
   if (kindFilter.value === 'excel' && !['excel', 'spreadsheet'].includes(doc.kind)) return false
@@ -751,7 +848,8 @@ const folderTrail = computed(() => {
 })
 const filteredFolders = computed(() => folders.value.filter((folder) => {
   const term = normalizeSearch(search.value || '')
-  if (!term && (folder.parentId ?? null) !== currentFolderId.value) return false
+  if (!matchesFilters(folder) || !['all','folder'].includes(kindFilter.value)) return false
+  if (!acrossFolders.value && (folder.parentId ?? null) !== currentFolderId.value) return false
   if (filter.value === 'personal' && folder.isShared) return false
   if (filter.value === 'shared' && !folder.isShared) return false
   return !term || normalizeSearch(folder.title).includes(term)
@@ -778,29 +876,48 @@ const pageEnd = computed(() => rowsPerPage.value === 0
 const pageEntries = computed(() => {
   if (filter.value === 'trash') return []
   const entries = [
-    ...filteredFolders.value.map((item) => ({ type: 'folder' as const, item })),
-    ...filteredDocuments.value.map((item) => ({ type: 'document' as const, item })),
+    ...filteredFolders.value.slice().sort(compareItems).map((item) => ({ type: 'folder' as const, item })),
+    ...filteredDocuments.value.slice().sort(compareItems).map((item) => ({ type: 'document' as const, item })),
   ]
   if (rowsPerPage.value === 0) return entries
   const start = (listPage.value - 1) * rowsPerPage.value
   return entries.slice(start, start + rowsPerPage.value)
 })
-const pagedFolders = computed(() => pageEntries.value
-  .filter((entry): entry is Extract<(typeof pageEntries.value)[number], { type: 'folder' }> => entry.type === 'folder')
-  .map((entry) => entry.item))
-const pagedDocuments = computed(() => pageEntries.value
-  .filter((entry): entry is Extract<(typeof pageEntries.value)[number], { type: 'document' }> => entry.type === 'document')
-  .map((entry) => entry.item))
+type Entry = typeof pageEntries.value[number]
+const activeEntry = computed(() => pageEntries.value.find(e => e.item.id === activeId.value))
+const blankMenu = ref<{ show: (event: Event) => void }>()
+function blankContext(event: MouseEvent) {
+  if (filter.value === 'trash' || !canCreateInCurrentFolder.value) return
+  event.preventDefault()
+  activeId.value = ''
+  blankMenu.value?.show(event)
+}
+function enterEntry(entry: Entry) {
+  activeId.value = ''
+  if (entry.type === 'document') return open(entry.item)
+  if (filter.value === 'starred' || filter.value === 'recent') filter.value = 'all'
+  if (sortKey.value === 'recent') sortKey.value = 'updatedAt'
+  search.value = ''
+  resetFilters()
+  if (!expanded.value.includes(entry.item.id)) toggleTree(entry.item.id)
+  navigateToFolder(entry.item.id)
+}
 const pagedTrashEntries = computed(() => rowsPerPage.value === 0
   ? trashEntries.value
   : trashEntries.value.slice((listPage.value - 1) * rowsPerPage.value, listPage.value * rowsPerPage.value))
-watch([filter, kindFilter, search, currentFolderId, rowsPerPage], () => {
+watch([listPage, viewMode, advanced], () => { activeId.value = '' })
+watch([filter, kindFilter, search, currentFolderId, rowsPerPage, ownerFilter, nameFilter, ageFilter], () => {
+  activeId.value = ''
   listPage.value = 1
 })
 watch(pageCount, (maxPage) => {
   if (listPage.value > maxPage) listPage.value = maxPage
 })
-function setDriveFilter(value: 'all' | 'personal' | 'shared' | 'trash') {
+function setDriveFilter(value: Section) {
+  resetFilters()
+  advanced.value = false
+  sortKey.value = value === 'recent' ? 'recent' : 'updatedAt'
+  ascending.value = false
   filter.value = value
   navigateToFolder(null, true)
   search.value = ''
@@ -1187,6 +1304,8 @@ async function moveDocument() {
 }
 
 function open(doc: DriveDocument) {
+  recent.value = [doc.id, ...recent.value.filter(id => id !== doc.id)].slice(0,100)
+  savePreferences()
   selected.value = doc
   viewerOpen.value = true
 }
@@ -1664,27 +1783,89 @@ onUnmounted(() => { searchRefreshTimers.forEach(clearTimeout) })
 </style>
 
 <style scoped>
-.drive-layout { display: grid; grid-template-columns: 224px minmax(0, 1fr); gap: 20px; align-items: start; }
-.drive-sidebar { position: sticky; top: 16px; min-width: 0; padding: 10px; border: 1px solid rgba(128, 142, 162, .22); border-radius: 18px; }
-.drive-create-btn { width: 100%; min-height: 48px; justify-content: flex-start; border-radius: 14px; padding-inline: 16px; }
-.drive-sidebar-nav { padding-inline: 0; }
-.drive-sidebar-nav :deep(.q-item) { min-height: 44px; border-radius: 12px; margin-block: 3px; }
-.drive-sidebar-nav :deep(.drive-sidebar-nav__active) { background: color-mix(in srgb, var(--q-primary) 13%, transparent); color: var(--q-primary); font-weight: 600; }
-.drive-sharing-note { padding: 14px 8px 6px; line-height: 1.55; }
-.drive-content { min-width: 0; }
-.drive-toolbar { flex-wrap: nowrap; }
-.drive-search { flex: 1 1 420px; min-width: 160px; max-width: 720px; }
-.drive-breadcrumbs { min-height: 40px; }
-.drive-file-browser { min-width: 0; overflow: hidden; border-radius: 16px; }
-.drive-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; padding: 16px; }
-.drive-grid-card { min-width: 0; min-height: 142px; overflow: hidden; border-radius: 12px; transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease; }
-.drive-grid-card:hover { border-color: var(--q-primary); box-shadow: 0 3px 12px rgba(40, 70, 110, .12); transform: translateY(-1px); }
-.drive-grid-card__meta { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; padding-top: 0; }
-.drive-grid-card__excerpt { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.drive-grid-empty { grid-column: 1 / -1; min-height: 100px; display: grid; place-items: center; }
-.drive-type-filter { width: 190px; min-width: 190px; }
-.drive-pagination { gap: 12px; }
-.drive-pagination > .row { flex-wrap: wrap; justify-content: flex-end; }
+.drive-page { --paper:#fff;--canvas:#f5f8fd;--tint:#eaf1fb;--chosen:#c5e0ff;--rule:#dce2ea;--ink:#202b3a;--muted:#536276;background:var(--canvas);color:var(--ink) }
+.drive-page.night {--paper:#1c2432;--canvas:#121a26;--tint:#28374a;--chosen:#234878;--rule:#39485c;--ink:#e7eef8;--muted:#bac9df}
+.drive-layout {display:grid;grid-template-columns:212px minmax(0,1fr);gap:18px;align-items:start}
+.drive-sidebar {position:sticky;top:65px;min-width:0}
+.drive-sidebar-nav {max-height:calc(100vh - 290px);overflow:auto}
+.tree-chevron {position:absolute;left:-5px;padding:0}
+.tree-node {display:flex;align-items:center;min-height:34px;border-radius:20px}
+.tree-node.here,.tree-node:hover {background:var(--tint)}
+.tree-node button.ellipsis {background:none;color:inherit;cursor:pointer;border:none;text-align:left;padding:5px;font-size:13px;flex:1}
+.tree-node button.ellipsis .q-icon {margin-right:5px}
+.drive-brand {height:56px;display:flex;align-items:center;gap:11px;font-size:21px;padding-left:12px}
+.drive-create-btn {margin:16px 0 10px 6px;padding:0 21px;height:54px;font-size:15px;background:var(--paper);border-radius:16px;box-shadow:0 2px 5px #172e5030}
+.drive-sidebar-nav :deep(.q-item) {border-radius:28px;min-height:40px;padding:6px 16px;margin-bottom:2px}
+.drive-sidebar-nav :deep(.q-item__section--avatar) {min-width:36px}
+.drive-sidebar-nav :deep(.q-icon) {font-size:21px}
+.drive-sidebar-nav :deep(.q-item:nth-child(3)),.drive-sidebar-nav :deep(.q-item:last-child){margin-top:14px}
+.drive-sidebar-nav :deep(.drive-sidebar-nav__active) {background:var(--chosen);color:var(--ink);font-weight:600}
+.drive-sharing-note {padding:14px;line-height:1.6;color:var(--muted)!important}
+.drive-content {min-width:0;container-type:inline-size}
+.drive-search {padding:0 18px;border-radius:30px;background:var(--tint);max-width:740px;font-size:16px}
+.drive-search:focus-within {background:var(--paper);box-shadow:0 2px 9px #172e5030}
+.drive-surface {background:var(--paper);border-radius:22px;padding:14px 20px 0;margin-top:14px;min-height:calc(100vh - 178px)}
+.drive-path,.drive-filters,.drive-actions,.advanced-search,.drive-breadcrumbs,.view-switch,.entry-name {display:flex;align-items:center;gap:10px;min-width:0}
+.drive-path {justify-content:space-between;min-height:44px;margin-bottom:10px}
+.drive-breadcrumbs {font-size:21px;gap:4px}
+.path-link,.headings button {cursor:pointer;background:none;color:inherit;border:0;border-radius:8px;max-width:100%;padding:5px;text-align:left}
+.path-link:hover,.headings button:hover {background:var(--tint)}
+.view-switch {border-radius:22px;border:1px solid var(--muted);gap:0;overflow:hidden;flex-shrink:0}
+.view-switch :deep(.q-btn) {width:50px;border-radius:0}
+.view-switch :deep(.q-btn[aria-pressed=true]) {background:var(--chosen)}
+.drive-filters,.drive-actions {min-height:44px;margin-bottom:8px;flex-wrap:wrap;gap:8px}
+.drive-filters :deep(.q-field) {max-width:180px;font-size:13px}
+.drive-filters :deep(.q-field__control),.drive-filters :deep(.q-field__marginal) {height:34px;min-height:34px;border-radius:9px}
+.drive-actions,.advanced-search {background:var(--tint);border-radius:24px;padding:4px 10px}
+.advanced-search {padding:14px;margin-bottom:12px;flex-wrap:wrap;border-radius:12px}
+.advanced-search :deep(.q-field) {flex:1 1 200px}
+.drive-file-browser {background:var(--paper);color:var(--ink);min-width:0;box-shadow:none}
+.entries {min-height:calc(100vh - 375px);padding-bottom:70px}
+.entry {display:grid;grid-template-columns:minmax(0,1fr) 18% 19% 12% 36px;gap:8px;align-items:center;padding:5px 8px;border-bottom:1px solid var(--rule);font-size:13px;min-height:50px}
+.headings {font-weight:600;min-height:40px}
+.file-row {cursor:default;user-select:none}
+.file-row:hover {background:var(--tint)}
+.file-row:focus-visible {outline:2px solid var(--q-primary);outline-offset:-2px}
+.entry-name {font-size:14px;font-weight:500}
+.entry-name .col {min-width:0}
+.folder-icon {color:var(--muted)}
+.entry-name .post {color:#4285ef}
+.entry-name .excel,.entry-name .spreadsheet {color:#21a577}
+.entry-name .mindmap,.entry-name .diagram {color:#a478ed}
+.entry-name .archive {color:#da9524}
+.avatar {display:inline-grid;place-items:center;background:#366c9e;color:white;width:24px;height:24px;border-radius:50%;margin-right:7px;font-size:12px}
+.file-row .ownerName,.file-row .fileSize,.file-row .updatedAt,.meta {color:var(--muted);font-size:12px}
+.tiles {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(230px,100%),1fr));gap:14px;align-content:start;align-items:start;padding-top:10px}
+.tiles .entry {grid-template-columns:minmax(0,1fr) 34px;border:0;background:var(--tint);padding:8px 10px;border-radius:14px;gap:8px}
+.tiles .entry:has(.folder-icon) {grid-column:auto}
+.tiles .entry:has(.folder-icon) + .entry:not(:has(.folder-icon)) {grid-column-start:1}
+.tiles .entry :deep(.q-btn) {grid-column:2;grid-row:1}
+.tiles .ownerName,.tiles .fileSize,.tiles .updatedAt {display:none}
+.tiles .entry:hover {box-shadow:inset 0 0 0 2px var(--chosen);filter:brightness(.97)}
+.file-row.picked,.tiles .picked {background:var(--chosen)}
+.drive-grid-empty {grid-column:1/-1;min-height:240px;display:grid;place-content:center;justify-items:center;color:var(--muted);gap:12px}
+.drive-pagination {gap:12px}
+.drive-pagination > .row {flex-wrap:wrap;justify-content:flex-end}
+@container (max-width:760px) {
+  .entry {grid-template-columns:minmax(0,1fr) 25% 36px}
+  .entry .ownerName,.entry .fileSize {display:none}
+}
+@container (max-width:500px) {
+  .entry {grid-template-columns:minmax(0,1fr) 36px}
+  .entry .updatedAt {display:none}
+  .drive-surface {padding:10px}
+  .drive-breadcrumbs {font-size:17px}
+  .drive-filters {gap:4px}
+  .drive-filters :deep(.q-field) {max-width:100%;font-size:12px}
+}
+@media(max-width:1000px){
+  .drive-layout {display:block}
+  .drive-sidebar {position:static;display:flex;align-items:center;gap:10px;margin-bottom:7px}
+  .folder-tree,.tree-chevron,.drive-brand,.drive-sharing-note,.drive-sidebar :deep(.q-separator) {display:none}
+  .drive-create-btn {margin:0;min-width:84px;padding:0;height:42px}
+  .drive-sidebar-nav {display:flex;overflow:auto;white-space:nowrap;padding:0}
+  .drive-sidebar-nav :deep(.q-item) {margin:0!important;flex:none;padding:4px 12px}
+}
 .drive-editor { background: #fff; color: #182333; }
 .drive-editor--dark { background: #192435; color: #e7edf7; }
 .drive-editor__body { min-height: 0; overflow: auto; }
@@ -1705,18 +1886,6 @@ onUnmounted(() => { searchRefreshTimers.forEach(clearTimeout) })
 .drive-import-files { max-height: 240px; overflow-y: auto; }
 
 @media (max-width: 700px) {
-  .drive-layout { display: block; }
-  .drive-sidebar { position: static; display: grid; grid-template-columns: 1fr; gap: 6px; margin-bottom: 14px; padding: 8px; }
-  .drive-create-btn { width: auto; }
-  .drive-sidebar-nav { display: flex; gap: 4px; padding: 0; }
-  .drive-sidebar-nav :deep(.q-item) { flex: 1; justify-content: center; padding-inline: 8px; }
-  .drive-sidebar-nav :deep(.q-item__section--main) { flex: 0 1 auto; }
-  .drive-sharing-note { display: none; }
-  .drive-toolbar { flex-wrap: wrap; }
-  .drive-search { flex: 1 1 100%; max-width: none; }
-  .drive-grid { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; padding: 10px; }
-  .drive-grid-card { min-height: 130px; }
-  .drive-type-filter { width: 100%; min-width: 0; }
   .drive-pagination { align-items: flex-start; flex-direction: column; }
   .drive-pagination > .row { width: 100%; justify-content: space-between; }
   .drive-reference-body { flex-direction: column; }
