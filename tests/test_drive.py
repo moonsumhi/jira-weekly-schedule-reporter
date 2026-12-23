@@ -517,3 +517,41 @@ class DriveAccessTests(unittest.IsolatedAsyncioTestCase):
         entry = history.insert_one.await_args.args[0]
         self.assertEqual(entry["version_id"], "version-id")
         self.assertEqual(entry["snapshot_version"], 1)
+
+    def test_excel_history_grid_keeps_coordinates_and_compares_sheet_names(self):
+        def make(current):
+            book = Workbook()
+            ws = book.active
+            ws.title = "요약"
+            ws["A1"] = "항목"
+            ws["B2"] = 0 if current else 18
+            ws["AA51"] = "=SUM(B2:B5)" if current else "=SUM(B2:B4)"
+            book.create_sheet("신규" if current else "이전")["D5"] = "자료"
+            stream = BytesIO()
+            book.save(stream)
+            book.close()
+            return stream.getvalue()
+
+        grid = drive._excel_history_grid(make(False), make(True))
+        self.assertFalse(grid["truncated"])
+        summary, removed, added = grid["sheets"]
+        self.assertEqual(summary["cells"], [
+            [1, 1, "항목", "항목"], [2, 2, "18", "0"],
+            [51, 27, "=SUM(B2:B4)", "=SUM(B2:B5)"],
+        ])
+        self.assertFalse(removed["in_current"])
+        self.assertEqual(removed["cells"], [[5, 4, "자료", None]])
+        self.assertFalse(added["in_version"])
+        self.assertEqual(added["cells"], [[5, 4, None, "자료"]])
+
+    def test_excel_history_grid_marks_partial_results_without_current_file(self):
+        book = Workbook()
+        book.active["A1"] = "원본"
+        book.active["A2001"] = "범위 밖"
+        stream = BytesIO()
+        book.save(stream)
+        book.close()
+        grid = drive._excel_history_grid(stream.getvalue(), None)
+        self.assertTrue(grid["truncated"])
+        self.assertFalse(grid["has_current"])
+        self.assertEqual(grid["sheets"][0]["cells"], [[1, 1, "원본", None]])

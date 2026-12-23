@@ -452,6 +452,69 @@ def _excel_column_name(index: int) -> str:
     return result
 
 
+def _excel_history_grid(saved: bytes, current: bytes | None) -> dict:
+    """Read two saved workbooks without executing formulas or expanding a dense grid."""
+    from contextlib import ExitStack
+    from itertools import zip_longest
+    from openpyxl import load_workbook
+
+    def rows(sheet):
+        if sheet is None:
+            return iter(())
+        # Some files omit dimensions or report only A1. Read actual cells.
+        sheet.reset_dimensions()
+        return sheet.iter_rows(max_row=2001, max_col=101)
+
+    def value(cell):
+        if cell is None or cell.value is None or cell.value == "":
+            return None
+        return str(getattr(cell.value, "text", cell.value))
+
+    result = {"sheets": [], "has_current": current is not None, "truncated": False}
+    remaining = 30000
+    characters = 1500000
+    with ExitStack() as stack:
+        def read(content):
+            if content is None:
+                return {}
+            book = load_workbook(BytesIO(content), read_only=True, data_only=False, keep_links=False)
+            stack.callback(book.close)
+            return {sheet.title: sheet for sheet in book.worksheets}
+
+        old, new = read(saved), read(current)
+        names = list(dict.fromkeys([*old, *new]))
+        if len(names) > 20:
+            result["truncated"] = True
+        for name in names[:20]:
+            left, right = old.get(name), new.get(name)
+            cells = []
+            result["sheets"].append({
+                "name": name, "cells": cells, "in_version": left is not None,
+                "in_current": right is not None,
+            })
+            for sheet in (left, right):
+                if sheet is not None and ((sheet.max_row or 0) > 2000 or (sheet.max_column or 0) > 100):
+                    result["truncated"] = True
+            for r, pair in enumerate(zip_longest(rows(left), rows(right), fillvalue=()), 1):
+                if r > 2000:
+                    result["truncated"] = True
+                    break
+                for col, (a, b) in enumerate(zip_longest(*pair), 1):
+                    before, after = value(a), value(b)
+                    if before is None and after is None:
+                        continue
+                    if col > 100:
+                        result["truncated"] = True
+                        break
+                    characters -= len(before or "") + len(after or "")
+                    if remaining <= 0 or characters < 0:
+                        result["truncated"] = True
+                        return result
+                    remaining -= 1
+                    cells.append([r, col, before, after])
+    return result
+
+
 def _drive_version_preview_text(
     document: dict,
     sheets: list[dict],
@@ -1562,10 +1625,20 @@ async def preview_document_version(
     if not path.is_file():
         raise HTTPException(status_code=410, detail="저장된 버전 내용을 찾을 수 없습니다.")
     try:
-        saved_document, saved_sheets, saved_images, workbook_bytes = _read_drive_version_archive(path)
+        saved_document, saved_sheets, saved_images, workbook_bytes = await asyncio.to_thread(_read_drive_version_archive, path)
         if saved_document.get("kind") != document.get("kind"):
             raise HTTPException(status_code=409, detail="문서 유형이 현재 파일과 다릅니다.")
-        preview_text, truncated = _drive_version_preview_text(saved_document, saved_sheets, workbook_bytes)
+        grid = None
+        if workbook_bytes and document.get("kind") == "excel":
+            from app.routers.drive_excel import _path
+            current_path = _path(document_id)
+            current = None
+            if not document.get("is_deleted") and current_path.is_file():
+                current = await asyncio.to_thread(current_path.read_bytes)
+            grid = await asyncio.to_thread(_excel_history_grid, workbook_bytes, current)
+            preview_text, truncated = "", grid["truncated"]
+        else:
+            preview_text, truncated = _drive_version_preview_text(saved_document, saved_sheets, workbook_bytes)
     except HTTPException:
         raise
     except (OSError, ValueError, KeyError, BadZipFile) as exc:
@@ -1575,7 +1648,13 @@ async def preview_document_version(
         raise HTTPException(status_code=500, detail="버전 미리보기를 만들지 못했습니다.") from exc
 
     matches_current = False
-    if not document.get("is_deleted"):
+    if grid is not None:
+        if current is not None:
+            matches_current = await asyncio.to_thread(
+                lambda: _drive_version_content_hash(document, [], [], current)
+                == _drive_version_content_hash(saved_document, [], [], workbook_bytes)
+            )
+    elif not document.get("is_deleted"):
         matches_current = await _drive_version_matches_current(
             document_id, document, saved_document, saved_sheets, saved_images, workbook_bytes,
         )
@@ -1586,6 +1665,7 @@ async def preview_document_version(
         "doc_type": saved_document.get("doc_type", "none"),
         "tags": saved_document.get("tags") or [],
         "content_preview": preview_text,
+        "excel_grid": grid,
         "truncated": truncated,
         "file_name": saved_document.get("file_name"),
         "file_size": saved_document.get("file_size"),

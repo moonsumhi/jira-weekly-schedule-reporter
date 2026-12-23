@@ -310,7 +310,10 @@
       </q-card>
     </q-dialog>
 
-    <q-dialog v-model="historyDialogOpen">
+    <ExcelHistoryPreview v-if="historyDialogOpen && historyPreview?.excelGrid"
+      :grid="historyPreview.excelGrid" :title="historyPreview.title" :version="historyPreview.versionNumber"
+      :stamp="previewStamp" @close="historyPreview = null; historyPreviewVersionId = null" />
+    <q-dialog v-model="historyDialogOpen" @hide="historyPreviewVersionId = null; historyPreview = null">
       <q-card class="drive-history-dialog" style="width: min(640px, 92vw); max-width: 92vw">
         <q-card-section class="row items-center q-gutter-sm">
           <q-icon name="history" color="primary" />
@@ -337,8 +340,8 @@
               <q-item-section side v-if="entry.versionId">
                 <div class="row no-wrap items-center q-gutter-xs">
                     <q-badge v-if="entry.matchesCurrent" color="grey-7" label="현재 내용과 같음" />
-                  <q-btn flat dense color="grey-8" :icon="historyPreviewVersionId === entry.versionId ? 'visibility_off' : 'visibility'"
-                    :label="historyPreviewVersionId === entry.versionId ? '내용 닫기' : '내용 보기'"
+                  <q-btn flat dense :color="$q.dark.isActive ? 'teal-3' : 'teal-8'" :icon="historyIsExcel ? 'open_in_full' : historyPreviewVersionId === entry.versionId ? 'visibility_off' : 'visibility'"
+                    :label="historyIsExcel ? '크게 보기' : historyPreviewVersionId === entry.versionId ? '내용 닫기' : '내용 보기'"
                     :loading="historyPreviewLoadingId === entry.versionId" @click="toggleHistoryPreview(entry)" />
                   <q-btn v-if="historyCanAdopt" outline dense color="primary" icon="restore" label="이 버전 채택"
                     :disable="entry.matchesCurrent === true || historyPreviewFor(entry)?.matchesCurrent === true"
@@ -346,7 +349,7 @@
                 </div>
               </q-item-section>
             </q-item>
-            <q-card v-if="historyPreviewFor(entry)" flat bordered class="q-mx-md q-mb-md">
+            <q-card v-if="historyPreviewFor(entry) && !historyPreview?.excelGrid" flat bordered class="q-mx-md q-mb-md">
               <q-card-section class="q-py-sm">
                 <div class="row items-center q-gutter-sm q-mb-sm">
                   <div class="text-subtitle2">v{{ historyPreviewFor(entry)?.versionNumber }} 내용</div>
@@ -556,6 +559,7 @@ import { driveService, type DriveDocument, type DriveDocumentHistory, type Drive
 import { useAuthStore } from 'stores/auth'
 import VisualDocumentEditor from 'src/components/drive/VisualDocumentEditor.vue'
 import DriveSpreadsheetEditor from 'src/components/drive/DriveSpreadsheetEditor.vue'
+import ExcelHistoryPreview from 'src/components/drive/ExcelHistoryPreview.vue'
 import DriveExcelEditor from 'src/components/drive/DriveExcelEditor.vue'
 import DriveDocumentActions from 'src/components/drive/DriveDocumentActions.vue'
 import DriveFolderActions from 'src/components/drive/DriveFolderActions.vue'
@@ -593,6 +597,11 @@ const permanentDeleteLoadingId = ref<string | null>(null)
 const historyDialogOpen = ref(false)
 const historyLoading = ref(false)
 const historyDocumentTitle = ref('')
+const historyIsExcel = ref(false)
+const previewStamp = computed(() => {
+  const entry = documentHistory.value.find(row => row.versionId === historyPreviewVersionId.value)
+  return entry ? [entry.actorName, formatDate(entry.occurredAt)].join(' · ') : ''
+})
 const historyDocumentId = ref<string | null>(null)
 const adoptingVersionId = ref<string | null>(null)
 const historyPreviewVersionId = ref<string | null>(null)
@@ -1046,6 +1055,7 @@ async function restoreTrashEntry(entry: (typeof trashEntries.value)[number]) {
 }
 
 async function openDocumentHistory(doc: DriveDocument) {
+  historyIsExcel.value = doc.kind === 'excel'
   historyDocumentId.value = doc.id
   historyDocumentTitle.value = doc.title
   documentHistory.value = []

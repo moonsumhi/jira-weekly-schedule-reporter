@@ -89,7 +89,15 @@ export interface DriveDocumentHistory {
   }
 }
 
+export type HistoryCell = [row: number, column: number, before: string | null, after: string | null]
+export interface ExcelHistoryGrid {
+  hasCurrent: boolean
+  truncated: boolean
+  sheets: { name: string; inVersion: boolean; inCurrent: boolean; cells: HistoryCell[] }[]
+}
+
 export interface DriveVersionPreview {
+  excelGrid?: ExcelHistoryGrid | null
   versionNumber: number
   kind: DriveKind
   title: string
